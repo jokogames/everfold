@@ -83,6 +83,9 @@ const ALONG: i32 = 26;
 
 /// Farther than this from their own ship on foot, metres, one is lost, and may have it made anew.
 pub const LOST: f32 = 100.0;
+/// The same on the world of the party city, where ships land round the houses: one made for someone in
+/// its middle is not lost for being past the last of them.
+pub const LOST_IN_TOWN: f32 = 400.0;
 
 /// Whether someone on foot there is lost, far from a ship of theirs left at `ship`.
 pub fn lost(frame: Frame, at: [f32; 3], ship: &crate::ShipPlace) -> bool {
@@ -91,7 +94,11 @@ pub fn lost(frame: Frame, at: [f32; 3], ship: &crate::ShipPlace) -> bool {
         return false;
     }
     let somewhere = matches!(frame, Frame::Ground { .. }) || frame.has_deck();
-    somewhere && (frame != ship.frame || rules::distance(at, ship.position) > LOST)
+    let far = match frame {
+        Frame::Ground { body, .. } if body == crate::town::placed().planet => LOST_IN_TOWN,
+        _ => LOST,
+    };
+    somewhere && (frame != ship.frame || rules::distance(at, ship.position) > far)
 }
 
 /// The voxels of a ship given to someone: drawn from its design, or the first shuttle.

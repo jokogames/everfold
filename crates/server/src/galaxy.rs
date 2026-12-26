@@ -2275,6 +2275,29 @@ mod tests {
     }
 
     #[test]
+    fn a_ship_made_in_the_city_waits_at_its_edge_and_is_not_lost() {
+        let dir = temp("rebuild-town-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let ship = galaxy.arrive("Alpha", false).1.unwrap();
+        let (alpha, _) = galaxy.come_aboard("Alpha", false);
+        let town = mmo_protocol::town::placed().frame;
+        for from in [[0.0, 0.0, 0.0], [90.0, 0.0, -70.0], [-140.0, 0.0, 20.0]] {
+            galaxy.ships.get_mut(&ship.id).unwrap().place = ship.place;
+            let here = galaxy.present.get_mut(&alpha).unwrap();
+            (here.frame, here.from) = (town, from);
+            let design = Design::random(5);
+            assert_eq!(galaxy.rebuild(alpha, "Alpha", design), Some(ship.id));
+            let made = galaxy.ship(ship.id).unwrap().place;
+            let here = &galaxy.present[&alpha];
+            assert_eq!(here.frame, made.frame);
+            assert!(!shipyard::lost(here.frame, here.from, &made), "{from:?}");
+            // Asked again, it stays where it waits.
+            assert_eq!(galaxy.rebuild(alpha, "Alpha", design), None);
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn ore_is_taken_out_of_a_cave_once_and_within_reach() {
         let dir = temp("cave-test");
         let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();

@@ -1675,6 +1675,7 @@ fn marker(
     stations: Query<&GlobalTransform, With<Station>>,
     ships: Query<(&Ship, &GlobalTransform), Without<Player>>,
     flown: Query<&Ship, With<Helmed>>,
+    feet: Query<&crate::player::Footing, With<Player>>,
     mut markers: Query<(&mut Node, &mut Visibility), With<Marker>>,
     mut faces: Query<(&mut ImageNode, &mut UiTransform), With<MarkerIcon>>,
     mut texts: ParamSet<(
@@ -1694,6 +1695,17 @@ fn marker(
             .iter()
             .find(|(ship, _)| ship.waits_for(&session.name))
             .map(|(_, at)| (at.translation(), t("My ship", "Mon vaisseau"))),
+        // On a world, whatever one is about: the way back to it.
+        None if on_foot => feet.single().ok().and_then(|feet| {
+            ships
+                .iter()
+                .find(|(ship, _)| {
+                    ship.waits_for(&session.name)
+                        && ship.frame == feet.frame
+                        && matches!(feet.frame, Frame::Ground { .. })
+                })
+                .map(|(_, at)| (at.translation(), t("My ship", "Mon vaisseau")))
+        }),
         Some(FIRST_ORE) => flown
             .single()
             .ok()

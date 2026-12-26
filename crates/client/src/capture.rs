@@ -271,6 +271,11 @@ fn series(
         println!("press: {key} at {t:.1} s");
         match key {
             "X" => keys.press(KeyCode::KeyX),
+            "R" => {
+                // (Let go of first: it is pressed twice.)
+                keys.release(KeyCode::KeyR);
+                keys.press(KeyCode::KeyR);
+            }
             "G" => keys.press(KeyCode::KeyG),
             "W" => keys.press(KeyCode::KeyW),
             "H" => keys.press(KeyCode::KeyH),

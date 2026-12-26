@@ -41,6 +41,8 @@ enum Offer {
     Nothing,
     /// Their ship drawn otherwise: what it is.
     Draw(Design),
+    /// Their new ship, out of reach but not far: how many metres off, to the nearest five.
+    Waits(u32),
     /// A ship made here, theirs being far.
     Make,
 }
@@ -204,12 +206,15 @@ fn look(
                 rotation: there.rotation.to_array(),
                 frame: ship.frame,
             };
-            let near = footing.frame == ship.frame
-                && at.translation.distance(there.translation) < NEAR.max(ship.extent + 10.0);
+            let here = footing.frame == ship.frame;
+            let far = at.translation.distance(there.translation);
+            let near = here && far < NEAR.max(ship.extent + 10.0);
             if shipyard::lost(footing.frame, at.translation.to_array(), &place) {
                 Offer::Make
             } else if let Some(design) = ship.design.filter(|_| near && ship.fresh) {
                 Offer::Draw(design)
+            } else if here && ship.fresh && matches!(ship.frame, Frame::Ground { .. }) {
+                Offer::Waits((far / 5.0).round() as u32 * 5)
             } else {
                 Offer::Nothing
             }
@@ -274,7 +279,7 @@ fn ask(
         .get_or_insert_with(|| Rng::new(session.universe_time(&time).to_bits()))
         .next_u64();
     match yard.offer {
-        Offer::Nothing => {}
+        Offer::Nothing | Offer::Waits(_) => {}
         Offer::Draw(design) => {
             let wanted = if does == Does::Back {
                 let Some(before) = yard.before.pop() else {
@@ -334,6 +339,18 @@ fn show(
                  maintenant : au premier décollage, vous le gardez.",
             ),
         ),
+        Offer::Waits(far) => (
+            t("YOUR SHIP IS READY", "VOTRE VAISSEAU EST PRÊT"),
+            match french() {
+                true => format!("Il vous attend à {far} m"),
+                false => format!("It waits for you {far} m away"),
+            },
+            t(
+                "Follow the \u{201c}My ship\u{201d} marker. Beside it, you choose its model and colours.",
+                "Suivez le repère « Mon vaisseau ». Près de lui, vous choisirez son modèle et ses \
+                 couleurs.",
+            ),
+        ),
         Offer::Make => (
             t("FAR FROM YOUR SHIP", "LOIN DE VOTRE VAISSEAU"),
             t("Have a ship made here", "Faire construire un vaisseau ici").to_string(),
@@ -360,6 +377,7 @@ fn show(
         ui::set_text(&mut text, said);
     }
     let making = yard.offer == Offer::Make;
+    let waits = matches!(yard.offer, Offer::Waits(_));
     for (Words(does), mut text) in &mut words {
         let said = match does {
             Does::Any if making && sure => t("Yes, make it", "Oui, construire"),
@@ -373,6 +391,7 @@ fn show(
     }
     for (does, mut node) in &mut buttons {
         let there = match does {
+            _ if waits => false,
             Does::Any => true,
             Does::Back => !making && !yard.before.is_empty(),
             _ => !making,
