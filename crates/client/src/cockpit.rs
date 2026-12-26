@@ -4,7 +4,7 @@
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use mmo_protocol::nav::{Frame, Way};
+use mmo_protocol::nav::{self, Frame, Way};
 use mmo_protocol::rules;
 
 use crate::lang::{french, t};
@@ -424,7 +424,17 @@ fn voyage(
         return;
     };
     seen.set_if_neq(Visibility::Inherited);
-    let there = DVec3::from_array(cosmos.nav.beacon_world(to, universe));
+    let mut there = DVec3::from_array(cosmos.nav.beacon_world(to, universe));
+    if let Some(system) = cosmos.nav.beacon(to).map(|b| b.system)
+        && system != cosmos.shown
+    {
+        // Another star: light years away.
+        let (from, to) = (
+            nav::catalog_position(cosmos.shown),
+            nav::catalog_position(system),
+        );
+        there += (DVec3::from_array(to) - DVec3::from_array(from)) * nav::LIGHT_YEAR;
+    }
     let name = cosmos.nav.beacon(to).map_or("", |b| b.name(french()));
     let doing = match warp {
         Some(w) => match (w.way, cosmos.nav.may_stop(&w, universe)) {
@@ -476,7 +486,13 @@ fn voyage(
     };
     say(&mut texts, Says::Doing, doing);
     say(&mut texts, Says::Destination, name);
-    say(&mut texts, Says::Left, &distance_live(left));
+    // (To another star, kilometres would say nothing.)
+    let far = if left > 0.01 * nav::LIGHT_YEAR {
+        distance_text(left)
+    } else {
+        distance_live(left)
+    };
+    say(&mut texts, Says::Left, &far);
     say(&mut texts, Says::Arrival, &arrival);
     Gauge::show(&mut gauge, share as f32, ACCENT);
 }

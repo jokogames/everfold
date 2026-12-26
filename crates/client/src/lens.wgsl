@@ -81,7 +81,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let d = distance(p, s);
         let beyond = max(d - radius, 0.0);
         let near = exp(-beyond / (0.24 + radius * 0.6));
-        let through = mix(lens.sight.y, lens.sight.z, near);
+        // Great and near, the star's own face is to be seen, not its glare: the glass, however
+        // dark, leaves it the brightest thing there is.
+        let great = smoothstep(0.012, 0.04, radius);
+        let face = (1.0 - smoothstep(radius * 0.98, radius * 1.02, d)) * great;
+        let through = mix(mix(lens.sight.y, lens.sight.z, near), 0.11, face);
         let tint = mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.95, 0.84), dark);
         color *= mix(1.0, through, dark) * tint;
 
@@ -97,10 +101,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let rays = pow(abs(cos(a * 3.0 + 0.26)), 90.0) * exp(-out * 0.075) * 0.3;
         let veil = 0.16 * exp(-d * 5.0) + 0.05 * exp(-d * 1.8);
         let rainbow = vec3<f32>(bump(d, 0.372, 0.016), bump(d, 0.36, 0.018), bump(d, 0.348, 0.016)) * 0.018;
-        let glare = lens.color.rgb * (corona + rays + veil) + rainbow;
-        // Great and near, the star's own face is to be seen, not its glare.
-        let great = smoothstep(0.012, 0.04, radius);
-        let face = (1.0 - smoothstep(radius * 0.98, radius * 1.02, d)) * great;
+        // (Its glare too is seen through the glass.)
+        let glare = (lens.color.rgb * (corona + rays + veil) + rainbow) * mix(1.0, 0.55, dark);
         color += glare * lens.color.w * seen * (1.0 - face);
         // The small disc itself, whatever the strength of the glare.
         let disc = (1.0 - smoothstep(core * 0.75, core * 1.05, d)) * (1.0 - great);

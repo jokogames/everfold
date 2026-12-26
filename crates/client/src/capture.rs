@@ -204,9 +204,15 @@ impl Plugin for CapturePlugin {
                 (platform, views).before(crate::space::Step::Physics),
                 build_house,
                 open_over,
-                series,
                 capture,
             )
+                .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
+        )
+        .add_systems(
+            // (Before all that listens to the keys.)
+            PreUpdate,
+            series
+                .after(bevy::input::InputSystems)
                 .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
         )
         .add_systems(
