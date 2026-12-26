@@ -61,6 +61,8 @@ const CRUISE: f32 = rules::CRUISE_SPEED;
 const FULL: f32 = rules::MAX_SHIP_SPEED;
 /// In a portal's pull: how fast a ship gathers speed, and loses it.
 const PULLED_ACCELERATION: f32 = 600.0;
+/// Its braking when X stops it, at least, metres a second squared: some four seconds from cruising.
+const EASING: f32 = 26.0;
 /// The voxels of a ship tested against the giant station's outside and other ships, at most.
 const COARSE_PROBES: usize = 300;
 /// The launch: how fast a ship rises from its pad, and how fast it leaves by the mouth.
@@ -294,6 +296,8 @@ pub struct Helm {
     pub boost: rules::Boost,
     /// Asked to stop where it is, out of ultra-boost too (as X does).
     pub stop: bool,
+    /// Stopped by X, not yet at rest: it brakes gently.
+    easing: bool,
 }
 
 impl Helm {
@@ -576,15 +580,24 @@ fn news(
                     continue;
                 };
                 if let Ok((_, mut s, _)) = ships.get_mut(entity) {
+                    let under_way = s.warp.is_some();
                     s.warp = Some(warp);
                     s.target = None;
-                    commands
-                        .entity(entity)
-                        .remove::<ChildOf>()
-                        .insert(WorldPos::default());
+                    if !under_way {
+                        commands
+                            .entity(entity)
+                            .remove::<ChildOf>()
+                            .insert(WorldPos::default());
+                    }
                 }
                 if helm.ship == Some(entity) {
-                    if autopilot.engaged() {
+                    if warp.stop.is_some() {
+                        // Stopping on the way.
+                        helm.stop = false;
+                        autopilot.cancel();
+                        let over = now + nav::STOP_SECONDS;
+                        helm.said = Some((t("Slowing down", "Décélération").into(), over));
+                    } else if autopilot.engaged() {
                         autopilot.phase = Phase::Warping;
                     } else {
                         // Called off while the server was being asked.
@@ -611,8 +624,10 @@ fn news(
                 *at = transform_of(&place);
                 commands.entity(entity).remove::<WorldPos>();
                 if mine {
-                    // Stopped on the way.
-                    helm.velocity = Vec3::ZERO;
+                    // Stopped on the way: it still runs on a little.
+                    helm.velocity = at.rotation * Vec3::NEG_Z * CRUISE * 0.7;
+                    helm.push = Vec3::ZERO;
+                    helm.easing = true;
                     helm.last_sent = None;
                     helm.stop = false;
                     autopilot.cancel();
@@ -1144,7 +1159,7 @@ fn fly(
                 .into(),
                 now + 3.0,
             ));
-        } else if stop {
+        } else if stop && warp.stop.is_none() {
             send(ClientMessage::Stop { ship: ship.id });
         }
         return;
@@ -1377,7 +1392,11 @@ fn fly(
         (CRUISE, rules::CRUISE_ACCELERATION)
     };
     let wanted = rotation * wish.clamp(Vec3::splat(-1.0), Vec3::ONE) * top;
-    let braking = if pulled {
+    // Stopped by X, it slows down gently, until its pilot flies it again.
+    helm.easing = (helm.easing || stop) && wish == Vec3::ZERO && helm.velocity.length() > 0.5;
+    let braking = if helm.easing {
+        EASING.max(helm.velocity.length() * 0.3)
+    } else if pulled {
         PULLED_ACCELERATION
     } else {
         rules::BRAKING
@@ -1567,14 +1586,15 @@ fn warp_along(
             ship.warp = None;
             continue;
         };
-        if universe >= warp.start + warp.duration {
+        // (Stopping, it is there when the server says where that is.)
+        if warp.stop.is_none() && universe >= warp.end() {
             ship.warp = None;
             ship.frame = arrival.frame;
             ship.target = None;
             *at = transform_of(&arrival);
             let boosted = warp.way == nav::Way::Boost;
-            // (Before Special's platform, it faces it.)
-            if boosted
+            // (Before Special's platform, it faces it; on the ground, it is as it stands there.)
+            if !matches!(warp.way, nav::Way::Land { .. })
                 && let Some(nose) = ship.nose.take()
                 && arrival.frame != Frame::platform()
             {

@@ -111,6 +111,10 @@ async fn main() -> Result<()> {
             for told in galaxy.tick_logic() {
                 news.send((EVERYONE, told)).ok();
             }
+            for (ship, place) in galaxy.tick_stops() {
+                news.send((EVERYONE, ServerMessage::ShipPlaced { ship, place }))
+                    .ok();
+            }
             for told in galaxy.tick_moves() {
                 news.send((EVERYONE, told)).ok();
             }
@@ -488,10 +492,10 @@ async fn aboard(
                 }
             }
             Ok(ClientMessage::Stop { ship }) => {
-                let left = galaxy.lock().await.stop(name, ship);
-                if let Some(place) = left {
+                let slowing = galaxy.lock().await.stop(name, ship);
+                if let Some(warp) = slowing {
                     println!("{address}: {name}: ship {ship} stops on the way");
-                    news.send((EVERYONE, ServerMessage::ShipPlaced { ship, place }))
+                    news.send((EVERYONE, ServerMessage::ShipWarped { ship, warp }))
                         .ok();
                 }
             }

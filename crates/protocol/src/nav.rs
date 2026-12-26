@@ -1223,7 +1223,7 @@ impl Nav {
         let (system, body, terrain) = self.body(id)?;
         let center = self.body_position(system, body, t);
         let spin = self.body_spin(system, body, t);
-        let u = ((t - warp.start) / warp.duration.max(1e-6)).clamp(0.0, 1.0);
+        let u = ((warp.clock(t) - warp.start) / warp.duration.max(1e-6)).clamp(0.0, 1.0);
         let gone = if climbing { 1.0 - u } else { u };
         // From rest up there, gathering speed over the first third; then at an even pace (each
         // second, the same share of the height left), which touches the ground at a walking pace.
@@ -1246,13 +1246,15 @@ impl Nav {
             normalize(rest, [0.0, 1.0, 0.0]),
             normalize(space, [0.0, 1.0, 0.0]),
         );
-        // The way it lands facing, along the ground; it comes from behind, gliding down a slope
-        // ([`GLIDE`] metres along for each one down), straight down from far above.
+        // The way it faces on the ground, along it. Landing, it comes from behind, gliding down a
+        // slope ([`GLIDE`] metres along for each one down), straight down from far above; climbing,
+        // it leaves straight ahead of it, by the same slope up.
         let ahead = rotate(level, [0.0, 0.0, -1.0]);
         let behind = normalize(
             orbit::sub(orbit::scale(down, orbit::dot(down, ahead)), ahead),
             [1.0, 0.0, 0.0],
         );
+        let side = orbit::scale(behind, if climbing { -1.0 } else { 1.0 });
         let reach = 1.5 * AIR_TOP;
         let path = |gone: f64| {
             let eased = if gone < ease {
@@ -1264,7 +1266,7 @@ impl Nav {
             let back = GLIDE * reach / low * (1.0 - (-altitude / reach).exp());
             let over = orbit::add(
                 orbit::scale(down, back.cos()),
-                orbit::scale(behind, back.sin()),
+                orbit::scale(side, back.sin()),
             );
             // Over its site well before the air, then down.
             let dir = turn_toward(up, over, smooth((gone * 2.6).min(1.0)));
@@ -1285,14 +1287,11 @@ impl Nav {
             way
         };
         let sky = normalize(at, [0.0, 1.0, 0.0]);
-        let along = look_rotation(way, orbit::add(sky, orbit::scale(ahead, 0.5)));
+        // (Its nose rising, its top goes to where it came from; diving, to where it goes.)
+        let lean = if climbing { -0.5 } else { 0.5 };
+        let along = look_rotation(way, orbit::add(sky, orbit::scale(ahead, lean)));
         let flat = ((altitude.max(1.0).ln() - 60f64.ln()) / (3_000f64 / 60.0).ln()).clamp(0.0, 1.0);
-        let mut turn = turned(spin, slerp(level, along, smooth(flat)));
-        if climbing {
-            // Round to face the body as it comes to its beacon.
-            let (_, beacon) = self.frame_at(Frame::Beacon(warp.to), t);
-            turn = slerp(turn, beacon, smooth(((u - 0.7) / 0.3).clamp(0.0, 1.0)));
-        }
+        let turn = turned(spin, slerp(level, along, smooth(flat)));
         Some((orbit::add(center, rotate(spin, at)), turn, altitude))
     }
 
@@ -1307,6 +1306,13 @@ impl Nav {
         self.altitude(warp, t).is_none_or(|a| a > AIR_TOP)
     }
 
+    /// The warp as its pilot stops it at `t`; none where nothing stops, by then or while slowing
+    /// down.
+    pub fn stopping(&self, warp: &Warp, t: f64) -> Option<Warp> {
+        let stopped = warp.stopped(t)?;
+        (self.may_stop(warp, t) && self.may_stop(&stopped, stopped.end())).then_some(stopped)
+    }
+
     /// Where a ship is at the end of its way.
     pub fn arrival_place(&self, warp: &Warp, ship: u64) -> Option<ShipPlace> {
         if let Way::Land { site } = warp.way {
@@ -1319,6 +1325,13 @@ impl Nav {
         let beacon = self.beacon(warp.to)?;
         let base = self.arrival_point(warp.from, warp.from_position, warp.to, warp.start);
         let rotation = match beacon.anchor {
+            // Up from the ground, as it came: its back to the body, the way out before it.
+            _ if matches!(warp.way, Way::Climb { .. }) => {
+                let end = warp.start + warp.duration;
+                let (_, frame) = self.frame_at(Frame::Beacon(warp.to), end);
+                let (_, turn) = self.warp_pose(warp, end);
+                turned(conjugate(frame), turn).map(|v| v as f32)
+            }
             // Facing the middle of the ring, or the sight.
             Anchor::Portal(_) | Anchor::Sight(_) => {
                 look_rotation(base.map(|v| -f64::from(v)), NORTH).map(|v| v as f32)
@@ -1845,6 +1858,43 @@ pub struct Warp {
     pub duration: f64,
     #[serde(default)]
     pub way: Way,
+    /// When its pilot asked to stop on the way: it slows down over [`STOP_SECONDS`] from then.
+    #[serde(default)]
+    pub stop: Option<f64>,
+}
+
+/// How long a ship takes to come out of ultra-boost when its pilot stops it, seconds.
+pub const STOP_SECONDS: f64 = 4.0;
+/// Its speed falls by this power of e every second meanwhile: from thousands of times what light
+/// covers in a second to a ship's own pace.
+const STOP_RATE: f64 = 5.0;
+
+impl Warp {
+    /// How far into its flight a ship is at `t`, as a moment of the flight with no stop: the clock
+    /// itself until it is stopped, then slower and slower.
+    pub fn clock(&self, t: f64) -> f64 {
+        match self.stop {
+            Some(at) if t > at => {
+                at + (1.0 - (-STOP_RATE * (t - at).min(STOP_SECONDS)).exp()) / STOP_RATE
+            }
+            _ => t,
+        }
+    }
+
+    /// When it is over: arrived, or stopped.
+    pub fn end(&self) -> f64 {
+        self.stop
+            .map_or(self.start + self.duration, |at| at + STOP_SECONDS)
+    }
+
+    /// The same, its pilot stopping it at `t`; none if it is nearly there, or stopping already.
+    pub fn stopped(&self, t: f64) -> Option<Warp> {
+        let over = t + 1.0 / STOP_RATE >= self.start + self.duration;
+        (self.stop.is_none() && !over).then_some(Warp {
+            stop: Some(t),
+            ..*self
+        })
+    }
 }
 
 impl Nav {
@@ -1864,7 +1914,7 @@ impl Nav {
         let b = self.arrival_world(warp.from, warp.from_position, warp.to, warp.start, t);
         let gap = orbit::sub(b, a);
         let d = orbit::length(gap);
-        let u = (t - warp.start) / warp.duration.max(1e-6);
+        let u = (warp.clock(t) - warp.start) / warp.duration.max(1e-6);
         let s = warp_fraction(u, d);
         let way = normalize(gap, [0.0, 0.0, -1.0]);
         let round = self.round_the_bodies(self.system_of(warp.from), a, way, d, t);
@@ -2147,6 +2197,7 @@ mod tests {
             start: t,
             duration: warp_duration(d),
             way: Way::Boost,
+ stop: None,
         };
         let mut open = 0;
         for i in 0..=40 {
@@ -2237,6 +2288,7 @@ mod tests {
                 start: t,
                 duration: LANDING_SECONDS,
                 way: Way::Land { site },
+                stop: None,
             };
             // It starts where the ship is, ends where it is said to, and comes down all along.
             let (start, _) = nav.warp_pose(&land, t);
@@ -2289,16 +2341,81 @@ mod tests {
                 start: end,
                 duration: CLIMB_SECONDS,
                 way: Way::Climb { site },
+                stop: None,
             };
-            let (start, _) = nav.warp_pose(&climb, end);
+            let (start, level) = nav.warp_pose(&climb, end);
             assert!(orbit::length(orbit::sub(start, there)) < 0.01);
             let done = end + CLIMB_SECONDS;
-            let (at, _) = nav.warp_pose(&climb, done);
+            let (at, last) = nav.warp_pose(&climb, done);
             assert!(orbit::length(orbit::sub(at, nav.beacon_world(b, done))) < 2.0);
+            // It leaves ahead of it, nose first all the way, and never turns about: no faster than
+            // a quarter turn in two seconds, and out to space at the end.
+            let ahead = rotate(level, [0.0, 0.0, -1.0]);
+            let (step, mut before) = (CLIMB_SECONDS / 600.0, ahead);
+            for k in 1..=600 {
+                let now = end + step * f64::from(k);
+                let nose = rotate(nav.warp_pose(&climb, now).1, [0.0, 0.0, -1.0]);
+                let turned = orbit::dot(nose, before).min(1.0).acos().to_degrees() / step;
+                assert!(turned < 45.0, "{turned}° a second at {k}");
+                let high = nav.altitude(&climb, now).unwrap();
+                if high < AIR_TOP {
+                    assert!(orbit::dot(nose, ahead) > 0.5, "{high}: about");
+                }
+                before = nose;
+            }
+            let center = nav.body_position(PROXIMA, Body::Planet(1), done);
+            let out = normalize(orbit::sub(at, center), NORTH);
+            assert!(orbit::dot(before, out) > 0.9);
+            // Left there as it came.
+            let left = nav.arrival_place(&climb, 3).unwrap();
+            let (_, frame) = nav.frame_at(Frame::Beacon(b), done);
+            let left = turned(frame, left.rotation.map(f64::from));
+            let apart = orbit::dot(
+                rotate(left, [0.0, 0.0, -1.0]),
+                rotate(last, [0.0, 0.0, -1.0]),
+            );
+            assert!(apart > 0.999);
             assert_eq!(nav.route(site, 0)[0], Leg::Climb(b));
             assert_eq!(nav.route(site, 0).last(), Some(&Leg::Warp(0)));
             assert!(nav.route_down(site, b).is_empty());
         }
+    }
+
+    #[test]
+    fn a_warp_stopped_slows_down_little_by_little() {
+        let nav = Nav::new();
+        let jupiter = nav.beacons.iter().position(|b| b.en == "Jupiter").unwrap() as u32;
+        let from = [0.0, 100.0, -2_000.0];
+        let d = nav.warp_distance(Frame::Station, from, jupiter, 0.0);
+        let warp = Warp {
+            from: Frame::Station,
+            from_position: from,
+            to: jupiter,
+            start: 0.0,
+            duration: warp_duration(d),
+            way: Way::Boost,
+            stop: None,
+        };
+        for share in [0.1, 0.3, 0.5, 0.8, 0.95] {
+            let at = warp.duration * share;
+            let stopped = warp.stopped(at).unwrap();
+            assert!(stopped.stopped(at + 1.0).is_none());
+            assert_eq!(stopped.end(), at + STOP_SECONDS);
+            let place = |w: &Warp, t: f64| nav.warp_position(w, t).0;
+            let speed = |t: f64| {
+                orbit::length(orbit::sub(place(&stopped, t + 0.01), place(&stopped, t))) / 0.01
+            };
+            assert_eq!(place(&warp, at), place(&stopped, at));
+            // Each tenth of a second slower than the last, but never at once.
+            let mut last = speed(at);
+            for k in 1..35 {
+                let now = speed(at + f64::from(k) * 0.1);
+                assert!(now > last * 0.4 || now < 1.0e5, "{share} {k}: {last} {now}");
+                last = now;
+            }
+            assert!(last < 1.0e5, "{share}: {last}");
+        }
+        assert!(warp.stopped(warp.duration - 0.1).is_none());
     }
 
     #[test]
@@ -2314,6 +2431,7 @@ mod tests {
             start: t,
             duration: warp_duration(d),
             way: Way::Boost,
+ stop: None,
         };
         let (end, _) = nav.warp_position(&warp, t + warp.duration);
         let gap = orbit::length(orbit::sub(
@@ -2370,6 +2488,7 @@ mod tests {
             start: t,
             duration: warp_duration(nav.warp_distance(from, at, to, t)),
             way: Way::Boost,
+ stop: None,
         };
         assert_eq!(relays().len(), 36);
         for (portal, shape) in PORTALS.iter().enumerate() {
@@ -2441,6 +2560,7 @@ mod tests {
                     start: t,
                     duration: warp_duration(d),
                     way: Way::Boost,
+ stop: None,
                 };
                 let mut nearest = f64::INFINITY;
                 for k in 0..=4_000 {

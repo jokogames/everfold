@@ -1355,6 +1355,7 @@ impl Galaxy {
             start: now,
             duration: nav::warp_duration(d),
             way: Way::Boost,
+ stop: None,
         };
         self.send_off(id, warp)
     }
@@ -1443,6 +1444,7 @@ impl Galaxy {
                 start: now,
                 duration: nav::LANDING_SECONDS,
                 way: Way::Land { site },
+ stop: None,
             },
         )
     }
@@ -1469,6 +1471,7 @@ impl Galaxy {
                 start: now,
                 duration: nav::CLIMB_SECONDS,
                 way: Way::Climb { site: place.frame },
+ stop: None,
             },
         )
     }
@@ -1488,26 +1491,48 @@ impl Galaxy {
         }
     }
 
-    /// Out of ultra-boost on the way, asked by a ship's pilot: where it is left.
-    pub fn stop(&mut self, name: &str, id: u64) -> Option<ShipPlace> {
+    /// Out of ultra-boost on the way, asked by a ship's pilot: it slows down from now
+    /// ([`Galaxy::tick_stops`] puts it where that leaves it). Its warp from here on, for everyone.
+    pub fn stop(&mut self, name: &str, id: u64) -> Option<Warp> {
         if self.pilots.get(&id).is_none_or(|p| p != name) {
             return None;
         }
         let now = self.time();
         let flight = self.flights.get_mut(&id)?;
-        let warp = flight.warp?;
         // Nothing stops in the air of a world.
-        if now >= flight.arrives || !self.nav.may_stop(&warp, now) {
+        if now >= flight.arrives {
             return None;
         }
-        flight.warp = None;
-        let place = self.nav.stop_place(&warp, now);
-        flight.from = place.position;
-        flight.since = now;
-        flight.arrives = now;
-        self.ships.get_mut(&id)?.place = place;
+        let warp = self.nav.stopping(&flight.warp?, now)?;
+        flight.arrives = warp.end();
+        flight.warp = Some(warp);
+        // (Where it will be, should the server stop meanwhile.)
+        self.ships.get_mut(&id)?.place = self.nav.stop_place(&warp, warp.end());
         self.dirty = true;
-        Some(place)
+        Some(warp)
+    }
+
+    /// The ships that have just come to a stop on their way: where each is left.
+    pub fn tick_stops(&mut self) -> Vec<(u64, ShipPlace)> {
+        let now = self.time();
+        let mut left = Vec::new();
+        for (id, flight) in &mut self.flights {
+            let Some(warp) = flight.warp.filter(|w| w.stop.is_some() && now >= w.end()) else {
+                continue;
+            };
+            let Some(ship) = self.ships.get_mut(id) else {
+                continue;
+            };
+            let place = self.nav.stop_place(&warp, warp.end());
+            flight.warp = None;
+            flight.from = place.position;
+            flight.since = now;
+            flight.arrives = now;
+            ship.place = place;
+            self.dirty = true;
+            left.push((*id, place));
+        }
+        left
     }
 
     /// Through a portal, asked by a ship's pilot: the ship must be in its ring. Where it comes out,
@@ -2373,7 +2398,13 @@ mod tests {
         flight.warp.as_mut().unwrap().start = now - warp.duration * 0.5;
         flight.arrives = now + warp.duration * 0.5;
         assert!(galaxy.stop("Beta", ship.id).is_none());
-        let stopped = galaxy.stop("Alpha", ship.id).unwrap();
+        let slowing = galaxy.stop("Alpha", ship.id).unwrap();
+        assert!(slowing.stop.is_some() && galaxy.tick_stops().is_empty());
+        assert!(galaxy.stop("Alpha", ship.id).is_none());
+        // (The clock moves on: it has slowed down.)
+        galaxy.epoch -= nav::STOP_SECONDS + 0.1;
+        let (id, stopped) = galaxy.tick_stops()[0];
+        assert_eq!(id, ship.id);
         assert!(matches!(stopped.frame, Frame::Open { .. }));
         assert_eq!(galaxy.ships[&ship.id].place, stopped);
         assert!(galaxy.stop("Alpha", ship.id).is_none());
