@@ -930,6 +930,7 @@ struct QuestKey;
 struct QuestWord;
 
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn quest_button(
     autopilot: Res<Autopilot>,
     journal: Option<Res<Journal>>,

@@ -226,6 +226,7 @@ impl Plugin for CapturePlugin {
 }
 
 /// A picture every so often, and keys pressed at given moments (see above).
+#[allow(clippy::too_many_arguments)]
 fn series(
     time: Res<Time>,
     wanted: Res<Capture>,

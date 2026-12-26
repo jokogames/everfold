@@ -100,6 +100,7 @@ struct Dot;
 /// One's arms, before the view in first person: they swing with the steps, one forward while the
 /// other goes back, wider and higher as one runs, and go up in a leap.
 #[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn swing_arms(
     time: Res<Time>,
     rig: Option<Res<CameraRig>>,

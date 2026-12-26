@@ -537,13 +537,13 @@ impl Swing {
         let swing = self.phase.sin() * side * self.wide;
         let forward = swing.max(0.0);
         if !upper {
-            let bend = 1.12 + 0.1 * self.run + 0.12 * forward - 0.2 * self.air;
+            let bend = 1.2 + 0.1 * self.run + 0.12 * forward - 0.2 * self.air;
             return Some(Transform::from_xyz(0.0, ELBOW, 0.0).with_rotation(
                 // (Turned in a little: the hands come toward the middle.)
                 Quat::from_rotation_y(side * 0.22) * Quat::from_rotation_x(bend),
             ));
         }
-        let lift = 0.42 + swing * (0.26 + 0.14 * self.run) + 0.35 * self.air + self.breath * 0.012;
+        let lift = 0.52 + swing * (0.3 + 0.15 * self.run) + 0.35 * self.air + self.breath * 0.012;
         let at = Vec3::new(
             side * (0.25 + 0.05 * self.air),
             -0.2 + self.breath * 0.004 + 0.03 * self.run
