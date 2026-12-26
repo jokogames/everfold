@@ -929,7 +929,7 @@ fn airship() -> Grid {
 // ---- Built, dropped ----
 
 #[derive(Clone, Copy)]
-enum Moves {
+pub enum Moves {
     Wheel,
     Cabin(usize),
     Mount(usize),
@@ -939,7 +939,7 @@ enum Moves {
 
 /// A part that moves.
 #[derive(Component)]
-struct Moving(Moves);
+pub struct Moving(Moves);
 
 enum What {
     Stands,
@@ -1216,7 +1216,7 @@ struct Beam(f32);
 
 /// Someone who dances, or cheers: from where, how.
 #[derive(Component)]
-struct Dancer {
+pub struct Dancer {
     at: Transform,
     phase: f32,
     lively: f32,

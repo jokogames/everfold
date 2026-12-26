@@ -19,10 +19,9 @@ use crate::hud::{Toast, Toasts};
 use crate::lang::{french, t};
 use crate::net::Connection;
 use crate::ship::{Helmed, Ship};
-use crate::space::Cosmos;
 use crate::station::futurist::Paints;
 use crate::system::Frames;
-use crate::travel::{Autopilot, Passage};
+use crate::travel::Autopilot;
 use crate::ui::{self, ACCENT, BRIGHT, GO, SOFT, WARM};
 use crate::voxel::{Finish, Grid, MeshQueue, hash};
 use crate::{InGame, Screen, Session};
@@ -39,7 +38,7 @@ impl Plugin for SightsPlugin {
             .add_systems(OnEnter(Screen::Playing), (remember, spawn_card))
             .add_systems(
                 Update,
-                (settle, moving, discover, race, onward, card)
+                (settle, moving, discover, race, card)
                     .chain()
                     .run_if(in_state(Screen::Playing)),
             );
@@ -131,6 +130,20 @@ enum Motion {
     Beat(f32, f32),
     /// Turned to whoever looks at it.
     Look,
+}
+
+/// A piece as one points at it (a right click: `context.rs`): its voxels, the sight it is of, and
+/// the leviathan it is a part of.
+#[derive(Component)]
+pub struct Relic {
+    pub grid: Grid,
+    pub sight: usize,
+    pub whale: Option<usize>,
+}
+
+/// How long a leviathan is, from head to tail, metres.
+pub fn whale_length(whale: usize) -> f32 {
+    WHALES[whale].2 * 650.0
 }
 
 type Make = Box<dyn FnOnce() -> Grid + Send + Sync>;
@@ -1083,7 +1096,7 @@ fn colossus() -> Vec<Piece> {
 
 // ---- Made and dropped ----
 
-type Made = Vec<(Finish, Mesh)>;
+type Made = (Grid, Vec<(Finish, Mesh)>);
 
 /// The sight there now: its pieces still to make, those being made.
 #[derive(Resource, Default)]
@@ -1169,20 +1182,29 @@ fn settle(
     while scene.making.len() < AT_ONCE
         && let Some(Piece { make, at, motion }) = scene.left.pop()
     {
-        let task = AsyncComputeTaskPool::get().spawn(async move { make().meshes() });
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            let grid = make();
+            let meshes = grid.meshes();
+            (grid, meshes)
+        });
         scene.making.push((task, at, motion));
     }
     let Some(root) = scene.root else {
         return;
     };
     scene.making.retain_mut(|(task, at, motion)| {
-        let Some(made) = block_on(future::poll_once(task)) else {
+        let Some((grid, made)) = block_on(future::poll_once(task)) else {
             return true;
+        };
+        let whale = match motion {
+            Motion::Swim { whale, .. } => Some(*whale),
+            _ => None,
         };
         let holder = commands
             .spawn((
                 *at,
                 *motion,
+                Relic { grid, sight, whale },
                 Resting(*at),
                 Visibility::default(),
                 ChildOf(root),
@@ -1578,49 +1600,13 @@ fn race(
 }
 
 /// The sight to go to next: the first not seen yet after this one, else simply the next.
-fn next_sight(seen: &BTreeSet<usize>, here: Option<usize>) -> usize {
+pub fn next_sight(seen: &BTreeSet<usize>, here: Option<usize>) -> usize {
     let n = WONDERS;
     let from = here.map_or(0, |i| i + 1);
     (0..n)
         .map(|k| (from + k) % n)
         .find(|i| !seen.contains(i) && Some(*i) != here)
         .unwrap_or(from % n)
-}
-
-/// G: on to the next sight, in autopilot, from any of them or while they are followed.
-#[allow(clippy::too_many_arguments)]
-fn onward(
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    cosmos: Res<Cosmos>,
-    passage: Res<Passage>,
-    seen: Res<Seen>,
-    journal: Option<Res<crate::journal::Journal>>,
-    mut autopilot: ResMut<Autopilot>,
-    flown: Query<(&Ship, &Transform), With<Helmed>>,
-) {
-    if !keys.just_pressed(KeyCode::KeyG) {
-        return;
-    }
-    let Ok((ship, at)) = flown.single() else {
-        return;
-    };
-    let here = sight_of(ship.frame);
-    let followed = journal.is_some_and(|j| j.followed == Some(crate::journal::WONDERS));
-    if (here.is_none() && !followed) || ship.warp.is_some() || cosmos.shown != nav::SOL {
-        return;
-    }
-    let to = beacon_of(next_sight(&seen.all, here));
-    let now = time.elapsed_secs_f64();
-    crate::travel::set_off(
-        &mut autopilot,
-        &cosmos,
-        &passage,
-        to,
-        Some((ship, at)),
-        ship.frame,
-        now,
-    );
 }
 
 // ---- What is said of it ----

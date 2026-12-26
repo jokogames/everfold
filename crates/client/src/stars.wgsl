@@ -10,6 +10,16 @@
 #import bevy_pbr::mesh_view_bindings::view
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> light: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var<uniform> rush: vec4<f32>;
+
+// How much the light of a black body as hot as the Sun gains in red, green and blue when shifted
+// by `d` (over 1: to the blue), made less of (an eye does the same), most of all where
+// the whole sky crowds ahead.
+fn gain(d: f32) -> vec3<f32> {
+    let x = vec3<f32>(3.93, 4.36, 5.16);
+    let k = (exp(x) - 1.0) / (exp(min(x / d, vec3<f32>(40.0))) - 1.0);
+    return pow(k, mix(vec3<f32>(0.45), vec3<f32>(0.14), step(vec3<f32>(1.0), k)));
+}
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -28,15 +38,31 @@ struct Out {
 fn vertex(v: Vertex) -> Out {
     var out: Out;
     let world_from_local = get_world_from_local(v.instance_index);
-    var clip = mesh_position_local_to_clip(world_from_local, vec4<f32>(v.position, 1.0));
-    let flux = pow(10.0, -0.4 * (v.star.w - light.y)) * light.x;
+    // Seen from a ship near the speed of light, it is nearer the way ahead, and shifted.
+    let beta = length(rush.xyz);
+    var place = v.position;
+    var shifted = vec3<f32>(1.0);
+    var bright = 1.0;
+    if beta > 1e-4 {
+        let ahead = rush.xyz / beta;
+        let far = length(v.position);
+        let n = v.position / far;
+        let mu = dot(n, ahead);
+        let d = (1.0 + beta * mu) / sqrt(1.0 - beta * beta);
+        place = normalize(ahead * ((mu + beta) / (1.0 + beta * mu)) + (n - ahead * mu) / d) * far;
+        shifted = gain(d);
+        bright = max(shifted.r, max(shifted.g, shifted.b));
+        shifted /= bright;
+    }
+    var clip = mesh_position_local_to_clip(world_from_local, vec4<f32>(place, 1.0));
+    let flux = pow(10.0, -0.4 * (v.star.w - light.y)) * light.x * bright;
     // Pixels from the centre to the square's edge; the point's own falloff fits within.
     let radius = clamp(1.6 * pow(max(flux, 1e-6), 0.2), 1.6, 9.0);
     let peak = flux * 2.6 / (radius * radius);
     clip = vec4<f32>(clip.xy + v.corner * radius * 2.0 / view.viewport.zw * clip.w, clip.zw);
     out.clip = clip;
     out.corner = v.corner;
-    out.color = v.star.rgb * min(peak, 40.0);
+    out.color = v.star.rgb * shifted * min(peak, 40.0);
     return out;
 }
 

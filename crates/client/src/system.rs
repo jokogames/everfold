@@ -42,7 +42,11 @@ impl Plugin for SystemPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (aim_starlight, place_far_stars)
+                (
+                    aim_starlight,
+                    place_far_stars,
+                    fade_belts.run_if(resource_changed::<crate::relativity::Rush>),
+                )
                     .after(crate::player::follow_camera)
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_state(Screen::Playing)),
@@ -405,6 +409,7 @@ pub fn spawn_system(
                     Transform::default(),
                     bevy::light::NotShadowCaster,
                     DrawnIf(Param::Belts),
+                    BeltPoints(rgb(belt.color).to_linear()),
                 ));
             }
         });
@@ -709,19 +714,47 @@ fn turn_bodies(
 /// The star is a point, but a directional light aimed from it at what the camera looks at lights
 /// everything there as the star would.
 fn aim_starlight(
-    stars: Query<&Transform, (With<LightFrom>, Without<Starlight>)>,
+    origin: Res<crate::space::Origin>,
+    stars: Query<&WorldPos, (With<LightFrom>, Without<Starlight>)>,
     mut light: Query<&mut Transform, With<Starlight>>,
 ) {
     let (Ok(star), Ok(mut light)) = (stars.single(), light.single_mut()) else {
         return;
     };
-    // What the camera looks at is rendered at the origin.
-    let direction = (-star.translation).normalize_or(Vec3::NEG_Z);
+    // What the camera looks at is rendered at the origin. (Where the star truly is, not where it
+    // is seen from a ship near the speed of light.)
+    let direction = (origin.0 - star.0).as_vec3().normalize_or(Vec3::NEG_Z);
     *light = Transform::default().looking_to(direction, direction.any_orthonormal_vector());
+}
+
+/// The points of a belt, and their colour.
+#[derive(Component)]
+struct BeltPoints(LinearRgba);
+
+/// The belts, a few thousand points a thousand times fainter than the sky's stars, are gone when
+/// that gathers ahead of a ship near the speed of light.
+fn fade_belts(
+    rush: Res<crate::relativity::Rush>,
+    mut belts: Query<(
+        &BeltPoints,
+        &MeshMaterial3d<StandardMaterial>,
+        &mut Transform,
+    )>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let left = (1.0 - rush.beta / 0.35).max(0.0);
+    for (belt, material, mut at) in &mut belts {
+        if let Some(mut material) = materials.get_mut(&material.0) {
+            material.base_color = (belt.0 * left).into();
+            material.emissive = belt.0 * 0.6 * left;
+        }
+        at.scale = Vec3::splat(f32::from(u8::from(left > 0.0)));
+    }
 }
 
 /// The stars of other systems stay where they are in the sky, whatever the camera does.
 fn place_far_stars(
+    rush: Res<crate::relativity::Rush>,
     camera: Query<&Transform, (With<crate::sky::MainCamera>, Without<FarStar>)>,
     mut stars: Query<(&FarStar, &mut Transform)>,
 ) {
@@ -729,7 +762,7 @@ fn place_far_stars(
         return;
     };
     for (star, mut at) in &mut stars {
-        at.translation = camera.translation + star.0 * FAR_STARS;
+        at.translation = camera.translation + rush.seen(star.0).0 * FAR_STARS;
     }
 }
 

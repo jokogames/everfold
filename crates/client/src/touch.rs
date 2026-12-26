@@ -677,9 +677,8 @@ fn offer(
         steered: autopilot.engaged(),
         mines: ship.is_some_and(|(s, at)| crate::ship::may_mine(s.frame, at.translation)),
         asks: asked(KeyCode::KeyE),
-        wonders: ship.is_some_and(|(s, _)| {
-            s.frame == Frame::Station || crate::sights::sight_of(s.frame).is_some()
-        }),
+        // (Elsewhere, the button of the quest's card.)
+        wonders: ship.is_some_and(|(s, _)| crate::sights::sight_of(s.frame).is_some()),
     };
     for (pad, mut seen, mut color) in &mut pads {
         seen.set_if_neq(ui::shown(!busy && offered(pad.does, now)));

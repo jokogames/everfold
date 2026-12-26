@@ -53,7 +53,10 @@ impl Plugin for SkyPlugin {
             .add_systems(Update, drift_in_menu.run_if(in_state(Screen::Menu)))
             .add_systems(
                 Update,
-                sky_light.run_if(resource_changed::<crate::graphics::Graphics>),
+                sky_light.run_if(
+                    resource_changed::<crate::graphics::Graphics>
+                        .or_else(resource_changed::<crate::relativity::Rush>),
+                ),
             )
             .add_systems(
                 PostUpdate,
@@ -112,6 +115,9 @@ pub struct StarsMaterial {
     /// x: brightness, y: the magnitude of a one-pixel star.
     #[uniform(0)]
     light: Vec4,
+    /// Which way the ship goes, as long as its share of light's speed ([`crate::relativity`]).
+    #[uniform(1)]
+    rush: Vec4,
 }
 
 impl Material for StarsMaterial {
@@ -144,6 +150,8 @@ pub struct GlowMaterial {
     map: Handle<Image>,
     #[uniform(2)]
     light: Vec4,
+    #[uniform(3)]
+    rush: Vec4,
 }
 
 impl Material for GlowMaterial {
@@ -213,6 +221,7 @@ fn spawn_glow(
         MeshMaterial3d(materials.add(GlowMaterial {
             map: images.add(map),
             light: Vec4::splat(GLOW * graphics.sky()),
+            rush: Vec4::ZERO,
         })),
         NoFrustumCulling,
         bevy::light::NotShadowCaster,
@@ -300,6 +309,7 @@ fn draw_stars(
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(materials.add(StarsMaterial {
             light: Vec4::new(graphics.sky(), PIXEL_MAGNITUDE, 0.0, 0.0),
+            rush: Vec4::ZERO,
         })),
         NoFrustumCulling,
         bevy::light::NotShadowCaster,
@@ -348,9 +358,10 @@ fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Me
     .with_inserted_indices(Indices::U32(indices))
 }
 
-/// As bright as the player wants the sky.
+/// As bright as the player wants the sky, and as a ship near the speed of light sees it.
 fn sky_light(
     graphics: Res<crate::graphics::Graphics>,
+    rush: Res<crate::relativity::Rush>,
     mut stars: ResMut<Assets<StarsMaterial>>,
     mut glow: ResMut<Assets<GlowMaterial>>,
 ) {
@@ -358,12 +369,14 @@ fn sky_light(
     for id in all {
         if let Some(mut material) = stars.get_mut(id) {
             material.light.x = graphics.sky();
+            material.rush = rush.uniform();
         }
     }
     let all: Vec<_> = glow.ids().collect();
     for id in all {
         if let Some(mut material) = glow.get_mut(id) {
             material.light = Vec4::splat(GLOW * graphics.sky());
+            material.rush = rush.uniform();
         }
     }
 }

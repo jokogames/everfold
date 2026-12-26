@@ -127,7 +127,7 @@ fn look_at_star(
     time: Res<Time>,
     graphics: Res<Graphics>,
     cosmos: Res<Cosmos>,
-    passage: Res<Passage>,
+    (passage, rush): (Res<Passage>, Res<crate::relativity::Rush>),
     mut sunward: ResMut<Sunward>,
     mut cameras: Query<(&Transform, &Projection, &Camera, &mut Lens), With<MainCamera>>,
     stars: Query<&Transform, (With<Star>, Without<MainCamera>)>,
@@ -200,7 +200,11 @@ fn look_at_star(
             }
         }
         let strength = graphics.pick(Param::Glare, &[0.0, 0.55, 1.0, 1.6]);
-        lens.color = star_color(&cosmos).extend(strength);
+        // (From a ship near the speed of light: bluer and stronger ahead, out behind.)
+        let shift = rush.seen(rush.truly(way)).1;
+        let tint = Vec3::new(shift.powf(-0.12), 1.0, shift.powf(0.12));
+        let glow = shift.powf(0.35).min(2.0);
+        lens.color = (star_color(&cosmos) * tint).extend(strength * glow);
     }
     // At once into the dark, softly out of it.
     let k = 1.0 - (-2.2 * time.delta_secs()).exp();
@@ -224,7 +228,7 @@ fn look_at_star(
         graphics.pick(Param::Fringe, &strengths) * 0.05,
         graphics.pick(Param::Grain, &strengths),
     );
-    let (far, near) = graphics.pick(Param::Visor, &[(0.36, 0.06), (0.2, 0.032), (0.1, 0.016)]);
+    let (far, near) = graphics.pick(Param::Visor, &[(0.2, 0.032), (0.09, 0.013), (0.04, 0.005)]);
     lens.sight = Vec4::new(graphics.get(Param::Sight) as f32, far, near, 0.0);
 }
 

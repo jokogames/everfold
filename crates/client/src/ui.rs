@@ -21,7 +21,7 @@ pub const WARM: Color = Color::srgb(1.0, 0.82, 0.38);
 pub const BRIGHT: Color = Color::srgb(0.98, 0.94, 0.87);
 pub const SOFT: Color = Color::srgb(0.79, 0.71, 0.75);
 /// The paper itself.
-const PAPER: Color = Color::srgba(0.135, 0.085, 0.15, 0.965);
+pub const PAPER: Color = Color::srgba(0.135, 0.085, 0.15, 0.965);
 /// A piece laid on it that can be pressed: at rest, lit, chosen.
 pub const REST: Color = Color::srgb(0.225, 0.15, 0.24);
 pub const LIT: Color = Color::srgb(0.7, 0.25, 0.17);

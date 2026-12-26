@@ -12,7 +12,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use mmo_protocol::nav::{Frame, Site};
 use mmo_protocol::{ClientMessage, Place, platform};
 
-use crate::avatar::{Gait, Stride, spawn_avatar};
+use crate::avatar::{Gait, Limb, OwnArms, Part, Stride, Swing, spawn_arms, spawn_avatar};
 use crate::graphics::{Graphics, Param};
 use crate::net::Connection;
 use crate::ship::{Helm, Ship, pilot_view};
@@ -75,7 +75,8 @@ impl Plugin for PlayerPlugin {
             )
             .add_systems(
                 PostUpdate,
-                follow_camera
+                (follow_camera, swing_arms)
+                    .chain()
                     .after(crate::space::place_around_origin)
                     .before(bevy::transform::TransformSystems::Propagate)
                     .run_if(in_state(Screen::Playing)),
@@ -95,6 +96,55 @@ const NEAREST: f32 = 1.5;
 /// The dot in the middle of the view, in first person.
 #[derive(Component)]
 struct Dot;
+
+/// One's arms, before the view in first person: they swing with the steps, one forward while the
+/// other goes back, wider and higher as one runs, and go up in a leap.
+#[allow(clippy::type_complexity)]
+fn swing_arms(
+    time: Res<Time>,
+    rig: Option<Res<CameraRig>>,
+    compas: Option<Res<crate::compas::Compas>>,
+    helm: Option<Res<Helm>>,
+    mut swing: Local<Swing>,
+    bodies: Query<&Player>,
+    cameras: Query<&Transform, (With<MainCamera>, Without<OwnArms>, Without<Limb>)>,
+    mut arms: Query<(Entity, &mut Transform, &mut Visibility), (With<OwnArms>, Without<Limb>)>,
+    mut joints: Query<(&Part, &Limb, &mut Transform)>,
+) {
+    let (Ok((root, mut at, mut seen)), Ok(camera), Ok(body)) =
+        (arms.single_mut(), cameras.single(), bodies.single())
+    else {
+        return;
+    };
+    let away = compas.is_some_and(|c| c.active) || helm.is_some_and(|h| h.ship.is_some());
+    let inside = rig.is_some_and(|r| r.first_person()) && !away;
+    seen.set_if_neq(crate::ui::shown(inside));
+    if !inside {
+        return;
+    }
+    let dt = time.delta_secs();
+    let speed = body.velocity.xz().length();
+    let ease = |from: f32, to: f32, rate: f32| from + (to - from) * (1.0 - (-rate * dt).exp());
+    // (The same stride as the view sways with.)
+    swing.phase += dt * speed / (0.7 + speed * 0.06) * std::f32::consts::PI;
+    let walks = f32::from(u8::from(body.grounded)) * (speed / 2.5).min(1.0);
+    swing.wide = ease(swing.wide, walks, 8.0);
+    swing.run = ease(
+        swing.run,
+        ((speed - 3.0) / 5.0).clamp(0.0, 1.0) * walks,
+        6.0,
+    );
+    swing.air = ease(swing.air, f32::from(u8::from(!body.grounded)), 7.0);
+    swing.breath = (time.elapsed_secs() * 1.6).sin();
+    *at = *camera;
+    for (part, limb, mut joint) in &mut joints {
+        if part.of(root)
+            && let Some(place) = swing.place(*limb)
+        {
+            *joint = place;
+        }
+    }
+}
 
 /// In first person, one's own body is not drawn, and a dot shows what is looked at.
 #[allow(clippy::type_complexity)]
@@ -262,6 +312,18 @@ fn spawn_player(
             Visibility::default(),
         ))
         .with_children(|body| {
+            // (Left where they are seen from: the view, see `swing_arms`.)
+            body.commands()
+                .spawn((InGame, OwnArms, Transform::default(), Visibility::Hidden))
+                .with_children(|arms| {
+                    spawn_arms(
+                        arms,
+                        &mut meshes,
+                        &mut materials,
+                        crate::avatar::Style::of_name(&session.name),
+                    );
+                })
+                .insert_recursive::<Children>(bevy::light::NotShadowCaster);
             body.spawn((
                 Model,
                 Gait::Idle,

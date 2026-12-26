@@ -58,6 +58,7 @@ impl Plugin for HudPlugin {
                     scroll_cards,
                     cards,
                     follow_card,
+                    quest_button,
                     help_card,
                 )
                     .chain()
@@ -898,7 +899,81 @@ fn spawn_journal(mut commands: Commands, icons: Res<Icons>) {
                 ],
             ));
             ui::gauge(card, FollowGauge, WARM, 24);
+            // On with it from wherever one is, or a stop.
+            card.spawn((
+                QuestButton,
+                Button,
+                Lights(BUTTON, BUTTON_LIT),
+                BackgroundColor(BUTTON),
+                Node {
+                    height: Val::Px(if crate::touch::on() { 38.0 } else { 28.0 }),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    column_gap: Val::Px(8.0),
+                    border_radius: ui::corners(7.0),
+                    ..default()
+                },
+                children![
+                    (QuestKey, Pickable::IGNORE, key("G")),
+                    (QuestWord, Pickable::IGNORE, label("", 13.0, 600, BRIGHT)),
+                ],
+            ));
         });
+}
+
+/// The button of the followed quest's card, its key and its word.
+#[derive(Component)]
+struct QuestButton;
+#[derive(Component)]
+struct QuestKey;
+#[derive(Component)]
+struct QuestWord;
+
+#[allow(clippy::type_complexity)]
+fn quest_button(
+    autopilot: Res<Autopilot>,
+    journal: Option<Res<Journal>>,
+    helm: Option<Res<Helm>>,
+    mut onward: ResMut<crate::journal::Onward>,
+    pressed: Query<&Interaction, (Changed<Interaction>, With<QuestButton>)>,
+    mut buttons: Query<&mut Node, With<QuestButton>>,
+    keys: Query<&Children, With<QuestKey>>,
+    mut texts: Query<&mut Text>,
+    words: Query<Entity, With<QuestWord>>,
+) {
+    if pressed.iter().any(|i| *i == Interaction::Pressed) {
+        onward.0 = true;
+    }
+    let far = journal
+        .and_then(|j| j.followed)
+        .is_some_and(|id| matches!(id, FIRST_ORE | WONDERS | NIGHT | CONTACT));
+    for mut node in &mut buttons {
+        let display = if far { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    let flying = helm.is_some_and(|h| h.ship.is_some());
+    let going = crate::journal::under_way(&autopilot);
+    let word = if going {
+        t("Stop", "Arrêter")
+    } else if flying {
+        t("On with the quest", "Reprendre la quête")
+    } else {
+        t("Go there", "Y aller")
+    };
+    for word_at in &words {
+        if let Ok(mut text) = texts.get_mut(word_at) {
+            set_text(&mut text, word);
+        }
+    }
+    for children in &keys {
+        for child in children.iter() {
+            if let Ok(mut text) = texts.get_mut(child) {
+                set_text(&mut text, if going { "X" } else { "G" });
+            }
+        }
+    }
 }
 
 /// The journal's cards: the way back to one's ship, then the quests.
@@ -1152,24 +1227,33 @@ fn follow_card(
         return;
     }
     let hold = own_hold(&ships, &session.name);
+    let away = (flown.single()).is_ok_and(|(ship, _)| ship.frame != Frame::Station);
     let title = journal
         .quests
         .iter()
         .find(|q| q.id == id)
         .map_or(t("Back to my ship", "Retour à mon vaisseau"), |q| q.title);
     let line = match (id, on_foot) {
-        (NIGHT | CONTACT, _) => t(
-            "Where: in the list of places",
-            "Où : dans la liste des lieux",
+        (NIGHT, false) => t(
+            "The autopilot knows the way to the city",
+            "Le pilote automatique connaît le chemin de la ville",
         ),
-        (FIRST_ORE | WONDERS, true) => t(
+        (CONTACT, false) => t(
+            "The autopilot goes to the next signal",
+            "Le pilote automatique va au prochain signal",
+        ),
+        (FIRST_ORE | WONDERS | NIGHT | CONTACT, true) => t(
             "Take your ship's controls",
             "Prenez les commandes du vaisseau",
         ),
-        (WONDERS, false) if crate::touch::on() => {
-            t("Wonder: to the next one", "Merveille : vers la prochaine")
-        }
-        (WONDERS, false) => t("G: to the next one", "G : vers la prochaine"),
+        (WONDERS, false) => t(
+            "The autopilot goes to the next one",
+            "Le pilote automatique va à la prochaine",
+        ),
+        (FIRST_ORE, false) if away => t(
+            "Far from here: back to the station first",
+            "Loin d'ici : d'abord, retour à la station",
+        ),
         (FIRST_ORE, false) if hold >= 1.0 => t(
             "Hold full: back to the hangar",
             "Soute pleine : retour au hangar",

@@ -1427,6 +1427,24 @@ impl Nav {
         self.world(beacon.frame(id), arrival_base(beacon), t)
     }
 
+    /// The middle of what a beacon is of (not where ships come out beside it), around its star.
+    pub fn middle(&self, id: u32, t: f64) -> V3 {
+        let Some(beacon) = self.beacon(id) else {
+            return [0.0; 3];
+        };
+        let system = self.system(beacon.system);
+        match beacon.anchor {
+            Anchor::Star => [0.0; 3],
+            Anchor::Companion(i) => system.companion_state(i, t).position,
+            Anchor::Planet(i) => system.planet_state(i, t).position,
+            Anchor::Moon(i) => self.moon_position(beacon.system, i, t),
+            Anchor::Portal(i) => self.portal_position(i, t),
+            Anchor::Station => crate::sol::station_state(system, t).position,
+            Anchor::Sight(_) => self.world(beacon.frame(id), [0.0; 3], t),
+            Anchor::Belt(_) | Anchor::Platform(_) | Anchor::Town => self.beacon_world(id, t),
+        }
+    }
+
     /// The legs from a frame to a beacon: warps within a system, through the portals between
     /// systems. Empty when there already, or no way there.
     pub fn route(&self, from: Frame, to: u32) -> Vec<Leg> {
@@ -2197,7 +2215,7 @@ mod tests {
             start: t,
             duration: warp_duration(d),
             way: Way::Boost,
- stop: None,
+            stop: None,
         };
         let mut open = 0;
         for i in 0..=40 {
@@ -2431,7 +2449,7 @@ mod tests {
             start: t,
             duration: warp_duration(d),
             way: Way::Boost,
- stop: None,
+            stop: None,
         };
         let (end, _) = nav.warp_position(&warp, t + warp.duration);
         let gap = orbit::length(orbit::sub(
@@ -2488,7 +2506,7 @@ mod tests {
             start: t,
             duration: warp_duration(nav.warp_distance(from, at, to, t)),
             way: Way::Boost,
- stop: None,
+            stop: None,
         };
         assert_eq!(relays().len(), 36);
         for (portal, shape) in PORTALS.iter().enumerate() {
@@ -2560,7 +2578,7 @@ mod tests {
                     start: t,
                     duration: warp_duration(d),
                     way: Way::Boost,
- stop: None,
+                    stop: None,
                 };
                 let mut nearest = f64::INFINITY;
                 for k in 0..=4_000 {

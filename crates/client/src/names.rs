@@ -32,7 +32,7 @@ impl Plugin for NamesPlugin {
 
 /// A name on screen, whichever body it is given to this frame.
 #[derive(Component)]
-struct NameTag(usize);
+pub struct NameTag(usize);
 
 /// How many names there are at most at once.
 const TAGS: usize = 40;
@@ -189,8 +189,9 @@ pub fn bodies(cosmos: &Cosmos, universe: f64, view: DVec3, target: Option<u32>) 
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn name_bodies(
+pub fn name_bodies(
     (time, graphics): (Res<Time>, Res<crate::graphics::Graphics>),
+    (rush, next): (Res<crate::relativity::Rush>, Res<crate::landmark::Next>),
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     origin: Res<Origin>,
@@ -235,13 +236,22 @@ fn name_bodies(
             a.rank.cmp(&b.rank).then(nearer)
         });
         for body in order {
+            // (The next one has its card.)
+            if body.beacon.is_some() && body.beacon == next.0 {
+                continue;
+            }
             let d = body.from_view.length().max(1.0);
-            let way = eye.rotation.inverse() * (body.from_view / d).as_vec3();
+            let (way, shift) = rush.seen((body.from_view / d).as_vec3());
+            let way = eye.rotation.inverse() * way;
             if way.z > -0.05 || shown.len() == TAGS {
                 continue;
             }
             let center = size * 0.5 + Vec2::new(way.x, -way.y) / -way.z * focal;
-            let disc = (body.radius / d).min(0.95).asin().tan() as f32 * focal;
+            let disc = (body.radius / (d * f64::from(shift)))
+                .min(0.95)
+                .asin()
+                .tan() as f32
+                * focal;
             if center.x < 0.0 || center.x > size.x || center.y < 0.0 || center.y > size.y {
                 continue;
             }

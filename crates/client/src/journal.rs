@@ -12,8 +12,12 @@ use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
 
 use crate::net::Connection;
-use crate::player::Player;
+use crate::player::{Footing, Player};
+use crate::ship::{Helm, Helmed, Ship};
+use crate::space::Cosmos;
+use crate::travel::{Autopilot, Goal, Passage, Phase, set_off};
 use crate::{Screen, Session};
+use mmo_protocol::nav::{self, Frame};
 use mmo_protocol::rules;
 use mmo_protocol::sights::{self, SIGHTS};
 
@@ -36,9 +40,129 @@ pub struct JournalPlugin;
 
 impl Plugin for JournalPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(Screen::Playing), open_journal)
-            .add_systems(Update, check_quests.run_if(in_state(Screen::Playing)));
+        app.init_resource::<Onward>()
+            .add_systems(OnEnter(Screen::Playing), open_journal)
+            .add_systems(
+                Update,
+                (check_quests, onward)
+                    .chain()
+                    .run_if(in_state(Screen::Playing)),
+            );
     }
+}
+
+/// The button of the quest's card pressed: on with it, or a stop.
+#[derive(Resource, Default)]
+pub struct Onward(pub bool);
+
+/// Where a quest leads now.
+#[derive(Debug, Clone)]
+enum Toward {
+    Place(u32),
+    Point(Goal),
+}
+
+/// Where the quest leads a pilot from the frame they are in, wherever that is.
+fn toward(
+    quest: &str,
+    frame: Frame,
+    full: bool,
+    seen: &crate::sights::Seen,
+    contact: &crate::contact::Contact,
+) -> Option<Toward> {
+    use crate::sights::{beacon_of, next_sight, sight_of};
+    Some(match quest {
+        // The station first, from wherever one strayed.
+        FIRST_ORE if frame != Frame::Station => Toward::Place(0),
+        FIRST_ORE if full => Toward::Point(Goal {
+            frame,
+            at: Vec3::new(0.0, rules::HANGAR_FLIGHT_HEIGHT, rules::OUTSIDE_Z),
+            stop: 20.0,
+            name: t("Hangar", "Hangar").into(),
+        }),
+        FIRST_ORE => Toward::Point(Goal {
+            frame,
+            at: Vec3::from_array(rules::ASTEROID_CENTER),
+            stop: rules::ASTEROID_RADIUS + 110.0,
+            name: t("The great asteroid", "Le grand astéroïde").into(),
+        }),
+        WONDERS => {
+            let here = sight_of(frame).filter(|i| *i < sights::WONDERS);
+            Toward::Place(beacon_of(next_sight(&seen.all, here)))
+        }
+        CONTACT => Toward::Place(beacon_of(sights::CONTACTS + contact.next()?)),
+        NIGHT => Toward::Place(
+            (0u32..)
+                .zip(nav::beacons())
+                .find(|(_, b)| b.anchor == nav::Anchor::Town)
+                .map(|(id, _)| id)?,
+        ),
+        _ => return None,
+    })
+}
+
+/// G, or the button of the quest's card: on with what is followed, from wherever one is, by the
+/// autopilot. At a wonder, G goes on to the next one, followed or not.
+#[allow(clippy::too_many_arguments)]
+fn onward(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    cosmos: Res<Cosmos>,
+    passage: Res<Passage>,
+    seen: Res<crate::sights::Seen>,
+    contact: Res<crate::contact::Contact>,
+    journal: Option<Res<Journal>>,
+    helm: Option<ResMut<Helm>>,
+    mut asked: ResMut<Onward>,
+    mut autopilot: ResMut<Autopilot>,
+    flown: Query<(&Ship, &Transform), With<Helmed>>,
+    walkers: Query<&Footing, With<Player>>,
+) {
+    let button = std::mem::take(&mut asked.0);
+    let (Ok(footing), Some(mut helm)) = (walkers.single(), helm) else {
+        return;
+    };
+    let flown = flown.single().ok().filter(|_| helm.ship.is_some());
+    // (On foot, G is for other things.)
+    if !button && !(flown.is_some() && keys.just_pressed(KeyCode::KeyG)) {
+        return;
+    }
+    if button && under_way(&autopilot) {
+        if flown.is_some() {
+            helm.stop = true;
+        } else {
+            autopilot.cancel();
+        }
+        return;
+    }
+    let frame = flown.map_or(footing.frame, |(ship, _)| ship.frame);
+    let followed = journal.and_then(|j| j.followed);
+    let at_wonder = crate::sights::sight_of(frame).is_some_and(|i| i < sights::WONDERS);
+    let quest = match followed {
+        Some(quest) if button || !at_wonder => quest,
+        _ if at_wonder => WONDERS,
+        _ => return,
+    };
+    let full = flown.is_some_and(|(ship, _)| ship.hold >= rules::HOLD);
+    let now = time.elapsed_secs_f64();
+    match toward(quest, frame, full, &seen, &contact) {
+        Some(Toward::Place(to)) => {
+            autopilot.beside(None);
+            set_off(&mut autopilot, &cosmos, &passage, to, flown, frame, now);
+        }
+        Some(Toward::Point(goal)) => match flown {
+            Some((ship, at)) if ship.warp.is_none() => autopilot.fly_to(goal, at.translation, now),
+            Some(_) => helm.stop = true,
+            None => autopilot.fly_to_on_foot(goal, now),
+        },
+        None => {}
+    }
+}
+
+/// Whether the autopilot is going somewhere (not going round what it came to see).
+pub fn under_way(autopilot: &Autopilot) -> bool {
+    autopilot.then.is_some()
+        || autopilot.engaged() && !matches!(autopilot.phase, Phase::Contemplate | Phase::Escort)
 }
 
 pub struct Quest {
@@ -157,11 +281,11 @@ fn open_journal(mut commands: Commands, session: Res<Session>, time: Res<Time>) 
                 description: if crate::touch::on() {
                     t(
                         "Eight wonders stand round the station, a few seconds of ultra-boost \
-                         away. At the controls, Wonder takes you to the next one; the autopilot \
-                         then goes round it, for the view.",
+                         away. At the controls, the button of this quest's card takes you to the \
+                         next one; the autopilot then goes round it, for the view.",
                         "Huit merveilles entourent la station, à quelques secondes d'ultra-boost. \
-                         Aux commandes, Merveille vous mène à la suivante ; le pilote automatique \
-                         en fait ensuite le tour, pour la vue.",
+                         Aux commandes, le bouton de la carte de quête vous mène à la suivante ; \
+                         le pilote automatique en fait ensuite le tour, pour la vue.",
                     )
                 } else {
                     t(
@@ -277,6 +401,29 @@ fn check_quests(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quest_leads_on_from_anywhere() {
+        let (seen, contact) = Default::default();
+        let place = |quest, frame| match toward(quest, frame, false, &seen, &contact) {
+            Some(Toward::Place(to)) => to,
+            other => panic!("{quest}: {other:?}"),
+        };
+        // Strayed by another star: every quest has its way back.
+        let nav = nav::Nav::default();
+        let far = nav.star_beacon(5).expect("a star");
+        for quest in [FIRST_ORE, WONDERS, NIGHT, CONTACT] {
+            let to = place(quest, Frame::Beacon(far));
+            assert!(
+                !nav.route_down(Frame::Beacon(far), to).is_empty(),
+                "{quest}"
+            );
+        }
+        assert!(matches!(
+            toward(FIRST_ORE, Frame::Station, false, &seen, &contact),
+            Some(Toward::Point(_))
+        ));
+    }
 
     #[test]
     fn a_click_follows_and_another_stops() {

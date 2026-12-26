@@ -305,6 +305,13 @@ fn compas(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Thing> {
 #[derive(Component)]
 pub struct Part(Entity);
 
+impl Part {
+    /// Whether it is of that body.
+    pub fn of(&self, root: Entity) -> bool {
+        self.0 == root
+    }
+}
+
 /// Where a body is in its stride.
 #[derive(Component, Default)]
 pub struct Stride(f32);
@@ -463,6 +470,90 @@ fn spawn_limb(
                 });
             }
         });
+}
+
+/// One's own arms, as one sees them in first person: apart from the body, which is not drawn then,
+/// and hung from the view.
+#[derive(Component)]
+pub struct OwnArms;
+
+/// The two arms, under an entity that is given an [`OwnArms`].
+pub fn spawn_arms(
+    parent: &mut ChildSpawnerCommands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    style: Style,
+) {
+    let root = parent.target_entity();
+    let look = Look::new(materials, &style);
+    let skin = materials.add(StandardMaterial {
+        perceptual_roughness: 0.62,
+        reflectance: 0.35,
+        ..default()
+    });
+    let colors = style.colors();
+    let arms = limbs(meshes, &look, &style)
+        .into_iter()
+        .filter(|hung| matches!(hung.limb, Limb::LeftArm | Limb::RightArm));
+    for hung in arms {
+        let mut none = None;
+        spawn_limb(
+            parent,
+            meshes,
+            &skin,
+            &colors,
+            root,
+            hung,
+            Vec3::ONE,
+            &mut none,
+            true,
+        );
+    }
+}
+
+/// How one's own arms are held: where in the stride, how wide it swings (0 to 1), from walking (0)
+/// to running (1), how far up they go in a leap or a fall (0 to 1), and the breath (−1 to 1).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Swing {
+    pub phase: f32,
+    pub wide: f32,
+    pub run: f32,
+    pub air: f32,
+    pub breath: f32,
+}
+
+impl Swing {
+    /// Where a joint of an arm is about the eyes, x to the right and -z ahead.
+    pub fn place(&self, limb: Limb) -> Option<Transform> {
+        let (right, upper) = match limb {
+            Limb::LeftArm => (false, true),
+            Limb::RightArm => (true, true),
+            Limb::LeftForearm => (false, false),
+            Limb::RightForearm => (true, false),
+            _ => return None,
+        };
+        let side = if right { 1.0 } else { -1.0 };
+        // One forward while the other goes back.
+        let swing = self.phase.sin() * side * self.wide;
+        let forward = swing.max(0.0);
+        if !upper {
+            let bend = 1.12 + 0.1 * self.run + 0.12 * forward - 0.2 * self.air;
+            return Some(Transform::from_xyz(0.0, ELBOW, 0.0).with_rotation(
+                // (Turned in a little: the hands come toward the middle.)
+                Quat::from_rotation_y(side * 0.22) * Quat::from_rotation_x(bend),
+            ));
+        }
+        let lift = 0.42 + swing * (0.26 + 0.14 * self.run) + 0.35 * self.air + self.breath * 0.012;
+        let at = Vec3::new(
+            side * (0.25 + 0.05 * self.air),
+            -0.2 + self.breath * 0.004 + 0.03 * self.run
+                - (self.phase.cos().abs()) * 0.02 * self.wide,
+            0.06 - swing * 0.07,
+        );
+        Some(Transform::from_translation(at).with_rotation(
+            Quat::from_rotation_z(side * (0.1 + 0.25 * self.air)) * Quat::from_rotation_x(lift),
+        ))
+    }
 }
 
 /// Where a joint sits when the body stands still.

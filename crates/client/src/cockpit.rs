@@ -10,7 +10,7 @@ use mmo_protocol::rules;
 use crate::lang::{french, t};
 use crate::player::{Footing, Player};
 use crate::ship::{Helm, Helmed, Ship};
-use crate::space::{Cosmos, Origin, distance_live, distance_text, speed_parts};
+use crate::space::{Cosmos, Origin, distance_live, distance_text, duration_text, speed_parts};
 use crate::trail::Trail;
 use crate::travel::{Autopilot, Passage};
 use crate::ui::{
@@ -281,7 +281,10 @@ fn instruments(
         Some(w) => {
             let at = |t: f64| DVec3::from_array(cosmos.nav.warp_pose(&w, t).0);
             match w.way {
-                Way::Boost => (at(universe + 0.1) - at(universe)).length() * 10.0,
+                // (So much covered in the ship's time: under light's speed all the same.)
+                Way::Boost => {
+                    crate::relativity::speed((at(universe + 0.1) - at(universe)).length() * 10.0)
+                }
                 // Against the ground, not the star.
                 _ => {
                     let high = |t: f64| cosmos.nav.altitude(&w, t).unwrap_or(0.0);
@@ -359,7 +362,7 @@ fn voyage(
     time: Res<Time>,
     session: Res<Session>,
     cosmos: Res<Cosmos>,
-    origin: Res<Origin>,
+    (origin, rush): (Res<Origin>, Res<crate::relativity::Rush>),
     autopilot: Res<Autopilot>,
     trail: Res<Trail>,
     flown: Query<(&Ship, &GlobalTransform), With<Helmed>>,
@@ -451,12 +454,20 @@ fn voyage(
             let whole = cosmos
                 .nav
                 .warp_distance(w.from, w.from_position, w.to, universe);
-            let seconds = (w.start + w.duration - universe).max(0.0);
-            (
-                left,
-                1.0 - left / whole.max(1.0),
-                format!("{} {seconds:.0} s", t("there in", "arrivée dans")),
-            )
+            let seconds = (w.end() - universe).max(0.0);
+            let coming = if w.stop.is_some() {
+                t("stopping", "arrêt en cours").to_string()
+            } else {
+                format!("{} {seconds:.0} s", t("there in", "arrivée dans"))
+            };
+            // The time that goes by for the others, once it differs.
+            let arrival = if rush.outside > (universe - w.start).max(0.0) + 5.0 {
+                let outside = duration_text(rush.outside);
+                format!("{coming} · {} +{outside}", t("outside", "dehors"))
+            } else {
+                coming
+            };
+            (left, 1.0 - left / whole.max(1.0), arrival)
         }
         None => {
             let here = origin.0 + at.translation().as_dvec3();

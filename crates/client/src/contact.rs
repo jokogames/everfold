@@ -475,6 +475,11 @@ impl Contact {
         None
     }
 
+    /// The first of them not understood yet.
+    pub fn next(&self) -> Option<usize> {
+        self.met.iter().position(|m| !*m)
+    }
+
     /// Whether all of them were understood.
     pub fn everyone(&self) -> bool {
         self.met.iter().all(|m| *m)

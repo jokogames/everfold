@@ -1,7 +1,8 @@
 //! The menu of a right click, the mouse free, on anything one sees: a world, the star, a portal or a
-//! relay, a station, a ship, a base, someone, a piece of furniture, the ground. For now it holds "Head
-//! there" and "Infos". What is under the mouse is found by a ray from the view: the nearest thing it
-//! meets; or the name written over the view, when the click is on one.
+//! relay, a station, a ship, a base, someone, a leviathan, a rock, a piece of furniture, the ground.
+//! It holds "Go there", "Follow" and "Infos". What is under the mouse is found by a ray from the
+//! view: the nearest thing it meets, a little aside if nothing is right under it; or the name
+//! written over the view, when the click is on one and nothing near is there.
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -19,13 +20,16 @@ use crate::names::{self, Labels};
 use crate::others::Other;
 use crate::player::{self, Footing, Player, Underfoot, keys_direction};
 use crate::ship::{Helm, Helmed, Ship};
+use crate::sights::Relic;
 use crate::sky::MainCamera;
 use crate::space::{Cosmos, Origin, distance_text, number};
+use crate::station::halls::Hall;
 use crate::station::{Deck, Insides, Person, Station, room_here};
 use crate::system::Frames;
-use crate::travel::{Autopilot, Goal, Passage, set_off};
+use crate::town::{Dancer, Moving};
+use crate::travel::{Autopilot, Chase, Goal, Passage, set_off, set_off_after};
 use crate::ui::{self, ACCENT, BRIGHT, Icon, Icons, Lights, SOFT};
-use crate::voxel::{Finish, Solid, VoxelBody};
+use crate::voxel::{Finish, Grid, Solid, VoxelBody};
 use crate::{InGame, Screen, Session};
 
 pub struct ContextPlugin;
@@ -37,8 +41,9 @@ impl Plugin for ContextPlugin {
             .add_systems(OnExit(Screen::Playing), forget)
             .add_systems(
                 Update,
-                (ask, point, choose, draw, stroll)
+                (ask, point, choose, draw, stroll, after)
                     .chain()
+                    .before(crate::ship::fly)
                     .after(crate::travel::walk_to_ship)
                     .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
             );
@@ -53,6 +58,19 @@ pub struct Context {
     pub open: Option<Open>,
     /// Where the right button went down, and how far the mouse has gone since.
     pressed: Option<(Vec2, f32)>,
+    /// Picked by a capture scenario, as a click would.
+    picked: Option<Choice>,
+}
+
+impl Context {
+    /// "Go there" of the menu open, or "Follow".
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn pick(&mut self, follow: bool) {
+        if let Some(open) = &self.open {
+            println!("menu: {} / {} / {:?}", open.kind, open.title, open.go);
+        }
+        self.picked = Some(if follow { Choice::Follow } else { Choice::Go });
+    }
 }
 
 /// What was clicked, and what is said of it.
@@ -62,6 +80,8 @@ pub struct Open {
     pub title: String,
     distance: f64,
     go: Result<Go, &'static str>,
+    /// What is followed with "Follow"; none for what does not move by itself.
+    follow: Option<Follow>,
     lines: Vec<(&'static str, String)>,
     words: &'static str,
     pub infos: bool,
@@ -76,6 +96,15 @@ impl Open {
         self.infos = true;
         self.drawn = false;
     }
+}
+
+/// What to follow.
+#[derive(Clone, Debug)]
+pub enum Follow {
+    /// A body, by its beacon: there, then beside it.
+    Body(u32),
+    /// Something of the scene that moves, as near as that.
+    Thing(Entity, f32),
 }
 
 /// How to head there.
@@ -95,6 +124,9 @@ pub enum Go {
 /// A walk by oneself to a point: what is left of the way.
 #[derive(Resource, Default)]
 pub struct Stroll {
+    /// Whom it is after, if they move, whether they are followed, and when it last looked.
+    on: Option<(Entity, bool)>,
+    looked: f64,
     way: Vec<Vec2>,
     stop: f32,
     nearest: f32,
@@ -171,13 +203,70 @@ enum Thing {
     /// in its own frame).
     Surface(u32, [f32; 3]),
     Station(Vec3),
-    Asteroid(Vec3),
+    Asteroid(Entity, Vec3),
     Ship(Entity, Vec3),
     Someone(Entity, Vec3),
-    Person(Role, Vec3),
-    Creature(Beast, Vec3),
+    Person(Entity, Role, Vec3),
+    /// Someone at the feast, in the party city.
+    Reveller(Entity, Vec3),
+    Creature(Entity, Beast, Vec3),
+    /// A piece of a sight, and how wide it is.
+    Relic(Entity, Vec3, f32),
+    /// A rock of a belt, and its radius.
+    Rock(Vec3, f32),
+    /// The party city, and what turns there.
+    City(Entity, Vec3, bool),
     Aboard(Vec3, Option<(Finish, [f32; 4])>),
     Ground(Vec3),
+}
+
+impl Thing {
+    /// What moves by itself and one can go after.
+    fn follow(&self) -> Option<Follow> {
+        Some(match *self {
+            Thing::Beacon(id) | Thing::Surface(id, _) => Follow::Body(id),
+            Thing::Station(_) => Follow::Body(0),
+            Thing::Asteroid(entity, _) => Follow::Thing(entity, rules::ASTEROID_RADIUS + 110.0),
+            Thing::Ship(entity, _) => Follow::Thing(entity, 25.0),
+            Thing::Someone(entity, _) | Thing::Person(entity, ..) | Thing::Reveller(entity, _) => {
+                Follow::Thing(entity, 1.8)
+            }
+            Thing::Creature(entity, ref beast, _) => Follow::Thing(entity, beast.long * 0.7 + 1.5),
+            Thing::Relic(entity, _, wide) => Follow::Thing(entity, wide * 0.8 + 60.0),
+            Thing::City(entity, _, true) => Follow::Thing(entity, 14.0),
+            _ => return None,
+        })
+    }
+
+    /// Whether it is in the scene about one, not a body of the sky.
+    fn about(&self) -> bool {
+        !matches!(
+            self,
+            Thing::Beacon(_) | Thing::Neighbour(_) | Thing::Sky(_) | Thing::Surface(..)
+        )
+    }
+}
+
+/// How far from the mouse something is still picked when nothing is right under it, pixels.
+const ASIDE: f32 = 9.0;
+
+/// Where a look meets a grid standing in the scene, or one a little beside it: some things are
+/// thin, or far, and move.
+fn meets_grid(grid: &Grid, at: &GlobalTransform, from: Vec3, ways: &[Vec3]) -> Option<f32> {
+    let (min, max) = grid.bounds()?;
+    let into = at.affine().inverse();
+    let start = into.transform_point3(from);
+    let reach = (max - min).length() + grid.scale * 2.0;
+    ways.iter().find_map(|way| {
+        let look = into.transform_vector3(*way).normalize_or(Vec3::Z);
+        let first = enters(start, look, min, max)?;
+        let begin = (first - grid.scale).max(0.0);
+        let (_, d) = first_solid(grid, start + look * begin, look, reach)?;
+        Some(
+            at.transform_point(start + look * (begin + d))
+                .distance(from),
+        )
+    })
 }
 
 /// Where a look comes nearest to a line standing up from `feet`, if that near.
@@ -193,7 +282,7 @@ type Scene<'w, 's> = (
     Query<'w, 's, &'static GlobalTransform, With<Station>>,
     Query<'w, 's, &'static VoxelBody, With<Insides>>,
     Query<'w, 's, (&'static Solid, &'static GlobalTransform)>,
-    Query<'w, 's, &'static GlobalTransform, With<Asteroid>>,
+    Query<'w, 's, (Entity, &'static GlobalTransform), With<Asteroid>>,
     Query<
         'w,
         's,
@@ -209,20 +298,35 @@ type Scene<'w, 's> = (
         'w,
         's,
         (
-            &'static Person,
+            Entity,
+            Option<&'static Person>,
             &'static GlobalTransform,
-            &'static Visibility,
+            &'static InheritedVisibility,
         ),
+        Or<(With<Person>, With<Dancer>)>,
     >,
     Query<'w, 's, &'static GlobalTransform>,
     Query<
         'w,
         's,
         (
+            Entity,
             &'static Creature,
             &'static GlobalTransform,
             &'static Visibility,
         ),
+    >,
+    Query<'w, 's, (Entity, &'static Relic, &'static GlobalTransform)>,
+    Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static VoxelBody,
+            &'static GlobalTransform,
+            Has<Moving>,
+        ),
+        Or<(With<Hall>, With<Moving>)>,
     >,
 );
 
@@ -233,7 +337,8 @@ fn point(
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     origin: Res<Origin>,
-    (deck, frames, labels, underfoot, fauna): (
+    (rush, deck, frames, labels, underfoot, fauna): (
+        Res<crate::relativity::Rush>,
         Res<Deck>,
         Res<Frames>,
         Res<Labels>,
@@ -250,7 +355,8 @@ fn point(
     let Some(at) = context.asked.take() else {
         return;
     };
-    let (stations, insides, solids, rocks, ships, others, people, places, creatures) = scene;
+    let (stations, insides, solids, rocks, ships, others, people, places, creatures, relics, city) =
+        scene;
     let (Ok((camera, eye, projection)), Ok((footing, body, under)), Ok(station)) =
         (cameras.single(), walkers.single(), stations.single())
     else {
@@ -260,6 +366,14 @@ fn point(
         return;
     };
     let (from, way) = (ray.origin, *ray.direction);
+    // The look, then others about it.
+    let ways: Vec<Vec3> = std::iter::once(way)
+        .chain((0..8).filter_map(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let beside = at + Vec2::new(a.cos(), a.sin()) * ASIDE;
+            (camera.viewport_to_world(eye, beside).ok()).map(|ray| *ray.direction)
+        }))
+        .collect();
     let universe = session.universe_time(&time);
     let pilot = flown.single().ok();
     // The frame one is in, whatever moves there, and where it is in the scene.
@@ -308,14 +422,14 @@ fn point(
             }
         }
     }
-    for rock in rocks.iter().filter(|_| by_station) {
+    for (entity, rock) in rocks.iter().filter(|_| by_station) {
         let to = rock.translation() - from;
         let along = to.dot(way);
         if hides(to, rules::ASTEROID_RADIUS, way, f32::INFINITY) {
             let d = along - rules::ASTEROID_RADIUS * 0.9;
             found.push((
                 d.max(1.0),
-                Thing::Asteroid(inside.transform_point3(rock.translation())),
+                Thing::Asteroid(entity, inside.transform_point3(rock.translation())),
             ));
         }
     }
@@ -352,17 +466,52 @@ fn point(
             ));
         }
     }
-    for (person, at, seen) in &people {
-        if *seen != Visibility::Hidden
+    for (entity, person, at, seen) in &people {
+        if seen.get()
             && let Some(d) = meets_body(from, way, at.translation(), *at.up())
         {
+            let place = home.transform_point3(at.translation());
             found.push((
                 d,
-                Thing::Person(person.role, home.transform_point3(at.translation())),
+                match person {
+                    Some(person) => Thing::Person(entity, person.role, place),
+                    None => Thing::Reveller(entity, place),
+                },
             ));
         }
     }
-    for (creature, at, seen) in &creatures {
+    for (entity, relic, at) in &relics {
+        if let Some(d) = meets_grid(&relic.grid, at, from, &ways) {
+            let (min, max) = relic.grid.bounds().unwrap_or_default();
+            let place = home.transform_point3(at.translation());
+            let wide = (max - min).max_element() * 0.5;
+            found.push((d, Thing::Relic(entity, place, wide)));
+        }
+    }
+    for (entity, body, at, moves) in &city {
+        if let Some(d) = meets_grid(&body.grid, at, from, &ways[..1]) {
+            // (The place met, or the middle of what moves.)
+            let met = if moves {
+                at.translation()
+            } else {
+                from + way * d
+            };
+            found.push((d, Thing::City(entity, home.transform_point3(met), moves)));
+        }
+    }
+    if let Frame::Beacon(id) = frame
+        && let Some(Anchor::Belt(belt)) = cosmos.nav.beacon(id).map(|b| b.anchor)
+    {
+        let (start, look) = (home.transform_point3(from), home.transform_vector3(way));
+        for (middle, radius) in crate::system::belt_rocks(belt) {
+            let to = middle - start;
+            let along = to.dot(look);
+            if hides(to, radius + along.max(0.0) * 0.008, look, f32::INFINITY) {
+                found.push(((along - radius).max(1.0), Thing::Rock(middle, radius)));
+            }
+        }
+    }
+    for (entity, creature, at, seen) in &creatures {
         let Some(species) = fauna
             .species(creature)
             .filter(|_| *seen != Visibility::Hidden)
@@ -391,7 +540,7 @@ fn point(
                 grown: creature.grown() > 0.7,
             };
             let place = home.transform_point3(at.translation());
-            found.push((d - long * 0.2, Thing::Creature(beast, place)));
+            found.push((d - long * 0.2, Thing::Creature(entity, beast, place)));
         }
     }
     // The ground one stands on, followed until the look goes into it.
@@ -424,7 +573,8 @@ fn point(
             found.push((d, Thing::Beacon(id)));
         }
     }
-    // The bodies, as their names know them.
+    // The bodies, as their names know them; where they truly are, however light bends.
+    let way = rush.truly(way);
     let view = origin.0 + eye.translation().as_dvec3();
     let fov = match projection {
         Projection::Perspective(p) => p.fov,
@@ -447,8 +597,15 @@ fn point(
             found.push(((d - body.radius * 0.999) as f32, thing));
         }
     }
-    // A name written over the view goes first: it is what was aimed at.
-    let written = labels.0.iter().find(|(place, ..)| place.contains(at));
+    // A name written over the view goes first: it is what was aimed at; but not when it is
+    // written over something near, which hides what it names.
+    let own = pilot.map(|(entity, ..)| entity);
+    let near = found.iter().any(|(_, thing)| {
+        thing.about() && !matches!(thing, Thing::Ship(entity, _) if Some(*entity) == own)
+    });
+    let written = (labels.0.iter())
+        .find(|(place, ..)| place.contains(at))
+        .filter(|_| !near);
     let thing = match written {
         Some((_, name, beacon)) => Some(match beacon {
             Some(id) => Thing::Beacon(*id),
@@ -476,6 +633,7 @@ fn point(
         eye: home.transform_point3(from),
         ships: &ships,
         others: &others,
+        relics: &relics,
         underfoot: &underfoot,
     };
     context.open = Some(describe(thing, &here, at));
@@ -504,6 +662,7 @@ struct Here<'a, 'w, 's> {
         ),
     >,
     others: &'a Query<'w, 's, (Entity, &'static Other, &'static GlobalTransform)>,
+    relics: &'a Query<'w, 's, (Entity, &'static Relic, &'static GlobalTransform)>,
     underfoot: &'a Underfoot,
 }
 
@@ -886,15 +1045,8 @@ fn matter(finish: Finish) -> &'static str {
 
 fn describe(thing: Thing, here: &Here, at: Vec2) -> Open {
     let mut open = Open {
-        at,
-        kind: "",
-        title: String::new(),
-        distance: 0.0,
-        go: Err(""),
-        lines: Vec::new(),
-        words: "",
-        infos: false,
-        drawn: false,
+        follow: thing.follow(),
+        ..blank(at)
     };
     let from_eye = |p: Vec3| f64::from(p.distance(here.eye));
     let station_name = t("Everlasting Encounter", "Éternelle Rencontre");
@@ -949,7 +1101,7 @@ fn describe(thing: Thing, here: &Here, at: Vec2) -> Open {
                 open.go = here.fly(at, 60.0, station_name);
             }
         }
-        Thing::Asteroid(at) => {
+        Thing::Asteroid(_, at) => {
             open.kind = t("Asteroid", "Astéroïde");
             open.title = t("The great asteroid", "Le grand astéroïde").to_string();
             open.distance = from_eye(at);
@@ -1014,7 +1166,57 @@ fn describe(thing: Thing, here: &Here, at: Vec2) -> Open {
                 open.go = here.walk(at, 1.6);
             }
         }
-        Thing::Person(role, at) => {
+        Thing::Reveller(_, at) => {
+            open.kind = t("Party city", "Ville-fête");
+            open.title = t("Reveller", "Fêtard").to_string();
+            open.distance = from_eye(at);
+            open.words = t(
+                "Came for one night. That was some time ago.",
+                "Venu pour une nuit. C'était il y a un moment.",
+            );
+            open.go = here.walk(at, 1.5);
+        }
+        Thing::City(_, at, moves) => {
+            if let Some(id) = (0u32..)
+                .zip(&here.cosmos.nav.beacons)
+                .find(|(_, b)| b.anchor == Anchor::Town)
+                .map(|(id, _)| id)
+            {
+                beacon(&mut open, id, here);
+            }
+            open.distance = from_eye(at);
+            open.go = here.walk(at, if moves { 14.0 } else { 1.5 });
+        }
+        Thing::Relic(entity, at, wide) => {
+            let Ok((_, relic, _)) = here.relics.get(entity) else {
+                return open;
+            };
+            beacon(&mut open, crate::sights::beacon_of(relic.sight), here);
+            open.distance = from_eye(at);
+            if let Some(whale) = relic.whale {
+                open.kind = t("Life of the void", "Vie du vide");
+                open.title = format!("{} {}", t("Leviathan", "Léviathan"), whale + 1);
+                open.lines.insert(
+                    0,
+                    (
+                        t("Length", "Longueur"),
+                        distance_text(crate::sights::whale_length(whale).into()),
+                    ),
+                );
+            }
+            open.go = here.fly(at, wide * 0.8 + 60.0, &open.title);
+        }
+        Thing::Rock(at, radius) => {
+            open.kind = t("Asteroid", "Astéroïde");
+            open.title = t("A rock of the belt", "Un rocher de la ceinture").to_string();
+            open.distance = from_eye(at) - f64::from(radius);
+            open.lines = vec![(
+                t("Diameter", "Diamètre"),
+                distance_text(f64::from(radius) * 2.0),
+            )];
+            open.go = here.fly(at, radius + 60.0, &open.title);
+        }
+        Thing::Person(_, role, at) => {
             let (name, words) = role_of(role);
             open.kind = t("Aboard the station", "À bord de la station");
             open.title = name.to_string();
@@ -1022,7 +1224,7 @@ fn describe(thing: Thing, here: &Here, at: Vec2) -> Open {
             open.words = words;
             open.go = here.walk(at, 1.5);
         }
-        Thing::Creature(beast, at) => {
+        Thing::Creature(_, beast, at) => {
             let (plan, words) = plan_of(beast.plan);
             open.kind = t("Wild life", "Vie sauvage");
             open.title = beast.name;
@@ -1087,7 +1289,15 @@ fn describe(thing: Thing, here: &Here, at: Vec2) -> Open {
                 && let Some(beacon) = here.cosmos.nav.beacon(body)
             {
                 open.title = beacon.name(french()).to_string();
-                about_body(&mut open, body, beacon.anchor, here);
+                let bases = bases_on(here, body);
+                about_body(
+                    &mut open,
+                    body,
+                    beacon.anchor,
+                    here.cosmos,
+                    here.universe,
+                    bases,
+                );
             }
             if let Some(site) = &here.underfoot.0 {
                 let up = site.height(at.x, at.z) - site.height(here.feet.x, here.feet.z);
@@ -1151,9 +1361,76 @@ fn station(open: &mut Open, here: &Here) {
     );
 }
 
+/// What is said of a place in a few lines, over the view.
+pub struct Facts {
+    pub kind: &'static str,
+    pub title: String,
+    pub lines: Vec<(&'static str, String)>,
+}
+
+/// The same as a right click says, for a place wherever it is.
+pub fn facts(cosmos: &Cosmos, universe: f64, id: u32) -> Facts {
+    let mut open = blank(Vec2::ZERO);
+    if let Some(beacon) = cosmos.nav.beacon(id) {
+        open.kind = kind_of_place(&cosmos.nav, beacon);
+        open.title = beacon.name(french()).to_string();
+        about_body(&mut open, id, beacon.anchor, cosmos, universe, 0);
+    }
+    Facts {
+        kind: open.kind,
+        title: open.title,
+        lines: open.lines,
+    }
+}
+
+fn blank(at: Vec2) -> Open {
+    Open {
+        at,
+        kind: "",
+        title: String::new(),
+        distance: 0.0,
+        go: Err(""),
+        follow: None,
+        lines: Vec::new(),
+        words: "",
+        infos: false,
+        drawn: false,
+    }
+}
+
+/// What a place is, in a word or two.
+fn kind_of_place(nav: &nav::Nav, beacon: &nav::Beacon) -> &'static str {
+    match beacon.anchor {
+        Anchor::Star => star_kind(nav.system(beacon.system).star.kind),
+        Anchor::Companion(i) => star_kind(nav.system(beacon.system).companions[i].star.kind),
+        Anchor::Planet(i) => kind_of(nav.system(beacon.system).planets[i].kind),
+        Anchor::Moon(_) => t("Moon", "Lune"),
+        Anchor::Portal(_) => t("Portal", "Portail"),
+        Anchor::Station => t("Station", "Station"),
+        Anchor::Belt(_) => t("Asteroid belt", "Ceinture d'astéroïdes"),
+        Anchor::Platform(_) => t("Logic experiments", "Expériences logiques"),
+        Anchor::Sight(i) => sight_kind(i),
+        Anchor::Town => t("Party city", "Ville-fête"),
+    }
+}
+
+/// How many bases stand on a world.
+fn bases_on(here: &Here, id: u32) -> usize {
+    (here.ships.iter())
+        .filter(|(_, s, ..)| matches!(s.base, Some(Frame::Ground { body, .. }) if body == id))
+        .count()
+}
+
 /// What is known of a world, a moon or a star.
-fn about_body(open: &mut Open, id: u32, anchor: Anchor, here: &Here) {
-    let nav = &here.cosmos.nav;
+fn about_body(
+    open: &mut Open,
+    id: u32,
+    anchor: Anchor,
+    cosmos: &Cosmos,
+    universe: f64,
+    bases: usize,
+) {
+    let nav = &cosmos.nav;
     let Some(beacon) = nav.beacon(id) else {
         return;
     };
@@ -1164,7 +1441,7 @@ fn about_body(open: &mut Open, id: u32, anchor: Anchor, here: &Here) {
             if let Some(power) = mmo_protocol::powers::power_of(beacon.system) {
                 open.lines = power_lines(power);
             }
-            about_star(open, &system.star, here.universe);
+            about_star(open, &system.star, universe);
             if !system.planets.is_empty() {
                 open.lines
                     .push((t("Planets", "Planètes"), system.planets.len().to_string()));
@@ -1176,7 +1453,7 @@ fn about_body(open: &mut Open, id: u32, anchor: Anchor, here: &Here) {
         }
         Anchor::Companion(i) => {
             let companion = &system.companions[i];
-            about_star(open, &companion.star, here.universe);
+            about_star(open, &companion.star, universe);
             let mu = system.star.mu() + companion.star.mu();
             let round = std::f64::consts::TAU * (companion.orbit.a.powi(3) / mu).sqrt();
             open.lines
@@ -1255,11 +1532,6 @@ fn about_body(open: &mut Open, id: u32, anchor: Anchor, here: &Here) {
         };
         open.lines
             .push((t("Landing", "Se poser"), land.to_string()));
-        let bases = here
-            .ships
-            .iter()
-            .filter(|(_, s, ..)| matches!(s.base, Some(Frame::Ground { body, .. }) if body == id))
-            .count();
         if bases > 0 {
             open.lines
                 .push((t("Bases built", "Bases construites"), bases.to_string()));
@@ -1273,41 +1545,10 @@ fn beacon(open: &mut Open, id: u32, here: &Here) {
         return;
     };
     open.title = beacon.name(french()).to_string();
-    let middle = match beacon.anchor {
-        Anchor::Star => [0.0; 3],
-        Anchor::Companion(i) => {
-            nav.system(beacon.system)
-                .companion_state(i, here.universe)
-                .position
-        }
-        Anchor::Planet(i) => {
-            nav.system(beacon.system)
-                .planet_state(i, here.universe)
-                .position
-        }
-        Anchor::Moon(i) => nav.moon_position(beacon.system, i, here.universe),
-        Anchor::Portal(i) => nav.portal_position(i, here.universe),
-        Anchor::Station => {
-            mmo_protocol::sol::station_state(nav.system(beacon.system), here.universe).position
-        }
-        Anchor::Belt(_) | Anchor::Platform(_) | Anchor::Sight(_) | Anchor::Town => {
-            nav.beacon_world(id, here.universe)
-        }
-    };
+    let middle = nav.middle(id, here.universe);
     open.distance = (DVec3::from_array(middle) - here.view).length();
     open.go = Ok(Go::Beacon(id, None));
-    open.kind = match beacon.anchor {
-        Anchor::Star => star_kind(nav.system(beacon.system).star.kind),
-        Anchor::Companion(i) => star_kind(nav.system(beacon.system).companions[i].star.kind),
-        Anchor::Planet(i) => kind_of(nav.system(beacon.system).planets[i].kind),
-        Anchor::Moon(_) => t("Moon", "Lune"),
-        Anchor::Portal(_) => t("Portal", "Portail"),
-        Anchor::Station => t("Station", "Station"),
-        Anchor::Belt(_) => t("Asteroid belt", "Ceinture d'astéroïdes"),
-        Anchor::Platform(_) => t("Logic experiments", "Expériences logiques"),
-        Anchor::Sight(i) => sight_kind(i),
-        Anchor::Town => t("Party city", "Ville-fête"),
-    };
+    open.kind = kind_of_place(nav, beacon);
     match beacon.anchor {
         Anchor::Station => station(open, here),
         Anchor::Sight(i) => {
@@ -1360,7 +1601,10 @@ fn beacon(open: &mut Open, id: u32, here: &Here) {
                 open.go = here.fly(Vec3::ZERO, nav::PORTAL_RADIUS * 1.4, &open.title);
             }
         }
-        anchor => about_body(open, id, anchor, here),
+        anchor => {
+            let bases = bases_on(here, id);
+            about_body(open, id, anchor, here.cosmos, here.universe, bases);
+        }
     }
 }
 
@@ -1429,6 +1673,7 @@ struct Root;
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Choice {
     Go,
+    Follow,
     Infos,
 }
 
@@ -1454,7 +1699,8 @@ fn choose(
     let picked = pressed
         .iter()
         .find(|(i, _)| **i == Interaction::Pressed)
-        .map(|(_, c)| *c);
+        .map(|(_, c)| *c)
+        .or(context.picked.take());
     let Some(open) = &mut context.open else {
         return;
     };
@@ -1465,17 +1711,33 @@ fn choose(
             open.drawn = false;
             return;
         }
-        Some(Choice::Go) => {}
+        Some(Choice::Go | Choice::Follow) => {}
     }
-    let Ok(go) = open.go.clone() else {
-        return;
-    };
+    let keep = picked == Some(Choice::Follow);
+    let follow = open.follow.clone();
+    let name = open.title.clone();
+    let go = open.go.clone();
     context.open = None;
     let now = time.elapsed_secs_f64();
     let Ok((footing, feet)) = players.single() else {
         return;
     };
     let aboard = helm.is_some_and(|h| h.ship.is_some());
+    if let (true, Some(Follow::Body(to))) = (keep, &follow) {
+        stroll.moving = false;
+        autopilot.beside(None);
+        let flown = ships.single().ok().filter(|_| aboard);
+        let from = footing.frame;
+        set_off_after(&mut autopilot, &cosmos, &passage, *to, flown, from, now);
+        return;
+    }
+    let Ok(go) = go else {
+        return;
+    };
+    let chase = match follow {
+        Some(Follow::Thing(entity, near)) => Some((entity, near)),
+        _ => None,
+    };
     match go {
         Go::Beacon(to, base) => {
             stroll.moving = false;
@@ -1508,13 +1770,27 @@ fn choose(
         }
         Go::Fly(goal) => {
             stroll.moving = false;
+            let chase = chase.map(|(on, _)| Chase::new(on, name, goal.stop, keep));
             match ships.single() {
                 Ok((ship, at)) if aboard => {
-                    if ship.warp.is_none() && !passage.holds(now) {
-                        autopilot.fly_to(goal, at.translation, now);
+                    if ship.warp.is_some() || passage.holds(now) {
+                        let busy = t("Stop first (X)", "Arrêtez d'abord le vaisseau (X)");
+                        autopilot.notice = Some((busy.into(), now + 3.0));
+                        return;
+                    }
+                    match chase {
+                        Some(chase) => {
+                            autopilot.cancel();
+                            let (frame, to) = (goal.frame, goal.at);
+                            autopilot.go_after(chase, frame, to, at.translation, 0.0, now);
+                        }
+                        None => autopilot.fly_to(goal, at.translation, now),
                     }
                 }
-                _ => autopilot.fly_to_on_foot(goal, now),
+                _ => {
+                    autopilot.fly_to_on_foot(goal, now);
+                    autopilot.chase = chase;
+                }
             }
         }
         Go::Walk(to, stop) => {
@@ -1530,6 +1806,8 @@ fn choose(
                 return;
             }
             *stroll = Stroll {
+                on: chase.map(|(on, _)| (on, keep)),
+                looked: now,
                 way,
                 stop,
                 nearest: f32::INFINITY,
@@ -1562,20 +1840,117 @@ fn way_on_deck(deck: &Deck, from: Vec3, to: Vec3) -> Vec<Vec2> {
         .unwrap_or_default()
 }
 
+/// The autopilot after what moves: told where it is, sent to where it went; or that it is gone.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn after(
+    time: Res<Time>,
+    cosmos: Res<Cosmos>,
+    passage: Res<Passage>,
+    mut autopilot: ResMut<Autopilot>,
+    flown: Query<(&Ship, &Transform, Option<&ChildOf>), With<Helmed>>,
+    ships: Query<&Ship>,
+    stations: Query<&GlobalTransform, With<Station>>,
+    places: Query<&GlobalTransform>,
+) {
+    let Some(chase) = autopilot.chase.clone() else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    let Ok(there) = places.get(chase.on) else {
+        autopilot.cancel();
+        let gone = t("Out of sight:", "Perdu de vue :");
+        autopilot.notice = Some((format!("{gone} {}", chase.name), now + 4.0));
+        return;
+    };
+    let (Ok((ship, at, parent)), Ok(station)) = (flown.single(), stations.single()) else {
+        return;
+    };
+    if ship.warp.is_some() || passage.holds(now) || autopilot.on_foot() {
+        return;
+    }
+    if matches!(ship.frame, Frame::Ground { .. })
+        || autopilot.phase == crate::travel::Phase::Boarding
+    {
+        return;
+    }
+    // Another ship goes where it wants.
+    if let Ok(other) = ships.get(chase.on)
+        && (other.frame != ship.frame || other.warp.is_some())
+    {
+        let to = match (other.warp, other.frame) {
+            (Some(warp), _) => Some(warp.to),
+            (None, Frame::Beacon(id) | Frame::Ground { body: id, .. }) => Some(id),
+            (None, Frame::Station) => Some(0),
+            _ => None,
+        };
+        match to.filter(|_| chase.keep) {
+            // (By the same body as it lands there: waiting for it above.)
+            Some(to) if ship.frame == Frame::Beacon(to) => {}
+            Some(to) => {
+                if autopilot.target != Some(to) || !autopilot.engaged() {
+                    autopilot.beside(None);
+                    autopilot.engage(&cosmos, to, ship.frame, at.translation, now);
+                    autopilot.chase = Some(chase);
+                }
+            }
+            None => {
+                autopilot.cancel();
+                let gone = t("Gone:", "Parti :");
+                autopilot.notice = Some((format!("{gone} {}", chase.name), now + 4.0));
+            }
+        }
+        return;
+    }
+    let home = parent
+        .and_then(|p| places.get(p.parent()).ok())
+        .unwrap_or(station)
+        .affine()
+        .inverse();
+    let to = home.transform_point3(there.translation());
+    if to.length() > mmo_protocol::MAX_SHIP_DISTANCE {
+        autopilot.cancel();
+        return;
+    }
+    let dt = time.delta_secs();
+    autopilot.go_after(chase, ship.frame, to, at.translation, dt, now);
+}
+
+/// Where someone walked after is now, in the frame one walks in.
+fn walked_after(
+    on: Entity,
+    under: Option<&ChildOf>,
+    places: &Query<&GlobalTransform>,
+    stations: &Query<&GlobalTransform, With<Station>>,
+) -> Option<Vec3> {
+    let home = match under {
+        Some(p) => places.get(p.parent()).ok()?,
+        None => stations.single().ok()?,
+    };
+    let there = places.get(on).ok()?;
+    Some(
+        home.affine()
+            .inverse()
+            .transform_point3(there.translation()),
+    )
+}
+
 /// The walk: along its way, a hop when something holds one back; any step of one's own stops it.
 #[allow(clippy::too_many_arguments)]
 fn stroll(
     time: Res<Time>,
+    deck: Res<Deck>,
+    places: Query<&GlobalTransform>,
+    stations: Query<&GlobalTransform, With<Station>>,
     keys: Res<ButtonInput<KeyCode>>,
     compas: Option<Res<Compas>>,
     helm: Option<Res<Helm>>,
     mut stroll: ResMut<Stroll>,
     mut autopilot: ResMut<Autopilot>,
     runner: Option<ResMut<player::Autopilot>>,
-    players: Query<&Transform, With<Player>>,
+    players: Query<(&Footing, &Transform, Option<&ChildOf>), With<Player>>,
     mut ran: Local<bool>,
 ) {
-    let (Some(mut runner), Ok(body)) = (runner, players.single()) else {
+    let (Some(mut runner), Ok((footing, body, under))) = (runner, players.single()) else {
         return;
     };
     if !stroll.moving {
@@ -1596,13 +1971,46 @@ fn stroll(
         return;
     }
     let flat = body.translation.xz();
+    // Whom one walks after has moved: the way again, now and then.
+    let keep = stroll.on.is_some_and(|(_, keep)| keep);
+    if let Some((on, _)) = stroll.on
+        && now - stroll.looked > 0.4
+    {
+        stroll.looked = now;
+        let Some(to) = walked_after(on, under, &places, &stations) else {
+            stroll.moving = false;
+            let gone = t("Out of sight", "Perdu de vue");
+            autopilot.notice = Some((gone.into(), now + 3.0));
+            return;
+        };
+        if stroll
+            .way
+            .last()
+            .is_none_or(|end| end.distance(to.xz()) > 1.0)
+        {
+            let way = if footing.frame == Frame::Station {
+                way_on_deck(&deck, body.translation, to)
+            } else {
+                vec![to.xz()]
+            };
+            if !way.is_empty() {
+                stroll.way = way;
+                stroll.nearest = f32::INFINITY;
+                stroll.since = now;
+            }
+        }
+    }
     while stroll.way.len() > 1 && stroll.way[0].distance(flat) < 0.6 {
         stroll.way.remove(0);
         stroll.nearest = f32::INFINITY;
     }
     let left = stroll.way[0].distance(flat);
     if stroll.way.len() == 1 && left < stroll.stop.max(0.4) {
-        stroll.moving = false;
+        // (Followed: one waits beside them.)
+        stroll.moving = keep;
+        stroll.nearest = f32::INFINITY;
+        stroll.since = now;
+        *runner = player::Autopilot::default();
         return;
     }
     if left < stroll.nearest - 0.3 {
@@ -1651,7 +2059,7 @@ fn draw(
     // Beside the mouse, and all of it on the screen.
     let size = Vec2::new(window.width(), window.height()) / scale.0;
     let lines = open.lines.len() as f32 * 21.0 + if open.words.is_empty() { 0.0 } else { 60.0 };
-    let tall = 152.0 + if open.infos { lines + 12.0 } else { 0.0 };
+    let tall = 192.0 + if open.infos { lines + 12.0 } else { 0.0 };
     let corner = (open.at / scale.0 + Vec2::new(10.0, 4.0))
         .min(size - Vec2::new(WIDTH + 10.0, tall + 10.0))
         .max(Vec2::splat(8.0));
@@ -1684,14 +2092,23 @@ fn draw(
             menu.spawn(ui::label(open.title.clone(), 18.0, 700, BRIGHT));
             let (words, can) = match &open.go {
                 Ok(Go::Land(..)) => (t("Land here", "Se poser ici"), true),
-                Ok(_) => (t("Head there", "Se diriger vers"), true),
-                Err("") => (t("Head there", "Se diriger vers"), false),
+                Ok(_) => (t("Go there", "Aller vers"), true),
+                Err("") => (t("Go there", "Aller vers"), false),
                 Err(why) => (*why, false),
+            };
+            let follow = match &open.follow {
+                Some(Follow::Body(_)) => true,
+                Some(Follow::Thing(..)) => can,
+                None => false,
             };
             for (choice, icon, words, can) in [
                 (Choice::Go, Icon::Compass, words, can),
+                (Choice::Follow, Icon::Target, t("Follow", "Suivre"), follow),
                 (Choice::Infos, Icon::Info, t("Infos", "Infos"), true),
             ] {
+                if choice == Choice::Follow && !can {
+                    continue;
+                }
                 let mut row = menu.spawn((
                     BackgroundColor(if can { REST } else { Color::NONE }),
                     BorderColor::all(ACCENT.with_alpha(if can { 0.35 } else { 0.12 })),

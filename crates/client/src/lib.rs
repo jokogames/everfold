@@ -21,6 +21,7 @@ mod hud;
 mod human;
 mod inventory;
 mod journal;
+mod landmark;
 mod lang;
 mod laser;
 mod lens;
@@ -36,6 +37,7 @@ mod phone;
 mod places;
 mod player;
 mod powers;
+mod relativity;
 mod settings;
 mod ship;
 mod sights;
@@ -309,7 +311,11 @@ pub fn main() {
             ui::UiPlugin,
             cockpit::CockpitPlugin,
             trail::TrailPlugin,
-            names::NamesPlugin,
+            (
+                names::NamesPlugin,
+                landmark::LandmarkPlugin,
+                relativity::RelativityPlugin,
+            ),
             inventory::InventoryPlugin,
             caves::CavesPlugin,
             typing::TypingPlugin,

@@ -298,6 +298,8 @@ pub struct Helm {
     pub stop: bool,
     /// Stopped by X, not yet at rest: it brakes gently.
     easing: bool,
+    /// When it was last asked to stop to go elsewhere.
+    turned: f64,
 }
 
 impl Helm {
@@ -1089,7 +1091,7 @@ type OtherShip<'a> = (
 /// At the controls: the ship pushed and turned (or flown by the autopilot), stopped by what it
 /// meets, its place told to the server.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn fly(
+pub fn fly(
     time: Res<Time>,
     session: Res<Session>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -1146,6 +1148,9 @@ fn fly(
     };
     // X stops whatever the ship is doing.
     let stop = std::mem::take(&mut helm.stop) || keys.just_pressed(KeyCode::KeyX);
+    if stop {
+        autopilot.then = None;
+    }
     // In ultra-boost the warp flies it, until it is there or stopped; down to a world or up from it
     // too, but nothing stops it in the air.
     if let Some(warp) = &ship.warp {
@@ -1159,7 +1164,13 @@ fn fly(
                 .into(),
                 now + 3.0,
             ));
-        } else if stop && warp.stop.is_none() {
+        } else if (stop || autopilot.then.is_some())
+            && warp.stop.is_none()
+            && (stop || now - helm.turned > 0.5)
+            && cosmos.nav.may_stop(warp, universe)
+        {
+            // (Going elsewhere too: it stops first.)
+            helm.turned = now;
             send(ClientMessage::Stop { ship: ship.id });
         }
         return;
@@ -1179,6 +1190,12 @@ fn fly(
             }
         }
         return;
+    }
+    if let Some((to, stay)) = autopilot.then.take() {
+        autopilot.engage(&cosmos, to, ship.frame, at.translation, now);
+        if stay {
+            autopilot.stay_by();
+        }
     }
     if let Some(put) = helm.teleport.take() {
         *at = put;

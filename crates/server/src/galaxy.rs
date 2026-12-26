@@ -1355,7 +1355,7 @@ impl Galaxy {
             start: now,
             duration: nav::warp_duration(d),
             way: Way::Boost,
- stop: None,
+            stop: None,
         };
         self.send_off(id, warp)
     }
@@ -1444,7 +1444,7 @@ impl Galaxy {
                 start: now,
                 duration: nav::LANDING_SECONDS,
                 way: Way::Land { site },
- stop: None,
+                stop: None,
             },
         )
     }
@@ -1471,7 +1471,7 @@ impl Galaxy {
                 start: now,
                 duration: nav::CLIMB_SECONDS,
                 way: Way::Climb { site: place.frame },
- stop: None,
+                stop: None,
             },
         )
     }

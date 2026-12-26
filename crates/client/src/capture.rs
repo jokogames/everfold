@@ -37,6 +37,10 @@
 //! `--watch <file.png>`, with any of them: every frame is compared with the ones before and after
 //! it; what shows, or is gone, for one frame only (a blink, a flash) is printed, and the frame
 //! saved as `<file>-blink<n>.png`, the one before it as `<file>-blink<n>-before.png`.
+//!
+//! `MMO_EVERY=<seconds>` in the environment, with any of them: a picture (`<file>-<n>.png`) every
+//! so often too, and with `MMO_PRESS=<seconds>:<key>,...`, keys pressed at those moments (F9 for a
+//! right click in the middle of the view).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -200,6 +204,7 @@ impl Plugin for CapturePlugin {
                 (platform, views).before(crate::space::Step::Physics),
                 build_house,
                 open_over,
+                series,
                 capture,
             )
                 .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
@@ -211,6 +216,114 @@ impl Plugin for CapturePlugin {
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(Screen::Playing)),
         );
+    }
+}
+
+/// A picture every so often, and keys pressed at given moments (see above).
+fn series(
+    time: Res<Time>,
+    wanted: Res<Capture>,
+    windows: Query<&Window>,
+    windows_of: Query<(Entity, &Window)>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut context: ResMut<crate::context::Context>,
+    mut commands: Commands,
+    mut focus: ResMut<bevy::input_focus::InputFocus>,
+    mut typed: MessageWriter<bevy::input::keyboard::KeyboardInput>,
+    fields: Query<(Entity, &InheritedVisibility), With<crate::typing::Field>>,
+    whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
+    (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
+) {
+    let now = time.elapsed_secs_f64();
+    let t = now - *since.get_or_insert(now);
+    if let Some(every) = std::env::var("MMO_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        && let Some(path) = &wanted.0
+        && t > every * f64::from(*taken + 1)
+    {
+        *taken += 1;
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(
+                path.replace(".png", &format!("-{:02}.png", *taken)),
+            ));
+    }
+    let Ok(list) = std::env::var("MMO_PRESS") else {
+        return;
+    };
+    let next = list
+        .split(',')
+        .nth(*pressed)
+        .and_then(|p| p.split_once(':'));
+    if let Some((at, key)) = next
+        && at.parse::<f64>().is_ok_and(|at| t > at)
+    {
+        *pressed += 1;
+        println!("press: {key} at {t:.1} s");
+        match key {
+            "X" => keys.press(KeyCode::KeyX),
+            "G" => keys.press(KeyCode::KeyG),
+            "W" => keys.press(KeyCode::KeyW),
+            "H" => keys.press(KeyCode::KeyH),
+            "SPACE" => keys.press(KeyCode::Space),
+            "F9" => context.asked = windows.single().ok().map(|w| w.size() * 0.5),
+            // A right click on the nearest leviathan in view.
+            "WHALE" => {
+                let Ok((camera, eye)) = cameras.single() else {
+                    return;
+                };
+                let seen = whales
+                    .iter()
+                    .filter(|(relic, _)| relic.whale.is_some())
+                    .filter_map(|(_, at)| {
+                        let at = at.translation();
+                        let on = camera.world_to_viewport(eye, at).ok()?;
+                        Some((eye.translation().distance(at), on))
+                    })
+                    .filter(|(_, on)| {
+                        let size = windows.single().map_or(Vec2::ZERO, Window::size);
+                        on.cmpgt(Vec2::ZERO).all() && on.cmplt(size).all()
+                    })
+                    .min_by(|a, b| a.0.total_cmp(&b.0));
+                println!("whale: {seen:?}");
+                context.asked = seen.map(|(_, on)| on);
+            }
+            // The first field in view: written in, then Ctrl+A, all as from a keyboard.
+            "FIELD" => {
+                if let Some((field, _)) = fields.iter().find(|(_, seen)| seen.get()) {
+                    focus.set(field, bevy::input_focus::FocusCause::Pressed);
+                }
+            }
+            "WRITE" | "CTRLA" => {
+                use bevy::input::keyboard::{Key, KeyboardInput};
+                let Ok((window, _)) = windows_of.single() else {
+                    return;
+                };
+                let mut stroke = |code: KeyCode, key: Key, text: Option<&str>| {
+                    typed.write(KeyboardInput {
+                        key_code: code,
+                        logical_key: key,
+                        state: bevy::input::ButtonState::Pressed,
+                        text: text.map(Into::into),
+                        repeat: false,
+                        window,
+                    });
+                };
+                if key == "CTRLA" {
+                    stroke(KeyCode::ControlLeft, Key::Control, None);
+                    stroke(KeyCode::KeyQ, Key::Character("a".into()), Some("a"));
+                } else {
+                    for letter in ["s", "a", "t", "u", "r"] {
+                        stroke(KeyCode::KeyA, Key::Character(letter.into()), Some(letter));
+                    }
+                }
+            }
+            "GO" => context.pick(false),
+            "FOLLOW" => context.pick(true),
+            _ => {}
+        }
     }
 }
 

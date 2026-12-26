@@ -255,13 +255,15 @@ pub fn dquat(q: mmo_protocol::nav::DQuat) -> Quat {
 pub fn place_around_origin(
     mut origin: ResMut<Origin>,
     focus: Res<Focus>,
-    mut placed: Query<(&WorldPos, &mut Transform)>,
+    rush: Res<crate::relativity::Rush>,
+    mut placed: Query<(&WorldPos, &mut Transform, Option<&Gravity>)>,
 ) {
-    if let Some(at) = focus.0.and_then(|e| placed.get(e).ok()).map(|(p, _)| p.0) {
+    if let Some(at) = focus.0.and_then(|e| placed.get(e).ok()).map(|(p, ..)| p.0) {
         origin.0 = at;
     }
-    for (position, mut transform) in &mut placed {
-        transform.translation = (position.0 - origin.0).as_vec3();
+    for (position, mut transform, body) in &mut placed {
+        let at = (position.0 - origin.0).as_vec3();
+        transform.translation = rush.placed(at, body.map_or(0.0, |b| b.radius as f32));
     }
 }
 
@@ -346,22 +348,16 @@ pub fn speed_parts(metres_per_second: f64) -> (String, &'static str) {
     } else if v < 3.0e7 {
         (thousands((v / 1_000.0) as u64), "KM/S")
     } else {
+        // As many nines as it takes, never a round hundred: nothing gets there.
+        let share = v / crate::relativity::LIGHT * 100.0;
+        let short = (100.0 - share).max(1.0e-5);
+        let decimals = (1.0 - short.log10()).clamp(1.0, 5.0) as usize;
+        let tens = 10f64.powi(decimals as i32);
+        let share = ((share * tens).floor() / tens).min(100.0 - 1.0 / tens);
         (
-            decimal(format!("{:.1}", v / 299_792_458.0)),
-            crate::lang::t("TIMES LIGHT SPEED", "FOIS LA LUMIÈRE"),
+            decimal(format!("{share:.decimals$}")),
+            crate::lang::t("% OF LIGHT SPEED", "% DE LA LUMIÈRE"),
         )
-    }
-}
-
-/// A speed: metres per second, kilometres per second, then fractions of light's.
-pub fn speed_text(metres_per_second: f64) -> String {
-    let v = metres_per_second.abs();
-    if v < 1_000.0 {
-        format!("{v:.1} m/s")
-    } else if v < 3.0e7 {
-        format!("{:.2} km/s", v / 1_000.0)
-    } else {
-        format!("{:.2} c", v / 299_792_458.0)
     }
 }
 
@@ -379,7 +375,8 @@ pub fn duration_text(seconds: f64) -> String {
             ((s % 3_600.0) / 60.0) as u64
         )
     } else {
-        format!("{:.1} days", s / 86_400.0)
+        let days = decimal(format!("{:.1}", s / 86_400.0));
+        format!("{days} {}", crate::lang::t("days", "jours"))
     }
 }
 
@@ -415,8 +412,11 @@ mod tests {
             "149,597,871 km" | "149 597 871 km"
         ));
         assert_eq!(speed_parts(42.4), ("42".to_string(), "M/S"));
-        assert_eq!(speed_text(7_660.0), "7.66 km/s");
-        assert_eq!(speed_text(299_792_458.0), "1.00 c");
+        let share = |v: f64| speed_parts(v * 299_792_458.0).0.replace(',', ".");
+        assert_eq!(share(0.5), "50.0");
+        assert_eq!(share(0.9912), "99.1");
+        assert_eq!(share(0.999_95), "99.995");
+        assert_eq!(share(1.0), "99.99999");
         assert_eq!(duration_text(5_544.0), "92 min");
         assert_eq!(duration_text(10_000.0), "2 h 46 min");
     }

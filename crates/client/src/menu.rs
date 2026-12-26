@@ -276,13 +276,7 @@ fn spawn_menu(
                                 ..default()
                             },
                             BackgroundColor(crate::ui::WELL),
-                            // What is selected must show: a deep coral behind white letters.
-                            bevy::text::TextCursorStyle {
-                                color: ACCENT,
-                                selection_color: crate::ui::LIT,
-                                unfocused_selection_color: crate::ui::LIT.with_alpha(0.5),
-                                selected_text_color: Some(Color::WHITE),
-                            },
+                            crate::typing::selection(),
                         ))
                         .id();
                     row.spawn(button(DiceButton, t("Random", "Au hasard"), false));
