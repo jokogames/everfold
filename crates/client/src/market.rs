@@ -23,7 +23,7 @@ use crate::station::Station;
 use crate::station::futurist::Paints;
 use crate::system::Frames;
 use crate::ui::{self, ACCENT, BRIGHT, GO, Icon, Icons, Lights, SOFT, WARM};
-use crate::voxel::{Finish, Grid, MeshQueue, Solid, hash};
+use crate::voxel::{Finish, Grid, MeshQueue, Solid, Voxel, hash};
 use crate::{InGame, Screen, Session};
 
 pub struct MarketPlugin;
@@ -1012,9 +1012,11 @@ fn settle(
                 .spawn((Transform::default(), Visibility::default(), ChildOf(root)))
                 .id();
             stalls.roots.push(root);
+            // (The Sun's has the station's light.)
+            let flooded = frame != Frame::Station;
             stalls
                 .making
-                .push((pool.spawn(async { post_grid() }), body));
+                .push((pool.spawn(async move { post_grid(flooded) }), body));
             stalls
                 .making
                 .push((pool.spawn(async { coin_grid(4.0, 42.0) }), coin));
@@ -1121,15 +1123,45 @@ fn coin_grid(scale: f32, radius: f32) -> Grid {
     g
 }
 
-/// A trading post: a tower through a wheel, its warehouses hung between the spokes.
-fn post_grid() -> Grid {
+/// A trading post: a tower through a wheel, its warehouses hung between the spokes. `flooded`: its
+/// hull has lights of its own on it, for where it stands against its star, or far from any light.
+fn post_grid(flooded: bool) -> Grid {
     let (mut g, p) = grid(5.0);
+    let gold = g.paint([0.62, 0.36, 0.1], Finish::Metal);
+    // Each paint of the hull, and what it is under the lights: well lit, less, hardly.
+    let floods: Vec<(Voxel, [Voxel; 3])> = [
+        (p.panel, [0.3, 0.32, 0.42]),
+        (p.pale, [0.34, 0.35, 0.42]),
+        (p.midnight, [0.07, 0.08, 0.17]),
+        (gold, [0.46, 0.25, 0.06]),
+        (p.steel, [0.16, 0.18, 0.24]),
+        (p.dark_steel, [0.08, 0.09, 0.13]),
+        (p.teal, [0.05, 0.3, 0.3]),
+        (p.plum, [0.26, 0.08, 0.28]),
+        (p.deep_blue, [0.07, 0.12, 0.38]),
+    ]
+    .into_iter()
+    .filter(|_| flooded)
+    .map(|(paint, color)| {
+        let under = [1.0, 0.55, 0.28].map(|k| g.paint(color.map(|c| c * k), Finish::Glow));
+        (paint, under)
+    })
+    .collect();
+    // The lights are over the wheel, turned to it, and at the tower's two ends.
+    let shade = |c: Vec3| {
+        let flat = c.xz().length();
+        let lit = if flat < 50.0 {
+            (c.y.abs() - 24.0) / 90.0
+        } else {
+            0.5 - c.y / 40.0
+        };
+        (lit * 3.0).clamp(0.0, 2.0) as usize
+    };
     let reach = Vec3::new(185.0, 135.0, 185.0);
     let dice = |c: Vec3, size: f32, seed: u32| {
         (hash((c / size).floor().as_ivec3(), seed) % 1_000) as f32 / 1_000.0
     };
-    let gold = g.paint([0.62, 0.36, 0.1], Finish::Metal);
-    g.shape(-reach, reach, |c| {
+    let hull = |c: Vec3| {
         let flat = c.xz().length();
         let way = c.z.atan2(c.x);
         // The tower, wider at its middle, its ends drawn in.
@@ -1204,6 +1236,11 @@ fn post_grid() -> Grid {
             };
         }
         None
+    };
+    g.shape(-reach, reach, |c| {
+        let paint = hull(c)?;
+        let under = floods.iter().find(|(p, _)| *p == paint);
+        Some(under.map_or(paint, |(_, lit)| lit[shade(c)]))
     });
     g
 }
@@ -1253,12 +1290,14 @@ mod tests {
 
     #[test]
     fn a_post_is_within_its_size_and_not_too_heavy() {
-        let grid = post_grid();
-        let (min, max) = grid.bounds().unwrap();
-        let most = market::POST_SIZE;
-        assert!(min.min_element() >= -most && max.max_element() <= most);
-        let faces: usize = grid.meshes().iter().map(|(_, m)| m.count_vertices()).sum();
-        assert!(faces < 160_000, "{faces}");
+        for flooded in [false, true] {
+            let grid = post_grid(flooded);
+            let far = |p: IVec3| grid.center(p).abs().max_element() + grid.scale / 2.0;
+            let most = grid.voxels().map(|(p, _)| far(p)).fold(0.0, f32::max);
+            assert!(most > 150.0 && most <= market::POST_SIZE, "{most}");
+            let faces: usize = grid.meshes().iter().map(|(_, m)| m.count_vertices()).sum();
+            assert!(faces < 160_000, "{faces}");
+        }
     }
 
     #[test]
