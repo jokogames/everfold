@@ -1,7 +1,7 @@
 //! Logic voxels in the game ([`mmo_protocol::logic`]): their paints, dim off and bright on (the
-//! blocks themselves are drawn by [`crate::device`]); the links, drawn while building; V in build mode links a gate (the parent) to another voxel (its
-//! child), V on it again cancels, and V on a link already there takes it away; E on foot, aimed
-//! at an activator, turns it. The server works the circuits out and tells everyone what turned
+//! blocks themselves are drawn by [`crate::device`]); the links, drawn while building; V in build
+//! mode links a gate (the parent) to another active block (its child), V on it again cancels, and V
+//! on a link already there takes it away; E aimed at an activator, on foot or building, turns it. The server works the circuits out and tells everyone what turned
 //! on or off: a gate's look changes, a plain voxel linked opens as a door (it is not there while
 //! its parents say so).
 
@@ -22,7 +22,7 @@ use crate::voxel::{AIR, Faces, Finish, Grid, Voxel};
 use crate::{InGame, Screen};
 
 /// Each kind's colour, off then lit.
-pub const COLORS: [[f32; 3]; 20] = [
+pub const COLORS: [[f32; 3]; 21] = [
     [0.15, 0.45, 1.6], // AND, blue
     [0.2, 1.5, 0.45],  // OR, green
     [1.7, 0.18, 0.12], // NOT, red
@@ -43,6 +43,7 @@ pub const COLORS: [[f32; 3]; 20] = [
     [0.25, 1.6, 0.8],  // way to the hangar, mint
     [0.3, 1.1, 1.9],   // way to a beacon, as the beacon
     [1.8, 0.3, 0.2],   // obstacle, red
+    [0.8, 1.2, 1.8],   // shutter, pale blue
 ];
 
 /// Links on one grid that make those far off not worth drawing.
@@ -92,6 +93,12 @@ pub struct Wiring {
 }
 
 impl Wiring {
+    fn is_linked(&self, ship: Option<u64>, from: IVec3, to: IVec3) -> bool {
+        self.links
+            .get(&ship)
+            .is_some_and(|l| l.contains(&(from.to_array(), to.to_array())))
+    }
+
     fn lit(
         &mut self,
         ship: Option<u64>,
@@ -142,6 +149,10 @@ fn explain(
             };
             platform::experiment_at(at.x, at.z)
                 .map(|(i, e)| (Some(i + 1), e.name, e.words))
+                .or_else(|| {
+                    let spot = mmo_protocol::computer::spot_at(at.x, at.z)?;
+                    Some((None, spot.name, spot.words))
+                })
                 .or_else(|| {
                     let module = mmo_protocol::research::module_at(at.x, at.z)?;
                     Some((None, module.name, module.words))
@@ -272,7 +283,7 @@ fn apply(time: Res<Time>, mut wiring: ResMut<Wiring>, mut bodies: Bodies) {
         };
         let at = IVec3::from_array(cell);
         let voxel = body.grid.get(at);
-        if let Some(kind) = Kind::of(voxel) {
+        if let Some(kind) = Kind::of(voxel).filter(|k| *k != Kind::Shutter) {
             if on && kind.shines() {
                 wiring.firing.insert((ship, cell));
             } else {
@@ -318,13 +329,20 @@ fn link(
         wiring.parent = None;
         return;
     };
-    let is_gate = bodies
-        .get(body)
-        .is_ok_and(|(_, b, _, _)| Kind::of(b.grid.get(cell)).is_some());
+    let paint = |cell| {
+        bodies
+            .get(body)
+            .map_or(AIR, |(_, b, _, _)| b.grid.get(cell))
+    };
+    let speaks = Kind::of(paint(cell)).is_some_and(Kind::speaks);
     match wiring.parent {
         Some(parent) if parent == (ship, cell) => wiring.parent = None,
         Some((grid, from)) if grid == ship => {
-            if let Some(connection) = &connection {
+            // (Refused, the hint says why.)
+            let there = wiring.is_linked(ship, from, cell);
+            if (there || logic::may_link(paint(from), paint(cell)))
+                && let Some(connection) = &connection
+            {
                 connection.send(ClientMessage::Link {
                     ship,
                     from: from.to_array(),
@@ -332,12 +350,12 @@ fn link(
                 });
             }
         }
-        _ if is_gate => wiring.parent = Some((ship, cell)),
+        _ if speaks => wiring.parent = Some((ship, cell)),
         _ => wiring.parent = None,
     }
 }
 
-/// E on foot, aimed at an activator near: it turns.
+/// E, aimed at an activator near, on foot or building: it turns.
 #[allow(clippy::too_many_arguments)]
 fn press(
     keys: Res<ButtonInput<KeyCode>>,
@@ -351,7 +369,18 @@ fn press(
     mut at_one: ResMut<Aimed>,
 ) {
     let building = compas.as_ref().is_some_and(|c| c.active);
-    let aimed = if let (false, None, Ok((at, footing))) = (building, helm.ship, players.single()) {
+    let is_switch = |body: Entity, cell: IVec3| {
+        bodies
+            .get(body)
+            .is_ok_and(|(_, b, _, _)| Kind::of(b.grid.get(cell)) == Some(Kind::Activator))
+    };
+    let aimed = if building {
+        compas
+            .as_ref()
+            .and_then(|c| c.aimed())
+            .filter(|(body, _, cell)| is_switch(*body, *cell))
+            .map(|(_, ship, cell)| (ship, cell))
+    } else if let (None, Ok((at, footing))) = (helm.ship, players.single()) {
         let look = Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch) * Vec3::NEG_Z;
         let eyes = at.translation + Vec3::Y * 1.6;
         let from = eyes - look * rig.distance;
@@ -363,11 +392,12 @@ fn press(
             footing.frame,
         )
         .filter(|aim| {
-            bodies.get(aim.body).is_ok_and(|(_, b, t, _)| {
-                Kind::of(b.grid.get(aim.cell)) == Some(Kind::Activator)
-                    && t.transform_point(b.grid.center(aim.cell)).distance(eyes) < PRESS_REACH
-            })
+            is_switch(aim.body, aim.cell)
+                && bodies.get(aim.body).is_ok_and(|(_, b, t, _)| {
+                    t.transform_point(b.grid.center(aim.cell)).distance(eyes) < PRESS_REACH
+                })
         })
+        .map(|aim| (aim.ship, aim.cell))
     } else {
         None
     };
@@ -379,12 +409,12 @@ fn press(
             Visibility::Hidden
         });
     }
-    if let (Some(aim), true, Some(connection)) =
+    if let (Some((ship, cell)), true, Some(connection)) =
         (aimed, keys.just_pressed(KeyCode::KeyE), &connection)
     {
         connection.send(ClientMessage::Press {
-            ship: aim.ship,
-            at: aim.cell.to_array(),
+            ship,
+            at: cell.to_array(),
         });
     }
 }
@@ -549,12 +579,35 @@ fn draw(
         .paint()
         .and_then(Kind::of)
         .map(|k| k.name(crate::lang::french()));
+    // With a parent picked, what V would do of the voxel aimed at.
+    let pair = wiring.parent.zip(compas.aimed()).and_then(|(parent, aim)| {
+        let (_, body, _, _) = bodies.get(aim.0).ok()?;
+        let paint = body.grid.get(aim.2);
+        Some(if parent == (aim.1, aim.2) {
+            t("V: let this block go", "V : lâcher ce bloc")
+        } else if parent.0 != aim.1 {
+            t(
+                "Not on the same ship: no link possible",
+                "Pas sur le même vaisseau : aucun lien possible",
+            )
+        } else if wiring.is_linked(aim.1, parent.1, aim.2) {
+            t("V: unlink", "V : délier")
+        } else if logic::may_link(body.grid.get(parent.1), paint) {
+            t("V: link", "V : relier")
+        } else {
+            t(
+                "A plain block heeds no signal: link an active block",
+                "Un bloc ordinaire ne reçoit pas de signal : relie un bloc actif",
+            )
+        })
+    });
     let line = match (wiring.parent.is_some(), name) {
-        (true, _) => t(
-            "V on a voxel: link it to the gate (V again: unlink)",
-            "V sur un voxel : le relier à la porte (V à nouveau : délier)",
-        )
-        .to_string(),
+        (true, _) => pair
+            .unwrap_or(t(
+                "V on an active block: link it to the one picked",
+                "V sur un bloc actif : le relier à celui choisi",
+            ))
+            .to_string(),
         (false, Some(name)) => format!(
             "{name}  ·  {}",
             compas
@@ -562,8 +615,8 @@ fn draw(
                 .and_then(Kind::of)
                 .and_then(about)
                 .unwrap_or(t(
-                    "V on a gate: pick it as parent",
-                    "V sur une porte : la choisir comme parent"
+                    "V on a gate, a switch or a sensor: link from it",
+                    "V sur une porte, un activateur ou un capteur : relier depuis lui"
                 ))
         ),
         (false, None) => String::new(),
@@ -628,6 +681,10 @@ fn about(kind: Kind) -> Option<&'static str> {
         Kind::SeekBeacon => t(
             "on while the nearest beacon is where it looks",
             "allumé tant que la balise la plus proche est où il regarde",
+        ),
+        Kind::Shutter => t(
+            "a door: it goes while its signal is on, comes back after",
+            "une porte : il disparaît tant que son signal est allumé, puis revient",
         ),
         Kind::Range => t(
             "on when something is within 30 m where it looks, farther at speed",

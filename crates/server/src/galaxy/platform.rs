@@ -38,7 +38,11 @@ impl Galaxy {
         let mut circuit = Circuit::new(
             record.voxels.iter().map(|(at, v)| (*at, *v)),
             links.iter().copied(),
-            [],
+            if record.base {
+                platform::latched()
+            } else {
+                Vec::new()
+            },
         );
         circuit.settle();
         if !circuit.is_empty() {
@@ -49,12 +53,14 @@ impl Galaxy {
         id
     }
 
-    /// The platform there, and its ships: built the first time, or when its plan has changed.
+    /// The platform there, and its ships: built the first time, or when its plan has changed so
+    /// much that nothing of what was done to it holds. What the plan has more than the one it was
+    /// kept from starts as it was built.
     pub(super) fn ready_platform(&mut self, plan: u32) {
         let old: Vec<u64> = self
             .ships
             .iter()
-            .filter(|(id, s)| plan != platform::PLAN && (self.is_platform(**id) || is_toy(s)))
+            .filter(|(id, s)| !platform::keeps(plan) && (self.is_platform(**id) || is_toy(s)))
             .map(|(id, _)| *id)
             .collect();
         for id in old {
@@ -69,6 +75,18 @@ impl Galaxy {
                 links,
             );
             self.ready_toys();
+        } else if plan < platform::PLAN {
+            let there = (self.ships.keys().copied()).filter(|id| self.is_platform(*id));
+            for id in there.collect::<Vec<u64>>() {
+                if let Some(circuit) = self.circuits.get_mut(&Some(id)) {
+                    for at in platform::latched() {
+                        if !circuit.is_on(at) {
+                            circuit.press(at);
+                        }
+                    }
+                }
+            }
+            self.dirty = true;
         }
     }
 
@@ -203,6 +221,41 @@ mod tests {
             .find(|s| s.name == name)
             .unwrap()
             .place
+    }
+
+    /// A platform kept from the plan before the computer's: what was built there stays, and the
+    /// computer comes with its program.
+    #[test]
+    fn a_new_plan_keeps_what_was_built() {
+        let (dir, mut galaxy) = galaxy("plan");
+        let id = the_platform(&galaxy);
+        let mine = [0, 0, 0];
+        let edit = VoxelEdit {
+            at: mine,
+            voxel: Kind::Activator.paint(),
+            ship: Some(id),
+        };
+        assert_eq!(galaxy.edit_ship(edit), crate::galaxy::ShipEdit::Taken);
+        galaxy.circuits.get_mut(&Some(id)).unwrap().press(mine);
+        galaxy.save().unwrap();
+        let path = galaxy.path.clone();
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["platform"], platform::PLAN);
+        saved["platform"] = 1.into();
+        saved["ships"][id.to_string()]["latched"] = serde_json::json!([mine]);
+        std::fs::write(&path, saved.to_string()).unwrap();
+        for _ in 0..2 {
+            let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+            assert_eq!(the_platform(&galaxy), id);
+            assert_eq!(galaxy.ships[&id].voxels[&mine], Kind::Activator.paint());
+            let on: BTreeSet<Cell> = galaxy.circuits[&Some(id)].latched().into_iter().collect();
+            let mut wanted: BTreeSet<Cell> = platform::latched().into_iter().collect();
+            wanted.insert(mine);
+            assert_eq!(on, wanted);
+            galaxy.save().unwrap();
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

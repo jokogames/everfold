@@ -455,12 +455,19 @@ pub fn beacons() -> Vec<Beacon> {
     all
 }
 
-/// The planet Special's platform goes round, how far from its middle (in its radii), how high the
-/// planet stands over the deck, and how the orbit leans toward the star, radians.
+/// The planet Special's platform goes round, and how high over its ground, metres: as high as the
+/// International Space Station over the Earth. So low it has to go fast not to fall: its speed is
+/// what that height asks for, 6.6 km/s, once round in an hour and forty minutes.
 const PLATFORM_PLANET: &str = "TRAPPIST-1 e";
-const PLATFORM_ORBIT: f64 = 2.2;
-const PLATFORM_VIEW: f64 = 0.38;
-const PLATFORM_LEAN: f64 = std::f64::consts::FRAC_PI_4;
+pub const PLATFORM_ALTITUDE: f64 = 408_000.0;
+/// How high the planet's middle is over the deck's horizon, radians: well below it, ahead, so that
+/// the world fills the sky under the deck and its edge stands a hand above the far rim.
+const PLATFORM_VIEW: f64 = -std::f64::consts::FRAC_PI_4;
+/// How the orbit leans toward the star: it follows the line of the dusk, close enough for the star
+/// never to set there.
+const PLATFORM_LEAN: f64 = 1.27;
+/// How far aside of the way ahead the star stands, about.
+const PLATFORM_ASIDE: f64 = 0.87;
 
 /// The beacon of Special's platform.
 pub fn platform_beacon() -> u32 {
@@ -868,8 +875,21 @@ impl Nav {
         orbit::add(host, [p.orbit * angle.cos(), 0.0, -p.orbit * angle.sin()])
     }
 
+    /// How fast Special's platform goes round its planet, metres a second, and how long a round
+    /// takes it, seconds.
+    pub fn platform_speed(&self) -> Option<(f64, f64)> {
+        let b = self.beacon(platform_beacon())?;
+        let Anchor::Platform(planet) = b.anchor else {
+            return None;
+        };
+        let body = &self.system(b.system).planets[planet];
+        let far = body.radius + PLATFORM_ALTITUDE;
+        let speed = (body.mu() / far).sqrt();
+        Some((speed, std::f64::consts::TAU * far / speed))
+    }
+
     /// Where Special's platform is at `t`, around its star, and how it is turned: the planet
-    /// always at the same height ahead (-z), the star always over the deck.
+    /// always at the same place under the deck, ahead (-z), the star always over it.
     fn platform_place(&self, system: usize, planet: usize, t: f64) -> (V3, DQuat) {
         let system = self.system(system);
         let center = system.planet_state(planet, t).position;
@@ -883,15 +903,20 @@ impl Nav {
         );
         let side = normalize(orbit::cross(axis, to_star), [0.0, 0.0, 1.0]);
         let ahead = orbit::cross(side, axis);
-        let far = body.radius * PLATFORM_ORBIT;
+        let far = body.radius + PLATFORM_ALTITUDE;
         let angle = ((body.mu() / far.powi(3)).sqrt() * t).rem_euclid(std::f64::consts::TAU);
         let out = orbit::add(
             orbit::scale(side, angle.cos()),
             orbit::scale(ahead, angle.sin()),
         );
+        let (aside, along) = PLATFORM_ASIDE.sin_cos();
+        let level = orbit::add(
+            orbit::scale(axis, along),
+            orbit::scale(orbit::cross(out, axis), aside),
+        );
         let (s, c) = PLATFORM_VIEW.sin_cos();
-        let up = orbit::sub(orbit::scale(axis, c), orbit::scale(out, s));
-        let forward = orbit::sub(orbit::scale(out, -c), orbit::scale(axis, s));
+        let up = orbit::sub(orbit::scale(level, c), orbit::scale(out, s));
+        let forward = orbit::sub(orbit::scale(out, -c), orbit::scale(level, s));
         (
             orbit::add(center, orbit::scale(out, far)),
             look_rotation(forward, up),
@@ -1356,7 +1381,7 @@ impl Nav {
             .collect();
         // (Landing, it may be much nearer a body than an ultra-boost leaves it.)
         let room = |radius: f64| match warp.way {
-            Way::Boost => radius * 1.5,
+            Way::Boost => radius * 1.04,
             _ => radius + AIR_TOP * 0.8,
         };
         let mut bodies = vec![([0.0; 3], system.star.extent(t) * 2.0)];
@@ -1944,9 +1969,11 @@ impl Nav {
             for bend in &round {
                 p = orbit::add(p, orbit::scale(bend.aside, bend.off(x, d)));
             }
-            p
+            round.iter().fold(p, |p, bend| bend.over(p, x, d))
         };
-        let (here, step) = (d * s, (d * 1e-4).max(1.0));
+        // (Short near its ends, where the way turns fast round a world.)
+        let here = d * s;
+        let step = (here.min(d - here) * 0.05).clamp(1.0, (d * 1e-4).max(1.0));
         let nose = orbit::sub(at((here + step).min(d + step)), at(here));
         (at(here), normalize(nose, way))
     }
@@ -1978,6 +2005,8 @@ impl Nav {
                     along,
                     room,
                     deep: room - miss,
+                    center,
+                    ends: [0.0, d].map(|x| orbit::length(orbit::sub(orbit::scale(way, x), to))),
                     // (Straight at its middle: by its north.)
                     aside: normalize(
                         orbit::add(off, orbit::scale(across(way), room * 0.02)),
@@ -2004,6 +2033,9 @@ struct Bend {
     room: f64,
     deep: f64,
     aside: V3,
+    /// The body's middle, and how far from it the line starts and ends.
+    center: V3,
+    ends: [f64; 2],
 }
 
 impl Bend {
@@ -2012,6 +2044,29 @@ impl Bend {
         let near = (x - self.along) / (self.room * 1.8);
         let ends = (x.min(d - x) / (self.room * 0.6)).clamp(0.0, 1.0);
         self.deep * (-near * near).exp() * ends * ends * (3.0 - 2.0 * ends)
+    }
+
+    /// A point of the way, `x` along its line, kept over the body: a line that starts or ends in a
+    /// low orbit, the body before it, follows its curve and rises little by little.
+    fn over(&self, p: V3, x: f64, d: f64) -> V3 {
+        let high = self.room * 0.82;
+        if self.ends.iter().all(|end| *end >= high) {
+            return p;
+        }
+        let least = |gone: f64, end: f64| {
+            let rise = smooth((gone / (self.room * 1.2)).clamp(0.0, 1.0));
+            // (A little under where it starts, for the first of its way to be straight ahead.)
+            let low = end.min(high);
+            low - (low - self.room / 1.4) * 0.3 * (1.0 - rise) + (high - low) * rise
+        };
+        let least = least(x, self.ends[0]).min(least(d - x, self.ends[1]));
+        let gone = x.min(d - x);
+        let out = orbit::sub(p, self.center);
+        let far = orbit::length(out);
+        let soft = self.room * 0.04 * (gone / (self.room * 0.1)).min(1.0);
+        let gap = far - least;
+        let to = least + (gap + (gap * gap + soft * soft).sqrt()) / 2.0;
+        orbit::add(self.center, orbit::scale(normalize(out, self.aside), to))
     }
 }
 
@@ -2595,6 +2650,87 @@ mod tests {
             }
         }
         assert!(round > 3, "{round}");
+    }
+
+    /// Special's platform goes round low and fast, its star always over the deck, its world always
+    /// under it; and no way to it or from it goes through that world.
+    #[test]
+    fn the_platform_flies_low_and_ships_go_round_its_world() {
+        let nav = Nav::new();
+        let id = platform_beacon();
+        let beacon = nav.beacon(id).unwrap();
+        let Anchor::Platform(planet) = beacon.anchor else {
+            panic!("no platform");
+        };
+        let system = beacon.system;
+        let radius = nav.system(system).planets[planet].radius;
+        let (speed, round) = nav.platform_speed().unwrap();
+        assert!((6_000.0..7_500.0).contains(&speed), "{speed} m/s");
+        assert!((80.0..120.0).contains(&(round / 60.0)), "{round} s");
+        let center = |t: f64| nav.system(system).planet_state(planet, t).position;
+        for k in 0..400 {
+            let t = 7.0e8 + f64::from(k) * 1_733.0;
+            let (at, turn) = nav.frame_at(Frame::platform(), t);
+            let off = orbit::sub(at, center(t));
+            assert!((orbit::length(off) - radius - PLATFORM_ALTITUDE).abs() < 1.0);
+            // As it moves is as fast as it says.
+            let (later, _) = nav.frame_at(Frame::platform(), t + 1.0);
+            let went = orbit::length(orbit::sub(orbit::sub(later, center(t + 1.0)), off));
+            assert!((went - speed).abs() < 30.0, "{went}");
+            let up = rotate(turn, [0.0, 1.0, 0.0]);
+            let star = normalize(orbit::scale(at, -1.0), NORTH);
+            let high = orbit::dot(up, star).asin().to_degrees();
+            assert!((8.0..60.0).contains(&high), "the star {high} degrees high");
+            assert!(orbit::dot(up, normalize(off, NORTH)) > 0.6);
+            // The world does not hide the star.
+            let along = orbit::dot(off, star);
+            let miss = orbit::length(orbit::sub(off, orbit::scale(star, along)));
+            assert!(along > 0.0 || miss > radius, "in its shadow");
+        }
+        let mut near = 0;
+        for (to, _) in nav.beacons_of(system) {
+            for k in 0..40 {
+                let t = 7.0e8 + f64::from(k) * 611.0;
+                for (from, at, to) in [
+                    (Frame::platform(), [18.0, 140.0, 22.0], to),
+                    (Frame::Beacon(to), [0.0; 3], id),
+                ] {
+                    let d = nav.warp_distance(from, at, to, t);
+                    if d < 1.0e5 || from == Frame::Beacon(to) {
+                        continue;
+                    }
+                    let warp = Warp {
+                        from,
+                        from_position: at,
+                        to,
+                        start: t,
+                        duration: warp_duration(d),
+                        way: Way::Boost,
+                        stop: None,
+                    };
+                    let mut last = None;
+                    for i in 0..=3_000 {
+                        let now = t + warp.duration * f64::from(i) / 3_000.0;
+                        let (at, way) = nav.warp_position(&warp, now);
+                        let off = orbit::length(orbit::sub(at, center(now)));
+                        assert!(
+                            off > radius + 200_000.0,
+                            "{} km over its ground",
+                            (off - radius) / 1_000.0
+                        );
+                        near += usize::from(off < radius * 1.3);
+                        if let Some(last) = last {
+                            assert!(
+                                off > radius * 3.0 || orbit::dot(last, way) > 0.97,
+                                "a sharp turn"
+                            );
+                        }
+                        last = Some(way);
+                    }
+                }
+            }
+        }
+        assert!(near > 1_000, "{near}");
     }
 
     /// Leaving from near the ring, a ship does not come back through it.

@@ -225,6 +225,7 @@ fn code(kind: Kind) -> &'static str {
         Kind::SeekHome => t("HOME", "RETOUR"),
         Kind::SeekBeacon => t("TO CALL", "CAP"),
         Kind::Range => t("NEAR", "PROCHE"),
+        Kind::Shutter => t("DOOR", "VOLET"),
     }
 }
 

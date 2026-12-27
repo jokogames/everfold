@@ -42,13 +42,13 @@ struct Hint;
 /// How long a field's text may be.
 pub const LONGEST: usize = 40;
 
-/// How the caret and what is selected show: the same bright letters on a strong red ground. (The
+/// How the caret and what is selected show: the same bright letters on a strong violet ground. (The
 /// engine leaves the last letter its own colour: it must read on that ground.)
 pub fn selection() -> TextCursorStyle {
     TextCursorStyle {
         color: ui::WARM,
-        selection_color: Color::srgb(0.78, 0.24, 0.15),
-        unfocused_selection_color: Color::srgba(0.78, 0.24, 0.15, 0.6),
+        selection_color: Color::srgb(0.34, 0.31, 0.78),
+        unfocused_selection_color: Color::srgba(0.34, 0.31, 0.78, 0.6),
         selected_text_color: None,
     }
 }

@@ -412,12 +412,7 @@ fn toast(
     let come = (since / TOAST_IN).min(1.0) as f32;
     let gone = ((since - TOAST_IN - TOAST_HOLD) / TOAST_OUT).clamp(0.0, 1.0) as f32;
     let alpha = come * (1.0 - gone);
-    background.set_if_neq(BackgroundColor(Color::srgba(
-        0.01,
-        0.035,
-        0.06,
-        0.86 * alpha,
-    )));
+    background.set_if_neq(BackgroundColor(ui::PAPER.with_alpha(0.86 * alpha)));
     place.translation = Val2::px(0.0, (1.0 - come) * -18.0);
     let Some(toast) = toasts.waiting.front() else {
         border.set_if_neq(BorderColor::all(Color::NONE));
@@ -1143,10 +1138,7 @@ fn cards(
         };
         border.set_if_neq(BorderColor::all(edge));
         lights.set_if_neq(match () {
-            _ if followed(card.0) => Lights(
-                Color::srgba(0.03, 0.2, 0.12, 0.9),
-                Color::srgba(0.05, 0.3, 0.18, 0.95),
-            ),
+            _ if followed(card.0) => Lights(GO.with_alpha(0.16), GO.with_alpha(0.26)),
             _ if done(card.0) => Lights(BUTTON, BUTTON),
             _ => Lights(BUTTON, BUTTON_LIT),
         });
@@ -1518,11 +1510,9 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (vec![t("Backspace", "Retour")], t("Undo", "Annuler")),
             (
                 vec!["V"],
-                t(
-                    "Link a logic gate to a voxel",
-                    "Relier une porte logique à un voxel",
-                ),
+                t("Link two active blocks", "Relier deux blocs actifs"),
             ),
+            (vec!["E"], t("Turn a switch", "Actionner un activateur")),
             (
                 vec!["N"],
                 t("New ship (station)", "Nouveau vaisseau (station)"),

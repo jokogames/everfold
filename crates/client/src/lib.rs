@@ -244,9 +244,14 @@ pub fn main() {
                 ..default()
             }),
     );
-    // A capture is a test run: it looks for no update.
+    // A capture is a test run: it looks for no update (but may be a picture of one).
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    let look_for_updates = capture.is_none();
+    let (look_for_updates, shown) = (
+        capture.is_none() || std::env::var_os("MMO_UPDATES").is_some(),
+        std::env::var("MMO_UPDATE")
+            .ok()
+            .and_then(|p| p.parse().ok()),
+    );
     // Out of focus winit would slow a capture down to a few frames a second.
     #[cfg(not(target_arch = "wasm32"))]
     if capture.is_some() {
@@ -328,8 +333,10 @@ pub fn main() {
         ))
         .add_systems(OnExit(Screen::Playing), end_session);
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-    if look_for_updates {
-        update::look_in_background();
+    if look_for_updates || shown.is_some() {
+        app.add_plugins(update::UpdatePlugin {
+            shown: shown.filter(|_| !look_for_updates),
+        });
     }
     #[cfg(target_arch = "wasm32")]
     app.add_plugins(web::WebPlugin);

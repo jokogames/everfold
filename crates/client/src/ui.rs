@@ -1,9 +1,10 @@
-//! What the interface is made of, the same everywhere: its colours, its texts, panels of cut
-//! paper, key caps, gauges, and icons drawn by code (no image files).
+//! What the interface is made of, the same everywhere: its colours, its texts, panels of night
+//! sky, key caps, gauges, and icons drawn by code (no image files).
 //!
-//! Its look: paper cut with scissors and laid on the sky. Flat, matte shapes, one great curve
-//! against a square corner, a plain shadow beside them; aubergine, coral, saffron, sage, bone. No
-//! glass, no glow, no thin cyan lines.
+//! Its look: a dream of the night sky. Panels are pieces of dusk, midnight blue going to a violet
+//! mist, their edge lit by a moon out of view and lost in the dark on the other side, a faint halo
+//! round them. Words are the colour of the stars; one pale lilac for what can be acted on, the
+//! green of an aurora for the way to follow, the gold of a low star for what is to be minded.
 
 use std::collections::HashMap;
 
@@ -13,27 +14,29 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::text::LetterSpacing;
 use mmo_protocol::logic::Kind;
 
-/// Coral: what can be acted on. Sage: the way to follow, what is done. Saffron: to be minded.
-pub const ACCENT: Color = Color::srgb(1.0, 0.56, 0.43);
-pub const GO: Color = Color::srgb(0.62, 0.9, 0.67);
-pub const WARM: Color = Color::srgb(1.0, 0.82, 0.38);
-/// Bone, and bone in the shade.
-pub const BRIGHT: Color = Color::srgb(0.98, 0.94, 0.87);
-pub const SOFT: Color = Color::srgb(0.79, 0.71, 0.75);
-/// The paper itself.
-pub const PAPER: Color = Color::srgba(0.135, 0.085, 0.15, 0.965);
+/// Lilac: what can be acted on. Aurora: the way to follow, what is done. Gold: to be minded.
+pub const ACCENT: Color = Color::srgb(0.76, 0.78, 1.0);
+pub const GO: Color = Color::srgb(0.6, 0.92, 0.83);
+pub const WARM: Color = Color::srgb(0.98, 0.87, 0.67);
+/// Starlight, and starlight through the mist.
+pub const BRIGHT: Color = Color::srgb(0.94, 0.95, 1.0);
+pub const SOFT: Color = Color::srgb(0.66, 0.69, 0.83);
+/// The night a panel is made of, where it is darkest.
+pub const PAPER: Color = Color::srgba(0.035, 0.045, 0.1, 0.99);
+/// The mist it goes to.
+const MIST: Color = Color::srgba(0.125, 0.105, 0.235, 0.99);
 /// A piece laid on it that can be pressed: at rest, lit, chosen.
-pub const REST: Color = Color::srgb(0.225, 0.15, 0.24);
-pub const LIT: Color = Color::srgb(0.7, 0.25, 0.17);
-pub const ON: Color = Color::srgb(0.52, 0.19, 0.15);
+pub const REST: Color = Color::srgba(0.42, 0.47, 0.85, 0.15);
+pub const LIT: Color = Color::srgba(0.56, 0.6, 1.0, 0.36);
+pub const ON: Color = Color::srgba(0.56, 0.58, 1.0, 0.46);
 /// Hardly there: a row under the mouse, a slot.
-pub const FAINT: Color = Color::srgba(1.0, 0.9, 0.86, 0.09);
-/// A hole cut in the paper: where one writes, what is listed.
-pub const WELL: Color = Color::srgba(0.045, 0.022, 0.055, 0.7);
+pub const FAINT: Color = Color::srgba(0.78, 0.82, 1.0, 0.08);
+/// Deeper night: where one writes, what is listed.
+pub const WELL: Color = Color::srgba(0.012, 0.016, 0.045, 0.6);
 /// A button over the view.
-pub const QUIET: Color = Color::srgba(0.135, 0.085, 0.15, 0.78);
-/// What is written on coral, saffron, sage.
-pub const INK: Color = Color::srgb(0.12, 0.05, 0.1);
+pub const QUIET: Color = Color::srgba(0.045, 0.055, 0.13, 0.72);
+/// What is written on lilac, gold, aurora.
+pub const INK: Color = Color::srgb(0.05, 0.06, 0.16);
 
 pub struct UiPlugin;
 
@@ -69,45 +72,68 @@ pub fn kicker(value: impl Into<String>, color: Color) -> impl Bundle {
     (label(value, 12.0, 700, color), LetterSpacing::Px(0.6))
 }
 
-/// What stays on screen while one plays: thinner paper, no shadow, so the view is not hidden
-/// behind it.
-pub fn veil(_edge: Color) -> impl Bundle {
-    (
-        BackgroundColor(PAPER.with_alpha(0.7)),
-        BorderColor::all(Color::NONE),
-    )
+/// The way the light falls on every panel, degrees: from its upper left.
+const FALL: f32 = 155.0;
+
+/// Night going to mist, so opaque.
+fn dusk(share: f32) -> BackgroundGradient {
+    let seen = |c: Color| c.with_alpha(c.alpha() * share);
+    BackgroundGradient::from(LinearGradient::degrees(
+        FALL,
+        vec![
+            ColorStop::percent(seen(PAPER), 0.0),
+            ColorStop::percent(seen(PAPER), 35.0),
+            ColorStop::percent(seen(MIST), 100.0),
+        ],
+    ))
 }
 
-/// The paper every panel is cut from. (Its `Node` is the caller's: see [`panel`].) Under it, a
-/// second sheet in its colour, a little aside.
-pub fn paper(under: Color) -> impl Bundle {
+/// An edge lit on one side, lost in the dark on the other.
+fn rim(light: Color, share: f32) -> BorderGradient {
+    BorderGradient::from(LinearGradient::degrees(
+        FALL,
+        vec![
+            ColorStop::percent(light.with_alpha(0.75 * share), 0.0),
+            ColorStop::percent(light.with_alpha(0.16 * share), 38.0),
+            ColorStop::percent(light.with_alpha(0.05 * share), 70.0),
+            ColorStop::percent(light.with_alpha(0.3 * share), 100.0),
+        ],
+    ))
+}
+
+/// What stays on screen while one plays: thinner, no halo, so the view is not hidden behind it.
+pub fn veil(edge: Color) -> impl Bundle {
+    (dusk(0.66), rim(edge, 0.5))
+}
+
+/// The night every panel is made of, its edge and its halo of a colour. (Its `Node` is the
+/// caller's: see [`panel`].)
+pub fn paper(light: Color) -> impl Bundle {
     (
-        BackgroundColor(PAPER),
-        BorderColor::all(Color::NONE),
+        dusk(1.0),
+        rim(light, 1.0),
         BoxShadow::new(
-            under.with_alpha(0.9),
-            Val::Px(-5.0),
-            Val::Px(5.0),
+            Color::srgb(0.42, 0.42, 0.95)
+                .mix(&light, 0.25)
+                .with_alpha(0.12),
             Val::Px(0.0),
             Val::Px(0.0),
+            Val::Px(0.0),
+            Val::Px(22.0),
         ),
     )
 }
 
-/// Cut as a leaf: two corners in a great curve, two square.
+/// Soft corners.
 pub fn corners(round: f32) -> BorderRadius {
-    BorderRadius {
-        top_left: Val::Px(0.0),
-        top_right: Val::Px(round * 1.5),
-        bottom_right: Val::Px(0.0),
-        bottom_left: Val::Px(round * 1.5),
-    }
+    BorderRadius::all(Val::Px(round * 0.75))
 }
 
 /// The shape of a panel.
 pub fn panel(padding: UiRect) -> Node {
     Node {
         padding,
+        border: UiRect::all(Val::Px(1.0)),
         border_radius: corners(18.0),
         ..default()
     }
@@ -121,6 +147,9 @@ pub struct Cap(pub bool);
 #[derive(Component)]
 pub struct Asks(pub KeyCode);
 
+/// What a key is made of.
+const CAP: Color = Color::srgba(0.4, 0.44, 0.8, 0.22);
+
 /// A key, as on a keyboard, with what is written on it.
 pub fn key(name: impl Into<String>) -> impl Bundle {
     (
@@ -129,14 +158,16 @@ pub fn key(name: impl Into<String>) -> impl Bundle {
             min_width: Val::Px(24.0),
             height: Val::Px(23.0),
             padding: UiRect::axes(Val::Px(7.0), Val::Px(0.0)),
-            border_radius: BorderRadius::all(Val::Px(3.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(6.0)),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             flex_shrink: 0.0,
             ..default()
         },
-        BackgroundColor(BRIGHT),
-        children![label(name, 12.0, 700, INK)],
+        BackgroundColor(CAP),
+        BorderColor::all(ACCENT.with_alpha(0.45)),
+        children![label(name, 12.0, 700, BRIGHT)],
     )
 }
 
@@ -153,14 +184,16 @@ pub fn small_key(name: &str) -> impl Bundle {
             min_width: Val::Px(20.0),
             height: Val::Px(19.0),
             padding: UiRect::axes(Val::Px(5.0), Val::Px(0.0)),
-            border_radius: BorderRadius::all(Val::Px(3.0)),
+            border: UiRect::all(Val::Px(1.0)),
+            border_radius: BorderRadius::all(Val::Px(5.0)),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             flex_shrink: 0.0,
             ..default()
         },
-        BackgroundColor(BRIGHT.with_alpha(0.85)),
-        children![label(name.to_string(), 10.5, 700, INK)],
+        BackgroundColor(CAP),
+        BorderColor::all(ACCENT.with_alpha(0.35)),
+        children![label(name.to_string(), 10.5, 700, BRIGHT)],
     )
 }
 
@@ -216,11 +249,7 @@ pub fn gauge(parent: &mut ChildSpawnerCommands, marker: impl Bundle, color: Colo
                     Node {
                         flex_grow: 1.0,
                         height: Val::Percent(100.0),
-                        border_radius: BorderRadius {
-                            top_right: Val::Px(5.0),
-                            bottom_left: Val::Px(5.0),
-                            ..BorderRadius::ZERO
-                        },
+                        border_radius: BorderRadius::MAX,
                         ..default()
                     },
                     BackgroundColor(Color::NONE),
@@ -303,7 +332,7 @@ pub enum Icon {
     Gate(Kind),
 }
 
-const ICONS: [Icon; 37] = [
+const ICONS: [Icon; 38] = [
     Icon::Journal,
     Icon::Compass,
     Icon::Ship,
@@ -341,6 +370,7 @@ const ICONS: [Icon; 37] = [
     Icon::Gate(Kind::SeekHome),
     Icon::Gate(Kind::SeekBeacon),
     Icon::Gate(Kind::Range),
+    Icon::Gate(Kind::Shutter),
 ];
 
 /// The icons, white on nothing, tinted where they are used.
@@ -513,6 +543,13 @@ fn gate(kind: Kind, p: Vec2) -> bool {
         Kind::Range => {
             both([0.6, 0.62], [0.0, 0.62])
                 || path(&[[0.24, -0.66], [0.0, -0.66], [0.0, 0.36], [0.24, 0.1]])
+        }
+        // Slats in a frame, half drawn up.
+        Kind::Shutter => {
+            path(&[[-0.56, -0.68], [-0.56, 0.68], [0.56, 0.68], [0.56, -0.68]])
+                || [0.4, 0.12, -0.16]
+                    .into_iter()
+                    .any(|y| line([-0.5, y], [0.5, y]))
         }
         // A lens, and arrows to it or from it.
         Kind::Pull | Kind::Push => {

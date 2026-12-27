@@ -15,15 +15,16 @@
 //!   hangar, something near ahead, the way to the asteroid, to the hangar, to a beacon. Linked to
 //!   parents, they only look while one is on;
 //! - the drives work while any parent is on, on a ship nobody pilots: thrusters, gyroscopes, the
-//!   drill, the unloader.
+//!   drill, the unloader;
+//! - the shutter is a door: there while no parent is on, gone while one is.
 //!
 //! The lasers, thrusters, gyroscopes, drills, seekers and rangefinders look somewhere: each has a
 //! paint for each of the six ways.
 //!
 //! The whole circuit moves one step a tick, ten a second, every voxel from what its parents were
 //! the tick before: a signal takes a tenth of a second through each gate, and loops just beat.
-//! Any other voxel may be a child too: it takes no part, and shows what its parent says
-//! (a door or a lamp, in the game).
+//! Any other voxel may be a child too: it takes no part, and goes while its parent is on (the doors
+//! of the platform's plan; players have the shutter for that, see [`may_link`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,9 +63,11 @@ pub enum Kind {
     SeekBeacon,
     /// On while something is near where it looks.
     Range,
+    /// A door: gone while its signal is on.
+    Shutter,
 }
 
-pub const KINDS: [Kind; 20] = [
+pub const KINDS: [Kind; 21] = [
     Kind::And,
     Kind::Or,
     Kind::Not,
@@ -85,6 +88,7 @@ pub const KINDS: [Kind; 20] = [
     Kind::SeekHome,
     Kind::SeekBeacon,
     Kind::Range,
+    Kind::Shutter,
 ];
 
 /// The paint of the first kind; the others follow. A paint is what voxel edits keep: kinds are
@@ -120,15 +124,16 @@ const fn run(paint: u8, kind: u8, kinds: u8, ways: u8) -> Run {
     }
 }
 
-const RUNS: [Run; 4] = [
+const RUNS: [Run; 5] = [
     run(FIRST, 0, 6, 1),
     run(62, 6, 2, 6),
     run(86, 8, 5, 1),
     run(96, 13, 7, 6),
+    run(180, 20, 1, 1),
 ];
 
 /// The last paint of all.
-pub const LAST: u8 = RUNS[3].end() - 1;
+pub const LAST: u8 = RUNS[4].end() - 1;
 
 fn run_of(paint: u8) -> Option<&'static Run> {
     RUNS.iter().find(|r| (r.paint..r.end()).contains(&paint))
@@ -215,6 +220,12 @@ impl Kind {
         self.is_laser() || matches!(self, Kind::Drill | Kind::Thruster)
     }
 
+    /// Whether what it says is worth passing on: a gate, a switch or a sensor does; a laser, a
+    /// drive, a beacon or a shutter only does what it is told.
+    pub fn speaks(self) -> bool {
+        !self.is_laser() && !self.is_drive() && !matches!(self, Kind::Beacon | Kind::Shutter)
+    }
+
     pub fn is_laser(self) -> bool {
         matches!(self, Kind::Pull | Kind::Push)
     }
@@ -261,8 +272,17 @@ impl Kind {
             (Kind::SeekBeacon, true) => "Capteur : cap balise",
             (Kind::Range, false) => "Sensor: obstacle",
             (Kind::Range, true) => "Capteur : obstacle",
+            (Kind::Shutter, false) => "Shutter",
+            (Kind::Shutter, true) => "Volet",
         }
     }
+}
+
+/// Whether a link from one voxel to another means something: from what gives a signal, to what
+/// heeds one. (The platform's own doors are plain voxels linked: those are its plan's, nobody
+/// makes others by hand.)
+pub fn may_link(from: u8, to: u8) -> bool {
+    Kind::of(from).is_some_and(Kind::speaks) && Kind::of(to).is_some()
 }
 
 /// Whether a paint is a look on.
@@ -442,6 +462,10 @@ impl Circuit {
             .collect()
     }
 
+    pub fn linked(&self, from: Cell, to: Cell) -> bool {
+        self.children.get(&from).is_some_and(|c| c.contains(&to))
+    }
+
     fn link_count(&self) -> usize {
         self.children.values().map(BTreeSet::len).sum()
     }
@@ -583,7 +607,8 @@ impl Circuit {
                     | Kind::Thruster
                     | Kind::Gyro
                     | Kind::Drill
-                    | Kind::Unload,
+                    | Kind::Unload
+                    | Kind::Shutter,
                 ) => lit > 0,
                 Some(Kind::Beacon) => count == 0 || lit > 0,
                 Some(
@@ -684,6 +709,31 @@ mod tests {
             assert_eq!(gate(Kind::Or, a, b), a || b, "or {a} {b}");
             assert_eq!(gate(Kind::Xor, a, b), a ^ b, "xor {a} {b}");
             assert_eq!(gate(Kind::Not, a, b), !(a || b), "not {a} {b}");
+        }
+    }
+
+    #[test]
+    fn only_links_that_mean_something_are_offered() {
+        let (gate, switch) = (Kind::And.paint(), Kind::Activator.paint());
+        assert!(may_link(switch, gate) && may_link(gate, look(gate, true)));
+        assert!(may_link(
+            Kind::Range.paint(),
+            Kind::Thruster.facing([0, 0, 1])
+        ));
+        assert!(
+            may_link(gate, Kind::SeekRock.paint()),
+            "a sensor is told when to look"
+        );
+        assert!(!may_link(gate, 1) && !may_link(1, gate) && !may_link(gate, 0));
+        for mute in [
+            Kind::Pull,
+            Kind::Thruster,
+            Kind::Unload,
+            Kind::Beacon,
+            Kind::Shutter,
+        ] {
+            assert!(!may_link(mute.paint(), gate), "{mute:?}");
+            assert!(may_link(gate, mute.paint()), "{mute:?}");
         }
     }
 

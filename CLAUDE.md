@@ -407,4 +407,17 @@ show; `ui::Cap` hides key caps; `ui::press` heads a hint's text. `phone.rs` asks
 Android activity for a line of text. Try it on a computer: `--touch --size 844x390`. Android:
 `android/build.sh`, built by `.github/workflows/build-android.yml`, signed with the repo's secrets.
 
+Then (protocol 23, 2026-12-27): Special's platform flies 408 km over TRAPPIST-1 e, round it in about
+100 minutes (`nav::PLATFORM_*`; ships go round the world to reach it). `mmo_protocol::computer`: its
+8-bit computer, a machine of logic blocks only (sixteen words, eleven instructions, a ring of light
+for its clock, a decimal display), in a hall south of the platform; tests run it in full.
+`platform::PLAN` goes up with the shared plan, `platform::keeps` says from which plans the players'
+changes are kept. Links only from what speaks to an active block (`logic::may_link`), checked by
+the server too; `Kind::Shutter` is the block a door is made of. E works switches in build mode.
+`ui.rs`: the interface's night sky (`dusk`, `rim`, `paper`, `veil`). In a `VoxelBody`, a block going
+on or off redraws only its region's screens, not its casings: thousands of gates change each second.
+`update.rs`: an installed game updates itself as it starts (4 s of patience, Escape plays at once);
+`MMO_UPDATES=<folder>` takes the packages and their feed from a folder, to try one unpublished;
+`MMO_UPDATE=<percent>` in a capture shows its screen. A plain executable and the APK do not.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

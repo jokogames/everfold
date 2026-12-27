@@ -750,9 +750,16 @@ fn launch_path(from: Vec3) -> Vec<Vec3> {
     path
 }
 
-/// A ship's size and the voxels tested in flight, measured again when it changed.
-fn measure(mut ships: Query<(&VoxelBody, &mut Ship), Changed<VoxelBody>>) {
-    for (body, mut ship) in &mut ships {
+/// A ship's size and the voxels tested in flight, measured again when its shape changed (not at
+/// each lamp of its circuits: Special's platform has hundreds of thousands of voxels).
+fn measure(
+    mut ships: Query<(Entity, &VoxelBody, &mut Ship), Changed<VoxelBody>>,
+    mut known: Local<std::collections::HashMap<Entity, u32>>,
+) {
+    for (entity, body, mut ship) in &mut ships {
+        if known.insert(entity, body.shape()) == Some(body.shape()) {
+            continue;
+        }
         let grid = &body.grid;
         let cells: Vec<IVec3> = grid.voxels().map(|(p, _)| p).collect();
         let stride = cells.len().div_ceil(PROBES).max(1);

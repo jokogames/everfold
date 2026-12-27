@@ -1568,6 +1568,35 @@ fn beacon(open: &mut Open, id: u32, here: &Here) {
                     .push((t("Ore", "Minerai"), t("yes", "oui").to_string()));
             }
         }
+        Anchor::Platform(_) => {
+            if let Some((speed, round)) = nav.platform_speed() {
+                let km = |v: f64| {
+                    let said = format!("{:.1} km/s", v / 1_000.0);
+                    if french() {
+                        said.replace('.', ",")
+                    } else {
+                        said
+                    }
+                };
+                open.lines = vec![
+                    (
+                        t("Altitude", "Altitude"),
+                        distance_text(nav::PLATFORM_ALTITUDE),
+                    ),
+                    (t("Speed", "Vitesse"), km(speed)),
+                    (
+                        t("Goes round in", "Fait le tour en"),
+                        format!("{:.0} min", round / 60.0),
+                    ),
+                ];
+            }
+            open.words = t(
+                "So low, it has to go this fast not to fall. It follows the line of the dusk: its \
+                 star never sets.",
+                "Si bas, il lui faut cette vitesse pour ne pas tomber. Elle suit la ligne du \
+                 crépuscule : son étoile ne se couche jamais.",
+            );
+        }
         Anchor::Town => {
             open.words = t(
                 "Merrynight never sees the day, and has never gone to bed. Ships land round it; \

@@ -2,7 +2,7 @@
 // asleep or at work; and the light running along their links. One quad a screen, no texture.
 //
 // The vertices' colour is the block's hue, and in its alpha a code: the kind (the logic's twenty in
-// their order, 20 a ship's post, 21 a link, 22 a laser's beam, 23 a thruster's flame), 32 more when
+// their order, 20 a ship's post, 21 a link, 22 a laser's beam, 23 a thruster's flame, 24 a shutter), 32 more when
 // it is on (when it pushes, for a beam), 64 more on a button's cap or a lens.
 // uv: -1 to 1 across a screen, u to the right and v up; along a link, v from 0 to 1.
 
@@ -239,6 +239,15 @@ fn glyph(kind: u32, p: vec2<f32>, time: f32) -> f32 {
                 min(max(abs(r - 0.7), outer + STROKE), max(abs(r - 0.44), inner + STROKE)),
                 max(r - 0.16, 0.0),
             );
+        }
+        // A shutter: slats in a frame, half drawn up.
+        case 24u: {
+            let frame = min(
+                segment(vec2<f32>(abs(p.x), p.y), vec2<f32>(0.56, -0.68), vec2<f32>(0.56, 0.68)),
+                segment(p, vec2<f32>(-0.56, 0.68), vec2<f32>(0.56, 0.68)),
+            );
+            let slat = clamp(round((p.y - 0.12) / 0.28), -1.0, 1.0) * 0.28 + 0.12;
+            return min(frame, segment(p, vec2<f32>(-0.5, slat), vec2<f32>(0.5, slat)));
         }
         default: {
             return 1.0;

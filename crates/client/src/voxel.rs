@@ -245,27 +245,78 @@ impl Grid {
     /// One region's meshes, one per finish.
     pub fn region_meshes(&self, region: IVec3) -> Vec<(Finish, Mesh)> {
         let mut faces: HashMap<Finish, Faces> = HashMap::new();
-        let n = self.region;
-        for z in 0..n {
-            for y in 0..n {
-                for x in 0..n {
-                    let key = region * n + IVec3::new(x, y, z);
-                    let Some(chunk) = self.chunks.get(&key) else {
-                        continue;
-                    };
-                    if chunk.iter().all(|v| *v == AIR) {
-                        continue;
-                    }
-                    let padded = self.padded(key, chunk);
-                    self.mesh_chunk(key, &padded, &mut faces);
-                }
+        for (key, chunk) in self.chunks_of(region) {
+            if chunk.iter().all(|v| *v == AIR) {
+                continue;
             }
+            let padded = self.padded(key, chunk);
+            self.mesh_chunk(key, &padded, &mut faces);
         }
         faces
             .into_iter()
             .filter(|(_, faces)| !faces.indices.is_empty())
             .map(|(finish, faces)| (finish, faces.build()))
             .collect()
+    }
+
+    /// One region's screens alone: what changes when its active blocks go on or off.
+    fn region_screens(&self, region: IVec3) -> Option<Mesh> {
+        let mut faces: HashMap<Finish, Faces> = HashMap::new();
+        for (key, chunk) in self.chunks_of(region) {
+            for (i, here) in chunk.iter().enumerate() {
+                if *here == AIR || self.finish(*here) != Finish::Screen {
+                    continue;
+                }
+                let i = i as i32;
+                let p = IVec3::new(i % CHUNK, (i / CHUNK) % CHUNK, i / (CHUNK * CHUNK));
+                let p = key * CHUNK + p;
+                self.draw_device(p, *here, |n| self.get(p + n), true, &mut faces);
+            }
+        }
+        faces.remove(&Finish::Screen).map(Faces::build)
+    }
+
+    /// The chunks of a region that are there.
+    fn chunks_of(
+        &self,
+        region: IVec3,
+    ) -> impl Iterator<Item = (IVec3, &[Voxel; CHUNK_VOLUME])> + '_ {
+        let n = self.region;
+        (0..n * n * n).filter_map(move |i| {
+            let key = region * n + IVec3::new(i % n, (i / n) % n, i / (n * n));
+            self.chunks.get(&key).map(|chunk| (key, &**chunk))
+        })
+    }
+
+    /// An active block, unless it is shut in: all of it, or its screens.
+    fn draw_device(
+        &self,
+        p: IVec3,
+        here: Voxel,
+        at: impl Fn(IVec3) -> Voxel,
+        screens: bool,
+        out: &mut HashMap<Finish, Faces>,
+    ) {
+        let near = device::SIDES_OF.map(at);
+        let shut = |v: Voxel| v != AIR && !matches!(self.finish(v), Finish::Glass | Finish::Screen);
+        if near.iter().all(|v| shut(*v)) {
+            return;
+        }
+        let spot = device::Spot {
+            center: self.center(p),
+            scale: self.scale,
+        };
+        let color = self.palette[here as usize].color;
+        if !screens {
+            device::draw_casing(out, spot);
+        }
+        device::draw_screens(
+            out,
+            spot,
+            here,
+            color,
+            near.map(|v| v == AIR || self.finish(v) == Finish::Glass),
+        );
     }
 
     /// The voxels a box (metres, in the grid's frame) overlaps, from the lowest to the highest.
@@ -533,23 +584,7 @@ impl Grid {
                     if here == AIR || self.finish(here) != Finish::Screen {
                         continue;
                     }
-                    let near = device::SIDES_OF.map(|n| at(p + n));
-                    let shut = |v: Voxel| {
-                        v != AIR && !matches!(self.finish(v), Finish::Glass | Finish::Screen)
-                    };
-                    if near.iter().all(|v| shut(*v)) {
-                        continue;
-                    }
-                    device::draw(
-                        out,
-                        device::Spot {
-                            center: self.center(key * CHUNK + p),
-                            scale: self.scale,
-                        },
-                        here,
-                        self.palette[here as usize].color,
-                        near.map(|v| v == AIR || self.finish(v) == Finish::Glass),
-                    );
+                    self.draw_device(key * CHUNK + p, here, |n| at(p + n), false, out);
                 }
             }
         }
@@ -746,6 +781,10 @@ pub struct VoxelBody {
     /// What each region is drawn with: a mesh for each finish.
     drawn: HashMap<IVec3, Vec<(Finish, Entity, Handle<Mesh>)>>,
     dirty: HashSet<IVec3>,
+    /// Those where nothing but the screens of active blocks changed.
+    screens: HashSet<IVec3>,
+    /// Counts the voxels put or taken away.
+    shape: u32,
 }
 
 impl VoxelBody {
@@ -755,12 +794,34 @@ impl VoxelBody {
             grid,
             drawn: HashMap::new(),
             dirty,
+            screens: HashSet::new(),
+            shape: 0,
         }
+    }
+
+    /// Another number whenever a voxel came or went: the looks of those there do not count.
+    pub fn shape(&self) -> u32 {
+        self.shape
     }
 
     /// Changes a voxel; the regions it shades (its neighbours') are drawn again.
     pub fn set(&mut self, p: IVec3, voxel: Voxel) {
+        let was = self.grid.get(p);
         self.grid.set(p, voxel);
+        self.shape = self
+            .shape
+            .wrapping_add(u32::from((was == AIR) != (voxel == AIR)));
+        // A block turned on or off: what is round it does not change, nor its casing, but for the
+        // activator's button.
+        if was != AIR && device::same_block(was, voxel) {
+            let region = self.grid.region_of(p);
+            if device::has_button(voxel) {
+                self.dirty.insert(region);
+            } else {
+                self.screens.insert(region);
+            }
+            return;
+        }
         for z in -1..=1 {
             for y in -1..=1 {
                 for x in -1..=1 {
@@ -854,10 +915,23 @@ pub fn redraw_bodies(
     let mut budget = most.0;
     for (entity, mut body) in &mut bodies {
         // (Left untouched, so that what follows its changes does not run every frame.)
-        if budget == 0 || body.dirty.is_empty() {
+        if budget == 0 || (body.dirty.is_empty() && body.screens.is_empty()) {
             continue;
         }
         let body = &mut *body;
+        // (One not drawn yet will be, screens and all.)
+        for region in std::mem::take(&mut body.screens) {
+            let part = body
+                .drawn
+                .get(&region)
+                .filter(|_| !body.dirty.contains(&region));
+            let part = part.and_then(|p| p.iter().find(|(f, ..)| *f == Finish::Screen));
+            if let Some((_, _, handle)) = part
+                && let Some(mesh) = body.grid.region_screens(region)
+            {
+                meshes.insert(handle, mesh).ok();
+            }
+        }
         while budget > 0 {
             let Some(region) = body.dirty.iter().next().copied() else {
                 break;

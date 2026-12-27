@@ -1,5 +1,5 @@
 //! The panel of the graphics settings, over the game (O, or its button) and over the menu: pages,
-//! the presets, and a row for each setting, changed at once. What they do is in `graphics.rs`.
+//! the presets (with the display's), and a row for each setting, changed at once. What they do is in `graphics.rs`.
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -194,28 +194,12 @@ fn build(
                             ..default()
                         },
                     ));
-                    head.spawn(small_button(Does::Close, t("Close", "Fermer"), Val::Auto));
-                });
-                panel.spawn(line()).with_children(|presets| {
-                    presets.spawn((
-                        ui::kicker(t("GRAPHICS", "GRAPHISMES"), SOFT),
-                        Node {
-                            margin: UiRect::right(Val::Px(6.0)),
-                            ..default()
-                        },
-                    ));
-                    for (k, (en, fr)) in PRESETS.into_iter().enumerate() {
-                        presets.spawn(small_button(Does::Preset(k), t(en, fr), Val::Auto));
-                    }
-                    presets.spawn(Node {
-                        flex_grow: 1.0,
-                        ..default()
-                    });
-                    presets.spawn(small_button(
+                    head.spawn(small_button(
                         Does::Reset,
                         t("Reset everything", "Tout réinitialiser"),
                         Val::Auto,
                     ));
+                    head.spawn(small_button(Does::Close, t("Close", "Fermer"), Val::Auto));
                 });
                 panel.spawn(line()).with_children(|pages| {
                     for (tab, en, fr) in TABS {
@@ -268,6 +252,37 @@ fn fill(
         .entity(list)
         .despawn_related::<Children>()
         .with_children(|list| {
+            // The quality of it all, with what is shown on the screen.
+            if settings.tab == Tab::Screen {
+                list.spawn(Node {
+                    min_height: Val::Px(40.0),
+                    flex_shrink: 0.0,
+                    flex_wrap: FlexWrap::Wrap,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(6.0),
+                    row_gap: Val::Px(4.0),
+                    padding: UiRect::horizontal(Val::Px(10.0)),
+                    margin: UiRect::bottom(Val::Px(6.0)),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        ui::label(
+                            t("Graphics quality", "Niveau de graphismes"),
+                            15.0,
+                            600,
+                            BRIGHT,
+                        ),
+                        Node {
+                            flex_grow: 1.0,
+                            ..default()
+                        },
+                    ));
+                    for (k, (en, fr)) in PRESETS.into_iter().enumerate() {
+                        row.spawn(small_button(Does::Preset(k), t(en, fr), Val::Auto));
+                    }
+                });
+            }
             for spec in SPECS
                 .iter()
                 .filter(|s| s.tab == settings.tab && s.offered())

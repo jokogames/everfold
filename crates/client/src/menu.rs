@@ -18,11 +18,16 @@ pub struct MenuPlugin;
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MenuStatus>()
+            .init_resource::<Held>()
             .add_systems(OnEnter(Screen::Menu), spawn_menu)
             .add_systems(OnExit(Screen::Menu), despawn_menu)
             .add_systems(
                 Update,
-                (buttons, enter_key, show_status).run_if(in_state(Screen::Menu)),
+                (
+                    (buttons, enter_key).run_if(|held: Res<Held>| !held.0),
+                    show_status,
+                )
+                    .run_if(in_state(Screen::Menu)),
             )
             // Server messages are read on every screen: the welcome arrives on the menu, a lost
             // connection while playing sends the player back to it.
@@ -37,6 +42,10 @@ pub struct MenuStatus {
     pub error: bool,
     pub connecting: bool,
 }
+
+/// Whether something stands before the menu (the game updating itself): nothing of it is pressed.
+#[derive(Resource, Default)]
+pub struct Held(pub bool);
 
 #[derive(Component)]
 struct MenuRoot;
@@ -152,23 +161,43 @@ fn button(marker: impl Component, text: &str, primary: bool) -> impl Bundle {
     )
 }
 
-/// The title, as a poster: a sun, a hill, a leaf, cut in paper, and the name over them.
+/// The title: a world asleep in its own mist, a small moon, a few stars, and the name over them.
 pub fn poster(line: &str) -> impl Bundle {
-    let cut = |left: f32, top: f32, wide: f32, high: f32, round: BorderRadius, color: Color| {
+    use crate::ui::{ACCENT, BRIGHT, GO, WARM};
+    let disc = |left: f32, top: f32, wide: f32| Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(left),
+        top: Val::Px(top),
+        width: Val::Px(wide),
+        height: Val::Px(wide),
+        border_radius: BorderRadius::MAX,
+        ..default()
+    };
+    // Lit from its upper right, the rest of it lost in the night.
+    let globe = |left: f32, top: f32, wide: f32, lit: Color, mist: Color, halo: f32| {
         (
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(left),
-                top: Val::Px(top),
-                width: Val::Px(wide),
-                height: Val::Px(high),
-                border_radius: round,
-                ..default()
-            },
-            BackgroundColor(color),
+            disc(left, top, wide),
+            BackgroundGradient::from(LinearGradient::degrees(
+                215.0,
+                vec![
+                    ColorStop::percent(lit, 0.0),
+                    ColorStop::percent(mist, 38.0),
+                    ColorStop::percent(mist.with_alpha(0.12), 78.0),
+                    ColorStop::percent(mist.with_alpha(0.0), 100.0),
+                ],
+            )),
+            BoxShadow::new(
+                mist.with_alpha(0.35),
+                Val::Px(halo * 0.3),
+                Val::Px(halo * -0.3),
+                Val::Px(0.0),
+                Val::Px(halo),
+            ),
         )
     };
-    let hill = BorderRadius::top(Val::Px(150.0));
+    let star = |left: f32, top: f32, wide: f32, color: Color| {
+        (disc(left, top, wide), BackgroundColor(color))
+    };
     (
         Node {
             width: Val::Px(330.0),
@@ -177,10 +206,21 @@ pub fn poster(line: &str) -> impl Bundle {
             ..default()
         },
         children![
-            cut(150.0, 0.0, 150.0, 150.0, BorderRadius::MAX, crate::ui::WARM),
-            cut(178.0, -12.0, 34.0, 34.0, BorderRadius::MAX, crate::ui::GO),
-            cut(0.0, 70.0, 230.0, 115.0, hill, crate::ui::LIT),
-            cut(96.0, 112.0, 234.0, 73.0, hill, Color::srgb(0.3, 0.16, 0.3)),
+            globe(
+                112.0,
+                -18.0,
+                196.0,
+                Color::srgb(0.86, 0.84, 1.0),
+                Color::srgb(0.4, 0.36, 0.78),
+                46.0
+            ),
+            globe(60.0, 26.0, 30.0, GO, Color::srgb(0.26, 0.5, 0.62), 14.0),
+            star(22.0, 4.0, 3.0, BRIGHT),
+            star(98.0, -8.0, 2.0, ACCENT),
+            star(12.0, 76.0, 2.0, ACCENT),
+            star(318.0, 22.0, 3.0, WARM),
+            star(322.0, 128.0, 2.0, BRIGHT),
+            star(44.0, 88.0, 2.0, BRIGHT),
             (
                 Node {
                     position_type: PositionType::Absolute,

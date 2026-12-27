@@ -13,7 +13,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
-use mmo_protocol::logic::{Kind, is_lit, way_of};
+use mmo_protocol::logic::{Kind, is_lit, unlit, way_of};
 
 use crate::voxel::{Faces, Finish, Voxel};
 
@@ -23,6 +23,8 @@ const POST: u8 = 20;
 const LINK: u8 = 21;
 const BEAM: u8 = 22;
 const FLAME: u8 = 23;
+/// The logic's kinds that came after these: from here on.
+const LATER: u8 = 24;
 const ON: u8 = 32;
 const CAP: u8 = 64;
 
@@ -135,25 +137,9 @@ pub struct Spot {
     pub scale: f32,
 }
 
-/// One block's faces, added to those of its grid: `color` its paint's, `open` the sides on
-/// nothing or on glass, where a screen shows.
-pub fn draw(
-    out: &mut HashMap<Finish, Faces>,
-    spot: Spot,
-    voxel: Voxel,
-    color: [f32; 4],
-    open: [bool; 6],
-) {
-    let kind = Kind::of(voxel);
-    let on = kind.is_none() || is_lit(voxel);
-    let lit = if on { ON } else { 0 };
-    let code = kind.map_or(POST, |k| k.index() as u8) + lit;
-    let looks = way_of(voxel).map(IVec3::from_array);
-    let [r, g, b] = hue(color);
-    let light = |code: u8| [r, g, b, code as f32];
+/// One block's casing: the corners, and the steel from one to the next.
+pub fn draw_casing(out: &mut HashMap<Finish, Faces>, spot: Spot) {
     let put = |p: Vec3| spot.center + p * spot.scale;
-
-    // The corners, and the steel from one to the next.
     for corner in 0..8 {
         let side = Vec3::new(
             if corner & 1 == 0 { -1.0 } else { 1.0 },
@@ -176,6 +162,38 @@ pub fn draw(
             bevelled(faces, &put, middle, half, 0.035, DARK);
         }
     }
+}
+
+/// Whether two paints are the same active block, on or off.
+pub fn same_block(a: Voxel, b: Voxel) -> bool {
+    Kind::of(a).is_some() && unlit(a) == unlit(b)
+}
+
+/// Whether its casing changes too when it is turned on: the activator's button goes in.
+pub fn has_button(voxel: Voxel) -> bool {
+    Kind::of(voxel) == Some(Kind::Activator)
+}
+
+/// One block's screens (and what stands out of them), added to those of its grid: `color` its
+/// paint's, `open` the sides on nothing or on glass, where a screen shows.
+pub fn draw_screens(
+    out: &mut HashMap<Finish, Faces>,
+    spot: Spot,
+    voxel: Voxel,
+    color: [f32; 4],
+    open: [bool; 6],
+) {
+    let kind = Kind::of(voxel);
+    let on = kind.is_none() || is_lit(voxel);
+    let lit = if on { ON } else { 0 };
+    let code = kind.map_or(POST, |k| match k.index() as u8 {
+        early if early < POST => early,
+        later => later - POST + LATER,
+    }) + lit;
+    let looks = way_of(voxel).map(IVec3::from_array);
+    let [r, g, b] = hue(color);
+    let light = |code: u8| [r, g, b, code as f32];
+    let put = |p: Vec3| spot.center + p * spot.scale;
 
     // The screens.
     for (normal, _) in SIDES_OF.iter().zip(open).filter(|(_, open)| *open) {

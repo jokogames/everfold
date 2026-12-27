@@ -14,8 +14,15 @@ use std::sync::OnceLock;
 use crate::logic::{Cell, Kind, WAYS};
 use crate::starter::paint::{self, *};
 
-/// Changed whenever the plan is: a platform kept from another one is built anew.
-pub const PLAN: u32 = 1;
+/// Changed whenever the plan is. The second one only adds the computer's hall to the first: a
+/// platform kept from that one keeps what was changed of it ([`keeps`]).
+pub const PLAN: u32 = 2;
+
+/// Whether what was changed of a platform built from another plan still holds in this one: it is
+/// built anew otherwise.
+pub fn keeps(plan: u32) -> bool {
+    (1..=PLAN).contains(&plan)
+}
 
 /// Where one arrives on it, metres in its frame, and which way one faces.
 pub const ARRIVAL: [f32; 3] = [0.0, 0.0, 28.5];
@@ -163,16 +170,16 @@ pub struct Toy {
 }
 
 #[derive(Default)]
-struct Plan {
-    voxels: BTreeMap<Cell, u8>,
-    links: Links,
+pub(crate) struct Plan {
+    pub(crate) voxels: BTreeMap<Cell, u8>,
+    pub(crate) links: Links,
 }
 
 const UP: Cell = [0, 1, 0];
 const DOWN: Cell = [0, -1, 0];
 
 impl Plan {
-    fn put(&mut self, at: Cell, paint: u8) -> Cell {
+    pub(crate) fn put(&mut self, at: Cell, paint: u8) -> Cell {
         self.voxels.insert(at, paint);
         at
     }
@@ -188,8 +195,12 @@ impl Plan {
     }
 
     /// A gate, told by its parents.
-    fn gate(&mut self, at: Cell, kind: Kind, parents: &[Cell]) -> Cell {
+    pub(crate) fn gate(&mut self, at: Cell, kind: Kind, parents: &[Cell]) -> Cell {
         self.block(at, kind.paint(), parents)
+    }
+
+    pub(crate) fn link(&mut self, from: Cell, to: Cell) {
+        self.links.push((from, to));
     }
 
     fn block(&mut self, at: Cell, paint: u8, parents: &[Cell]) -> Cell {
@@ -221,7 +232,7 @@ impl Plan {
     }
 
     /// An activator at hand's height, on its stand.
-    fn switch(&mut self, x: i32, z: i32, parents: &[Cell]) -> Cell {
+    pub(crate) fn switch(&mut self, x: i32, z: i32, parents: &[Cell]) -> Cell {
         self.fill([x - 1, 0, z - 1], [x + 1, 0, z + 1], CHROME);
         self.fill([x, 1, z], [x, 3, z], GUNMETAL);
         self.gate([x, 4, z], Kind::Activator, parents)
@@ -644,9 +655,9 @@ impl Plan {
 const MAST: Cell = [92, 40, -136];
 
 /// Digits and letters, five rows of three.
-fn glyph(letter: char) -> [u8; 5] {
+pub(crate) fn glyph(letter: char) -> [u8; 5] {
     match letter {
-        '0' => [7, 5, 5, 5, 7],
+        '0' | 'O' => [7, 5, 5, 5, 7],
         '1' => [2, 6, 2, 2, 7],
         '2' => [7, 1, 7, 4, 7],
         '3' => [7, 1, 7, 1, 7],
@@ -662,6 +673,14 @@ fn glyph(letter: char) -> [u8; 5] {
         'I' => [7, 2, 2, 2, 7],
         'A' => [7, 5, 7, 5, 5],
         'L' => [4, 4, 4, 4, 7],
+        'F' => [7, 4, 6, 4, 4],
+        'M' => [5, 7, 7, 5, 5],
+        'N' => [6, 5, 5, 5, 5],
+        'R' => [6, 5, 6, 5, 5],
+        'T' => [7, 2, 2, 2, 2],
+        'U' => [5, 5, 5, 5, 7],
+        'Z' => [7, 1, 2, 4, 7],
+        '-' => [0, 0, 7, 0, 0],
         _ => [0; 5],
     }
 }
@@ -705,8 +724,19 @@ pub fn plan() -> &'static (BTreeMap<Cell, u8>, Links) {
                 plan.put(at, paint);
             }
         });
+        let mut computer = Plan::default();
+        crate::computer::build(&mut computer);
+        for (at, paint) in computer.voxels {
+            plan.put(at, paint);
+        }
+        plan.links.append(&mut computer.links);
         (plan.voxels, plan.links)
     })
+}
+
+/// Its activators that are on when it is built: the computer's program.
+pub fn latched() -> Vec<Cell> {
+    crate::computer::loaded()
 }
 
 /// What was changed since it was built: its voxels (0 where one was taken off), and the links made

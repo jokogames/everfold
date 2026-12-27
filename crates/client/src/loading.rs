@@ -147,7 +147,7 @@ fn start(
                 padding: UiRect::horizontal(Val::Px(16.0)),
                 ..default()
             },
-            BackgroundColor(Color::srgb(0.075, 0.04, 0.085)),
+            sky(),
             // Over the game and its HUD.
             GlobalZIndex(20),
         ))
@@ -167,7 +167,8 @@ fn start(
                 Node {
                     width: Val::Px(360.0),
                     max_width: Val::Vw(80.0),
-                    height: Val::Px(12.0),
+                    height: Val::Px(4.0),
+                    border_radius: BorderRadius::MAX,
                     ..default()
                 },
                 BackgroundColor(crate::ui::REST),
@@ -178,7 +179,7 @@ fn start(
                     Node {
                         width: Val::Percent(0.0),
                         height: Val::Percent(100.0),
-                        border_radius: BorderRadius::top_right(Val::Px(12.0)),
+                        border_radius: BorderRadius::MAX,
                         ..default()
                     },
                     BackgroundColor(ACCENT),
@@ -186,6 +187,21 @@ fn start(
             });
             root.spawn((Step, label("", 14.0, FAINT)));
         });
+}
+
+/// The night behind a screen of its own, opaque.
+pub fn sky() -> impl Bundle {
+    (
+        BackgroundColor(Color::srgb(0.016, 0.02, 0.055)),
+        BackgroundGradient::from(LinearGradient::degrees(
+            180.0,
+            vec![
+                ColorStop::percent(Color::srgb(0.012, 0.016, 0.045), 0.0),
+                ColorStop::percent(Color::srgb(0.04, 0.045, 0.12), 60.0),
+                ColorStop::percent(Color::srgb(0.13, 0.1, 0.24), 100.0),
+            ],
+        )),
+    )
 }
 
 /// On the loading screen for a frame or two, so it is drawn before the station is built.

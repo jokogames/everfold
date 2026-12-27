@@ -1,8 +1,9 @@
 //! The research station round Special's platform ([`crate::platform`]), a hundred metres to each
 //! side of it, in a style of its own: white shells, ribs and lattices, teal glass, lines of amber,
-//! as the bases of the poles were. Three modules one walks to through ribbed tubes: the biosphere
+//! as the bases of the poles were. Modules one walks to through ribbed tubes: the biosphere
 //! under its glass dome (west), the laboratories on two floors under the great dish (east), the
-//! observatory and its telescope turned to the planet (north); solar wings on their trusses.
+//! observatory and its telescope turned to the planet (north); solar wings on their trusses. South
+//! of it, the hall of the computer ([`crate::computer`]).
 //!
 //! It is part of the platform's plan: what was changed of the platform is kept.
 
@@ -17,7 +18,7 @@ pub struct Module {
     pub words: [&'static str; 2],
 }
 
-pub const MODULES: [Module; 3] = [
+pub const MODULES: [Module; 4] = [
     Module {
         at: [-232, 0],
         radius: 64,
@@ -45,6 +46,15 @@ pub const MODULES: [Module; 3] = [
             "Le télescope ne quitte pas TRAPPIST-1 e : ses nuages, ses mers, sa face de nuit.",
         ],
     },
+    Module {
+        at: crate::computer::HALL,
+        radius: crate::computer::RADIUS,
+        name: ["Computer", "Ordinateur"],
+        words: [
+            "A processor of eight bits one walks round, made of logic blocks alone: memory on the sides, registers ahead, the adder and its wires behind.",
+            "Un processeur 8 bits dont on fait le tour, tout en blocs logiques : la mémoire sur les côtés, les registres en face, l'additionneur et sa logique derrière.",
+        ],
+    },
 ];
 
 /// The edge of the platform's deck, and half the width of the tubes' floor.
@@ -66,11 +76,12 @@ fn hypot(a: i32, b: i32) -> f32 {
 
 /// Every voxel of it, given to `put`; what comes later goes over what came before.
 pub fn build(put: &mut impl FnMut(Cell, u8)) {
-    let [west, east, north] = MODULES.map(|m| m.at);
-    let [wide, round, high] = MODULES.map(|m| m.radius);
+    let [west, east, north, south] = MODULES.map(|m| m.at);
+    let [wide, round, high, long] = MODULES.map(|m| m.radius);
     tube(put, EDGE, -west[0] - wide + 2, |k, a| [-k, a]);
     tube(put, EDGE, east[0] - round + 2, |k, a| [k, a]);
     tube(put, EDGE, -north[1] - high + 2, |k, a| [a, -k]);
+    tube(put, EDGE, south[1] - long + 5, |k, a| [a, k]);
     biosphere(put, west, wide);
     laboratories(put, east, round);
     observatory(put, north, high);

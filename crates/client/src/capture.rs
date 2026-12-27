@@ -211,9 +211,10 @@ impl Plugin for CapturePlugin {
         .add_systems(
             // (Before all that listens to the keys.)
             PreUpdate,
-            series
-                .after(bevy::input::InputSystems)
-                .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
+            series.after(bevy::input::InputSystems).run_if(
+                in_state(Screen::Menu)
+                    .or_else(in_state(Screen::Playing).and_then(crate::loading::loaded)),
+            ),
         )
         .add_systems(
             PostUpdate,
@@ -275,6 +276,15 @@ fn series(
                 // (Let go of first: it is pressed twice.)
                 keys.release(KeyCode::KeyR);
                 keys.press(KeyCode::KeyR);
+            }
+            "E" | "V" => {
+                let key = if key == "E" {
+                    KeyCode::KeyE
+                } else {
+                    KeyCode::KeyV
+                };
+                keys.release(key);
+                keys.press(key);
             }
             "G" => keys.press(KeyCode::KeyG),
             "W" => keys.press(KeyCode::KeyW),
@@ -713,7 +723,7 @@ fn trip(
 /// long after it is taken, seconds.
 type PlatformView = (&'static str, bool, [f32; 5], &'static [[i32; 3]], f64);
 
-const PLATFORM: [PlatformView; 14] = [
+const PLATFORM: [PlatformView; 17] = [
     ("arrival", false, [0.0, 0.0, 28.5, 0.0, -0.12], &[], 5.0),
     ("over", true, [44.0, 30.0, 52.0, 0.7, -0.42], &[], 3.0),
     (
@@ -776,6 +786,28 @@ const PLATFORM: [PlatformView; 14] = [
     ),
     ("top", false, [24.5, 0.0, -20.0, 0.0, -0.1], &[], 4.0),
     ("shuttle", true, [6.0, 13.0, -14.0, 0.2, -0.2], &[], 4.0),
+    // The computer, running; its memory; what is behind its wall.
+    (
+        "computer",
+        false,
+        [0.0, 0.0, 47.0, std::f32::consts::PI, 0.06],
+        &[mmo_protocol::computer::RUN],
+        25.0,
+    ),
+    (
+        "memory",
+        false,
+        [6.5, 0.0, 58.0, -std::f32::consts::FRAC_PI_2, 0.12],
+        &[],
+        3.0,
+    ),
+    (
+        "racks",
+        false,
+        [0.0, 0.0, 67.0, std::f32::consts::PI, 0.12],
+        &[],
+        3.0,
+    ),
 ];
 
 /// `platform`: from one view to the next.

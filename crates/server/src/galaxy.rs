@@ -878,6 +878,16 @@ impl Galaxy {
         }
     }
 
+    /// What a grid has there (0 for nothing; of the station, only what was changed is known).
+    fn voxel(&self, ship: Option<u64>, at: [i32; 3]) -> u8 {
+        match ship {
+            None => self.station_edits.get(&at),
+            Some(id) => self.ships.get(&id).and_then(|s| s.voxels.get(&at)),
+        }
+        .copied()
+        .unwrap_or(0)
+    }
+
     /// A link of a grid's logic made or taken away: whether it is there now, `None` if refused.
     pub fn link(
         &mut self,
@@ -887,6 +897,11 @@ impl Galaxy {
         to: [i32; 3],
     ) -> Option<bool> {
         if !self.at_grid(presence, ship) {
+            return None;
+        }
+        // (One that is there may always be taken away.)
+        let there = self.circuits.get(&ship)?.linked(from, to);
+        if !there && !logic::may_link(self.voxel(ship, from), self.voxel(ship, to)) {
             return None;
         }
         let made = self.circuits.get_mut(&ship)?.link(from, to)?;
