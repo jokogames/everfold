@@ -32,8 +32,8 @@ echo "macOS build: $(run_field url .url)"
 
 start=$SECONDS
 while :; do
-  state=$(run_field jobs '.jobs[0].status // empty')
-  case "$state" in in_progress | completed) break ;; esac
+  # A job no machine has taken has no runner name, whatever GitHub calls its status.
+  [ -z "$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" -q ".jobs[0].runner_name // empty" 2>/dev/null || true)" ] || break
   if [ $((SECONDS - start)) -ge "$wait" ]; then
     gh run cancel "$run" || true
     echo "::warning::no macOS machine within $wait s: this version goes out without macOS"
