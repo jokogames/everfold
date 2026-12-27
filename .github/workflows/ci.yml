@@ -1,7 +1,7 @@
 name: CI
 
 # The same jobs in every Joko Games project, so each run reads alike:
-#   Check -> Build Windows / Build Linux / Build macOS / Build web / Build Android -> Release -> Deploy
+#   Check -> Build Windows / Build Linux / Build macOS / Build web / Build Android -> Release -> Deploy -> itch.io
 #
 # - Check: the tag matches Cargo.toml, format, clippy (game, server, browser), tests.
 # - Build <system>: the game (plain executable + Velopack installer that updates itself) and the
@@ -16,11 +16,14 @@ name: CI
 # - Deploy (tags only): the landing page, the browser game and the match server on
 #   https://<DEPLOY_HOST>/mmo/ through deploy/deploy.sh, the machine set up on the way
 #   (deploy/setup.sh, idempotent).
+# - itch.io (tags only): the same version on the game's itch.io page (itch.yml, started by hand too),
+#   once it is online. Without the BUTLER_API_KEY secret or the page, it only warns.
 #
 # A version tag (v*) runs everything. "Run workflow" (workflow_dispatch) builds everything and
 # publishes nothing: a dry run. A push without a tag runs nothing.
 #
-# Secrets: DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_USER (optional, root by default). The galaxy's save
+# Secrets: DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_USER (optional, root by default),
+# BUTLER_API_KEY (optional, for itch.io). The galaxy's save
 # on the machine is never touched: a deployment keeps every player.
 
 on:
@@ -385,3 +388,13 @@ jobs:
         run: |
           ./deploy/deploy.sh --server "$DEPLOY_SERVER" --skip-build --setup
           echo "MMO ${GITHUB_REF_NAME#v} is live at https://$DEPLOY_HOST/mmo/" >> "$GITHUB_STEP_SUMMARY"
+
+  # After the deployment: the browser game sent there is the one online, which its server matches.
+  itch:
+    name: itch.io
+    needs: deploy
+    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.deploy.result == 'success'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/itch.yml
+    secrets: inherit
