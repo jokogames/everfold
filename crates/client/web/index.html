@@ -6,7 +6,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#130a16">
+  <meta name="theme-color" content="#07071a">
   <title>MMO</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <style>
@@ -20,7 +20,7 @@
     canvas { display: block; outline: none; touch-action: none; }
     /* A phone held upright: a word, and the game under it as soon as it is turned. */
     #turn { display: none; position: fixed; inset: 0; z-index: 4; align-items: center; justify-content: center;
-      flex-direction: column; gap: 18px; padding: 0 32px; text-align: center; background: #130a16; color: #faf0de;
+      flex-direction: column; gap: 18px; padding: 0 32px; text-align: center; background: linear-gradient(#050510, #221a44); color: #f2f2ff;
       font: 600 19px/1.35 system-ui, sans-serif; }
     #turn svg { animation: tip 2.4s ease-in-out infinite; }
     @keyframes tip { 0%, 25% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
@@ -31,14 +31,14 @@
     #loading {
       position: fixed; inset: 0; z-index: 5;
       display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
-      background: #130a16; color: #faf0de; font: 700 24px/1.2 system-ui, sans-serif;
+      background: linear-gradient(#050510, #221a44); color: #f2f2ff; font: 700 24px/1.2 system-ui, sans-serif;
       text-align: center; transition: opacity 0.5s;
     }
     #loading.gone { opacity: 0; pointer-events: none; }
-    #loading span { max-width: 360px; font: 400 14px/1.45 system-ui, sans-serif; letter-spacing: 0; color: #c9b5bf; }
+    #loading span { max-width: 360px; font: 400 14px/1.45 system-ui, sans-serif; letter-spacing: 0; color: #b0b2d8; }
     #loading .ring {
       width: 38px; height: 38px; border-radius: 50%;
-      border: 5px solid rgba(255, 143, 110, 0.22); border-top-color: #ff8f6e;
+      border: 5px solid rgba(160, 155, 255, 0.2); border-top-color: #a5a0ff;
       animation: turn 0.9s linear infinite;
     }
     @keyframes turn { to { transform: rotate(360deg); } }
@@ -53,7 +53,7 @@
     <span><i lang="en">Loading. The first visit takes a moment: the game prepares its graphics.</i><i lang="fr">Chargement. La première visite prend un moment : le jeu prépare ses graphismes.</i></span>
   </div>
   <div id="turn">
-    <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><rect x="19" y="6" width="26" height="52" rx="5" fill="#ff8f6e"/><rect x="23" y="12" width="18" height="38" fill="#130a16"/></svg>
+    <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><rect x="19" y="6" width="26" height="52" rx="5" fill="#a5a0ff"/><rect x="23" y="12" width="18" height="38" fill="#07071a"/></svg>
     <span lang="en">Turn your phone: space is wide.</span><span lang="fr">Tournez le téléphone : l'espace est large.</span>
   </div>
   <script>
