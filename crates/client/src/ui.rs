@@ -103,7 +103,7 @@ fn rim(light: Color, share: f32) -> BorderGradient {
 
 /// What stays on screen while one plays: thinner, no halo, so the view is not hidden behind it.
 pub fn veil(edge: Color) -> impl Bundle {
-    (dusk(0.66), rim(edge, 0.5))
+    (dusk(0.84), rim(edge, 0.5))
 }
 
 /// The night every panel is made of, its edge and its halo of a colour. (Its `Node` is the
