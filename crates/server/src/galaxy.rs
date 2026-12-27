@@ -9,6 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use mmo_protocol::caves::{self, Ore};
 use mmo_protocol::logic::{self, Circuit};
+use mmo_protocol::market::{self, Good, Lot};
+use mmo_protocol::modes;
 use mmo_protocol::nav::{self, Anchor, Frame, Nav, Warp, Way};
 use mmo_protocol::procgen::galaxy_info;
 use mmo_protocol::rules::{self, distance};
@@ -16,14 +18,16 @@ use mmo_protocol::shipyard::{self, Design};
 use mmo_protocol::sights::SIGHTS;
 use mmo_protocol::sol::sol;
 use mmo_protocol::{
-    GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Place, SPECIAL, ServerMessage, Ship, ShipPlace,
-    TESTING, VoxelEdit, Welcome,
+    GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Mode, Place, ServerMessage, Ship, ShipPlace,
+    Tester, VoxelEdit, Welcome, quests, tester,
 };
 use mmo_protocol::{city, deck, laser};
 use serde::{Deserialize, Serialize};
 
+mod lives;
 mod platform;
 mod tractor;
+mod trade;
 
 /// The save file's format. A file of another format is set aside, not read: the galaxy starts
 /// over (v0.4.0 left the probe behind for people aboard Everlasting Encounter).
@@ -75,6 +79,8 @@ struct ShipRecord {
     hold: f32,
     /// Built on the ground of a world: no core, and nobody flies it.
     base: bool,
+    /// Grown of the seed: a base, and not among those one may have.
+    tree: bool,
 }
 
 impl ShipRecord {
@@ -105,6 +111,8 @@ struct Presence {
     /// Extra room for the next move: just stepped off a ship.
     leeway: f32,
     bot: bool,
+    /// They look on, out of their body: nobody sees them, nor does any sensor.
+    ghost: bool,
 }
 
 /// Where a ship's pilot last put it, and when: the next move is measured from there.
@@ -168,6 +176,21 @@ pub struct PlayerRecord {
     /// The places they keep, by their beacons; none until they first come.
     #[serde(default)]
     pub bookmarks: Option<Vec<u32>>,
+    /// Survival or creative; and whether they are out of it, looking on, while they are here.
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(skip)]
+    pub watching: bool,
+    #[serde(default = "first_photons")]
+    pub photons: u64,
+    #[serde(default)]
+    pub goods: BTreeMap<Good, u64>,
+    #[serde(default)]
+    pub quests_ignored: bool,
+}
+
+fn first_photons() -> u64 {
+    modes::FIRST_PHOTONS
 }
 
 /// What is written to disk. The solar system is not: it is the same for everyone.
@@ -201,6 +224,11 @@ struct Saved {
     /// The ore taken out of the caves: each cave by its frame, and its cells.
     #[serde(default)]
     gathered: Vec<(Frame, Vec<[i32; 3]>)>,
+    /// What is offered at the auctions.
+    #[serde(default)]
+    lots: Vec<Lot>,
+    #[serde(default)]
+    next_lot: u64,
 }
 
 fn yes() -> bool {
@@ -226,6 +254,8 @@ struct SavedShip {
     hold: u32,
     #[serde(default)]
     base: bool,
+    #[serde(default)]
+    tree: bool,
     #[serde(default)]
     links: Vec<([i32; 3], [i32; 3])>,
     #[serde(default)]
@@ -263,6 +293,14 @@ pub struct Galaxy {
     spins: BTreeMap<u64, laser::V3>,
     /// The shapes of the ships lasers met, until they are built on again.
     hulls: HashMap<u64, tractor::Hull>,
+    lots: Vec<Lot>,
+    next_lot: u64,
+    /// When the traders of the station next look at the auctions.
+    trading: f64,
+    /// What those kept for trying the game changed of the station: what was there before.
+    borrowed: HashMap<String, BTreeMap<[i32; 3], Option<u8>>>,
+    /// What there is to tell a player alone.
+    told: HashMap<String, Vec<ServerMessage>>,
     dirty: bool,
 }
 
@@ -299,6 +337,7 @@ impl Galaxy {
                         }
                     }
                     let renamed = rename_bots(&mut saved);
+                    let forgotten = lives::forget_testers(&mut saved, &path)?;
                     if replanned {
                         saved.station_links.clear();
                         saved.station_latched.clear();
@@ -370,6 +409,7 @@ impl Galaxy {
                                     fresh: ship.starter && ship.fresh,
                                     hold: ship.hold as f32,
                                     base: ship.base,
+                                    tree: ship.tree,
                                 };
                                 (id, record)
                             })
@@ -388,7 +428,12 @@ impl Galaxy {
                         drifts: BTreeMap::new(),
                         spins: BTreeMap::new(),
                         hulls: HashMap::new(),
-                        dirty: replanned || renamed,
+                        lots: saved.lots,
+                        next_lot: saved.next_lot,
+                        trading: 0.0,
+                        borrowed: HashMap::new(),
+                        told: HashMap::new(),
+                        dirty: replanned || renamed || forgotten,
                     };
                     galaxy.ready_platform(built);
                     return Ok(galaxy);
@@ -423,6 +468,11 @@ impl Galaxy {
             drifts: BTreeMap::new(),
             spins: BTreeMap::new(),
             hulls: HashMap::new(),
+            lots: Vec::new(),
+            next_lot: 1,
+            trading: 0.0,
+            borrowed: HashMap::new(),
+            told: HashMap::new(),
             dirty: true,
         };
         galaxy.ready_platform(mmo_protocol::platform::PLAN);
@@ -446,36 +496,58 @@ impl Galaxy {
     /// A player connects: a known one finds where they were, on foot or at the controls of the ship
     /// they flew, a new one is registered and will start at the station's arrival point. Their
     /// ship comes out onto a free pad, or where they left it: it is given too, when it was stowed
-    /// (to tell everyone of it), and the small ships put back in place for Special's coming.
+    /// (to tell everyone of it), and what was put back in place for those kept for trying the game
+    /// ([`tester`]): they are made anew each time.
     pub fn arrive(&mut self, name: &str, bot: bool) -> (Welcome, Option<Ship>, Vec<ServerMessage>) {
+        let first = !self.present.values().any(|p| p.name == name);
+        let who = tester(name).filter(|_| first && !bot);
+        let mut told = match who {
+            Some(_) => self.forget(name),
+            None => Vec::new(),
+        };
         if !self.players.contains_key(name) {
+            let most = self.players.values().map(|r| r.player_id).max();
             let record = PlayerRecord {
-                player_id: self.players.len() as u64 + 1,
+                player_id: most.unwrap_or(0) + 1,
                 place: None,
                 quests_done: Vec::new(),
-                ore: 0,
+                ore: if bot { 0 } else { modes::FIRST_ORE },
                 starter: None,
                 bot,
                 helm: None,
                 bookmarks: None,
+                mode: match tester(name).map(Tester::mode) {
+                    Some(Mode::Creative) => Mode::Creative,
+                    _ => Mode::Survival,
+                },
+                watching: false,
+                photons: first_photons(),
+                goods: BTreeMap::new(),
+                quests_ignored: false,
             };
             self.players.insert(name.to_string(), record);
             self.dirty = true;
         }
-        let starter = self.starter_of(name);
-        if name == TESTING && !self.present.values().any(|p| p.name == name) {
-            // Deep in the station again, their ship on a pad.
-            if let Some(record) = self.players.get_mut(name) {
-                record.place = Some(deep_in_the_station());
-                record.helm = None;
-            }
-            if let Some(id) = starter {
-                self.homes.remove(&id);
-            }
+        let looks_on = tester(name) == Some(Tester::Observer);
+        if first && let Some(record) = self.players.get_mut(name) {
+            record.watching = looks_on;
         }
-        let mut toys = Vec::new();
-        if name == SPECIAL && !self.present.values().any(|p| p.name == name) {
-            toys = self.special_comes(starter);
+        self.settle_quests(name);
+        // (Who only looks has no ship.)
+        let starter = if looks_on {
+            None
+        } else {
+            self.starter_of(name)
+        };
+        match who {
+            // Deep in the station, their ship on a pad.
+            Some(Tester::Testing) => {
+                if let Some(record) = self.players.get_mut(name) {
+                    record.place = Some(deep_in_the_station());
+                }
+            }
+            Some(Tester::Special) => told.extend(self.special_comes(name, starter)),
+            Some(Tester::Observer) | None => {}
         }
         if bot
             && let Some(record) = self.players.get_mut(name)
@@ -546,8 +618,11 @@ impl Galaxy {
                 .iter()
                 .map(|(cave, cells)| (*cave, cells.iter().copied().collect()))
                 .collect(),
+            mode: self.mode(name),
+            purse: self.purse(name),
+            quests_ignored: record.quests_ignored,
         };
-        (welcome, out, toys)
+        (welcome, out, told)
     }
 
     /// The starter ship of a player, given now if they have none yet.
@@ -581,6 +656,7 @@ impl Galaxy {
                 fresh: true,
                 hold: 0.0,
                 base: false,
+                tree: false,
             },
         );
         self.draw(id, any_design(id));
@@ -775,6 +851,7 @@ impl Galaxy {
         let others = self
             .present
             .iter()
+            .filter(|(_, p)| !p.ghost)
             .map(|(&presence, p)| ServerMessage::Joined {
                 presence,
                 name: p.name.clone(),
@@ -793,6 +870,7 @@ impl Galaxy {
                 since: self.time(),
                 leeway: 0.0,
                 bot,
+                ghost: self.mode(name) == Mode::Spectator,
             },
         );
         (presence, others)
@@ -944,7 +1022,12 @@ impl Galaxy {
         let record = self.players.get_mut(&name)?;
         record.ore += u64::from(ore.worth());
         let account = record.ore;
+        let good = Good::of(ore);
+        let held = record.goods.entry(good).or_default();
+        *held = (*held + 1).min(good.most());
         self.dirty = true;
+        self.tell_purse(&name);
+        self.mark(&name, quests::COLOR_MARK, good as u64, quests::COLORS);
         Some((ore, account, name))
     }
 
@@ -1058,6 +1141,7 @@ impl Galaxy {
                 fresh: false,
                 hold: 0.0,
                 base: false,
+                tree: false,
             },
         );
         self.dirty = true;
@@ -1080,25 +1164,12 @@ impl Galaxy {
     /// A player sets the first voxel of a base on the ground of the world they stand on, not far
     /// from them. Its id, unless they have too many already or the place is nonsense.
     pub fn found(&mut self, presence: u64, owner: &str, frame: Frame, voxel: u8) -> Option<u64> {
-        let here = self.present.get(&presence)?;
-        let Frame::Ground { body, .. } = here.frame else {
-            return None;
-        };
-        let (_, _, terrain) = self.nav.body(body)?;
-        let Frame::Ground { face, cell, .. } = frame else {
-            return None;
-        };
-        let columns = mmo_protocol::terrain::Terrain::columns(terrain.deepest());
-        if face >= 6 || cell.iter().any(|c| *c >= columns) {
-            return None;
-        }
-        let (at, _) = nav::Site::new(terrain, here.frame).seen_from_here(frame)?;
         let theirs = self
             .ships
             .values()
-            .filter(|s| s.owner == owner && s.base)
+            .filter(|s| s.owner == owner && s.base && !s.tree)
             .count();
-        if distance(at, here.from) > FOUND_REACH
+        if !self.on_ground_near(presence, frame)
             || voxel == 0
             || voxel > MAX_PAINT
             || theirs >= MAX_BASES_EACH
@@ -1106,12 +1177,43 @@ impl Galaxy {
         {
             return None;
         }
-        let id = self.next_ship.max(1);
-        self.next_ship = id + 1;
         let name = match theirs {
             0 => format!("Base de {owner}"),
             n => format!("Base {} de {owner}", n + 1),
         };
+        Some(self.stand(name, owner, frame, BTreeMap::from([([0, 0, 0], voxel)])))
+    }
+
+    /// Whether a frame is that of a piece of ground of the world a player is on, not far from them.
+    fn on_ground_near(&self, presence: u64, frame: Frame) -> bool {
+        let Some(here) = self.present.get(&presence) else {
+            return false;
+        };
+        let (Frame::Ground { body, .. }, Frame::Ground { face, cell, .. }) = (here.frame, frame)
+        else {
+            return false;
+        };
+        let Some((_, _, terrain)) = self.nav.body(body) else {
+            return false;
+        };
+        let columns = mmo_protocol::terrain::Terrain::columns(terrain.deepest());
+        face < 6
+            && cell.iter().all(|c| *c < columns)
+            && nav::Site::new(terrain, here.frame)
+                .seen_from_here(frame)
+                .is_some_and(|(at, _)| distance(at, here.from) <= FOUND_REACH)
+    }
+
+    /// Something built on the ground there: its id.
+    fn stand(
+        &mut self,
+        name: String,
+        owner: &str,
+        frame: Frame,
+        voxels: BTreeMap<[i32; 3], u8>,
+    ) -> u64 {
+        let id = self.next_ship.max(1);
+        self.next_ship = id + 1;
         self.ships.insert(
             id,
             ShipRecord {
@@ -1122,16 +1224,17 @@ impl Galaxy {
                     rotation: [0.0, 0.0, 0.0, 1.0],
                     frame,
                 },
-                voxels: BTreeMap::from([([0, 0, 0], voxel)]),
+                voxels,
                 starter: false,
                 design: None,
                 fresh: false,
                 hold: 0.0,
                 base: true,
+                tree: false,
             },
         );
         self.dirty = true;
-        Some(id)
+        id
     }
 
     /// A voxel of a ship changed. Its core (at the origin) cannot be changed, but taken off when
@@ -1450,6 +1553,12 @@ impl Galaxy {
             (Some(site), _) | (None, Some(site)) => site,
             (None, None) => self.nav.landing_site(body, over, now, &taken)?,
         };
+        self.mark(
+            name,
+            quests::GROUND_MARK,
+            u64::from(ground),
+            quests::GROUNDS,
+        );
         self.send_off(
             id,
             Warp {
@@ -1640,6 +1749,7 @@ impl Galaxy {
             Frame::Station => rules::within_mining_range(at),
             Frame::Beacon(id) => match self.nav.beacon(id).map(|b| b.anchor) {
                 Some(Anchor::Sight(i)) => SIGHTS[i].within_mining_range(at),
+                Some(Anchor::Star) => market::may_mine(&self.nav, ship.place.frame, at),
                 _ => false,
             },
             Frame::Ground { .. } | Frame::Open { .. } => false,
@@ -1652,23 +1762,27 @@ impl Galaxy {
         Some((ship.hold as u32, true))
     }
 
-    /// The hold of a ship emptied into its pilot's account, in the hangar only: what they have
-    /// brought back all told now; none when nothing was unloaded.
+    /// The hold of a ship emptied into its pilot's account, in the hangar or at a trading post:
+    /// what they have now; none when nothing was unloaded.
     pub fn unload(&mut self, name: &str, id: u64) -> Option<u64> {
         if self.pilots.get(&id).is_none_or(|p| p != name) {
             return None;
         }
         let ship = self.ships.get_mut(&id)?;
         let ore = ship.hold.floor() as u64;
-        if ore == 0 || ship.place.frame != Frame::Station || !rules::in_hangar(ship.place.position)
-        {
+        let place = ship.place;
+        let docked = place.frame == Frame::Station && rules::in_hangar(place.position)
+            || market::market_at(&self.nav, place.frame, place.position, true).is_some();
+        if ore == 0 || !docked {
             return None;
         }
         ship.hold = 0.0;
         let record = self.players.get_mut(name)?;
         record.ore += ore;
+        let account = record.ore;
         self.dirty = true;
-        Some(record.ore)
+        self.achieve(name, quests::FIRST_ORE);
+        Some(account)
     }
 
     /// Where a player stands now, on the connection `presence`. Nonsense (not a number, or far off
@@ -1733,23 +1847,13 @@ impl Galaxy {
         Some(place)
     }
 
-    pub fn quest_done(&mut self, name: &str, quest: &str) {
-        if let Some(record) = self.players.get_mut(name)
-            && !quest.is_empty()
-            && quest.len() <= MAX_QUEST_ID
-            && record.quests_done.len() < MAX_QUESTS
-            && !record.quests_done.iter().any(|q| q == quest)
-        {
-            record.quests_done.push(quest.to_string());
-            self.dirty = true;
-        }
-    }
-
     pub fn save_if_dirty(&mut self) -> Result<()> {
         if self.dirty { self.save() } else { Ok(()) }
     }
 
     pub fn save(&mut self) -> Result<()> {
+        // (Those kept for trying the game are not: they are made anew.)
+        let lasts = |owner: &str| tester(owner).is_none();
         let saved = Saved {
             format: FORMAT,
             id: self.info.id.clone(),
@@ -1757,11 +1861,24 @@ impl Galaxy {
             epoch: self.epoch,
             plan: deck::PLAN,
             platform: mmo_protocol::platform::PLAN,
-            players: self.players.clone(),
-            station_edits: self.edits(),
+            players: self
+                .players
+                .iter()
+                .filter(|(name, _)| lasts(name))
+                .map(|(name, record)| (name.clone(), record.clone()))
+                .collect(),
+            station_edits: self.lasting_edits(),
+            lots: self
+                .lots
+                .iter()
+                .filter(|l| lasts(&l.seller))
+                .cloned()
+                .collect(),
+            next_lot: self.next_lot,
             ships: self
                 .ships
                 .iter()
+                .filter(|(id, s)| lasts(&s.owner) || self.is_platform(**id) || platform::is_toy(s))
                 .map(|(&id, ship)| {
                     let links = self
                         .circuits
@@ -1785,6 +1902,7 @@ impl Galaxy {
                         fresh: ship.fresh,
                         hold: ship.hold as u32,
                         base: ship.base,
+                        tree: ship.tree,
                         links,
                         latched: self
                             .circuits
@@ -2347,7 +2465,7 @@ mod tests {
         here.from = [middle[0] + 2.0, middle[1] - 1.5, middle[2]];
         let (ore, account, by) = galaxy.gather(delver, cave.frame, at).unwrap();
         assert_eq!(by, "Delver");
-        assert_eq!(account, u64::from(ore.worth()));
+        assert_eq!(account, modes::FIRST_ORE + u64::from(ore.worth()));
         // Once only.
         assert!(galaxy.gather(delver, cave.frame, at).is_none());
         // Not from afar, nor what is no ore.
@@ -2391,14 +2509,15 @@ mod tests {
         assert_eq!(galaxy.unload("Alpha", ship.id), None);
         let home = ship.home.unwrap();
         galaxy.ships.get_mut(&ship.id).unwrap().place.position = home;
-        assert_eq!(galaxy.unload("Alpha", ship.id), Some(rules::HOLD as u64));
+        let all = modes::FIRST_ORE + rules::HOLD as u64;
+        assert_eq!(galaxy.unload("Alpha", ship.id), Some(all));
         assert_eq!(galaxy.ship(ship.id).unwrap().hold, 0);
         galaxy.save().unwrap();
         let again = Galaxy::load_or_create(&dir, "test", 1)
             .unwrap()
             .arrive("Alpha", false)
             .0;
-        assert_eq!(again.ore, rules::HOLD as u64);
+        assert_eq!(again.ore, all);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -2665,6 +2784,8 @@ mod tests {
 
     #[test]
     fn a_ship_lands_is_left_and_climbs_again() {
+        // (One of those made anew each time.)
+        const TESTING: &str = "Testing7";
         let dir = temp("landing-test");
         let mut galaxy = Galaxy::load_or_create(&dir, "test", 9).unwrap();
         let (welcome, _, _) = galaxy.arrive(TESTING, false);
@@ -2718,12 +2839,14 @@ mod tests {
         assert_eq!(galaxy.ships[&id].place.frame, Frame::Beacon(b));
         galaxy.bookmark(TESTING, 4, true);
         galaxy.bookmark(TESTING, b, false);
-        // Gone and back: deep in the station again, the ship on a pad, the bookmarks kept.
+        // Gone and back: deep in the station again, as if they had never been there before.
         galaxy.let_go(me, TESTING);
         galaxy.leave(me);
         let (again, _, _) = galaxy.arrive(TESTING, false);
         assert_eq!(again.place.unwrap().position, deep);
-        assert_eq!(again.bookmarks, vec![4]);
+        assert_eq!(again.bookmarks, vec![b]);
+        assert!(!galaxy.ships.contains_key(&id));
+        let id = galaxy.players[TESTING].starter.unwrap();
         assert_eq!(galaxy.ships[&id].place.frame, Frame::Station);
         std::fs::remove_dir_all(dir).ok();
     }

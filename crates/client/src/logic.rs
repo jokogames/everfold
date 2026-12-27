@@ -745,7 +745,9 @@ fn spawn_hints(mut commands: Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
-                top: Val::Percent(top),
+                top: if hint { Val::Percent(top) } else { Val::Auto },
+                // (Over the belt, and the name of what is in hand.)
+                bottom: if hint { Val::Auto } else { Val::Px(120.0) },
                 justify_content: JustifyContent::Center,
                 ..default()
             },

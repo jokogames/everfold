@@ -511,7 +511,7 @@ fn events(
     let ship = flown.single().ok();
     let is = Before {
         panels: [panel.open, journal.as_ref().is_some_and(|j| j.open)],
-        done: journal.and_then(|j| j.done_at).map(|(at, _)| at),
+        done: journal.and_then(|j| j.done_at),
         engaged: autopilot.engaged(),
         flying: helm.ship.is_some(),
         warp: ship.and_then(|s| s.warp).map(|w| w.way),

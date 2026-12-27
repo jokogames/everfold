@@ -5,6 +5,7 @@
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use mmo_protocol::market;
 use mmo_protocol::nav::{self, Anchor, LIGHT_YEAR};
 
 use crate::lang::{french, t};
@@ -105,6 +106,8 @@ pub struct Labels(pub Vec<(Rect, &'static str, Option<u32>)>);
 
 /// How near a moon that is only a lump of rock has its name over it, metres.
 const CRUMBS: f64 = 1.5e9;
+/// And the trading posts.
+const TRADES: f64 = 4.0e4;
 
 /// Every body that has a name in the system shown, from a point of it.
 pub fn bodies(cosmos: &Cosmos, universe: f64, view: DVec3, target: Option<u32>) -> Vec<Named> {
@@ -176,6 +179,29 @@ pub fn bodies(cosmos: &Cosmos, universe: f64, view: DVec3, target: Option<u32>) 
         })
         .filter(|b| b.rank != 6 || b.from_view.length() < CRUMBS)
         .collect();
+    // The trading post, and the rock one mines by it.
+    let post = market::post(&cosmos.nav, cosmos.shown)
+        .map(|(frame, at)| (t("Trading post", "Comptoir"), frame, at));
+    let rock = market::rock(&cosmos.nav, cosmos.shown)
+        .map(|(frame, at, _)| (t("Ore to mine", "Minerai à extraire"), frame, at));
+    for (name, frame, at) in post.into_iter().chain(rock) {
+        let from_view = DVec3::from_array(cosmos.nav.world(frame, at, universe)) - view;
+        if from_view.length() < TRADES {
+            all.push(Named {
+                name,
+                beacon: match frame {
+                    nav::Frame::Beacon(id) => Some(id),
+                    // (By the station: the Sun's.)
+                    _ => (cosmos.nav.beacons.iter())
+                        .position(|b| b.anchor == Anchor::Station)
+                        .map(|i| i as u32),
+                },
+                from_view,
+                radius: 0.0,
+                rank: 5,
+            });
+        }
+    }
     for (name, at, radius, _) in nav::neighbours(cosmos.shown) {
         all.push(Named {
             name: neighbour_name(name),
@@ -191,7 +217,11 @@ pub fn bodies(cosmos: &Cosmos, universe: f64, view: DVec3, target: Option<u32>) 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn name_bodies(
     (time, graphics): (Res<Time>, Res<crate::graphics::Graphics>),
-    (rush, next): (Res<crate::relativity::Rush>, Res<crate::landmark::Next>),
+    (rush, next, ghost): (
+        Res<crate::relativity::Rush>,
+        Res<crate::landmark::Next>,
+        Res<crate::ghost::Ghost>,
+    ),
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     origin: Res<Origin>,
@@ -211,7 +241,7 @@ pub fn name_bodies(
     // What is shown: a text, where (its top left corner), and whether it is the destination's.
     let mut shown: Vec<(String, Vec2, bool)> = Vec::new();
     labels.0.clear();
-    if !flown.is_empty()
+    if (!flown.is_empty() || ghost.host().is_some())
         && !passage.in_tunnel(time.elapsed_secs_f64())
         && let Ok((camera, eye, projection)) = cameras.single()
         && let Some(size) = camera.logical_viewport_size()

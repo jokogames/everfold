@@ -1132,9 +1132,11 @@ fn settle(
     session: Res<Session>,
     autopilot: Res<Autopilot>,
     frames: Res<Frames>,
+    ghost: Res<crate::ghost::Ghost>,
     flown: Query<&Ship, With<Helmed>>,
 ) {
     let scene = &mut *scene;
+    let looked_at = ghost.host().and_then(sight_of);
     let wanted = flown.single().ok().and_then(|ship| {
         let going = ship.warp.map(|w| Frame::Beacon(w.to));
         let asked = autopilot
@@ -1148,6 +1150,7 @@ fn settle(
         };
         first.and_then(sight_of)
     });
+    let wanted = looked_at.or(wanted);
     let there = wanted.and_then(|i| frames.beacons.get(&beacon_of(i)).copied());
     // (Taken down with its frame when the system shown changes.)
     let lost = scene.root.is_some_and(|r| commands.get_entity(r).is_err());

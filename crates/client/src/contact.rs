@@ -475,20 +475,15 @@ impl Contact {
         None
     }
 
-    /// The first of them not understood yet.
-    pub fn next(&self) -> Option<usize> {
-        self.met.iter().position(|m| !*m)
-    }
-
-    /// Whether all of them were understood.
-    pub fn everyone(&self) -> bool {
-        self.met.iter().all(|m| *m)
-    }
-
     /// Whether their panel is shown.
     pub fn open(&self) -> bool {
         self.here.is_some() && !self.closed
     }
+}
+
+/// What is told to the server when one of them is met.
+pub fn met(people: usize) -> Option<&'static str> {
+    PEOPLES.get(people).map(|p| p.id)
 }
 
 #[derive(Debug, PartialEq)]

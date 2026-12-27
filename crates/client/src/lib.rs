@@ -16,6 +16,7 @@ mod context;
 mod device;
 mod entry;
 mod fauna;
+mod ghost;
 mod graphics;
 mod hud;
 mod human;
@@ -27,6 +28,7 @@ mod laser;
 mod lens;
 mod loading;
 mod logic;
+mod market;
 mod memory;
 mod menu;
 mod names;
@@ -329,6 +331,8 @@ pub fn main() {
                 contact::ContactPlugin,
                 town::TownPlugin,
                 powers::PowersPlugin,
+                ghost::GhostPlugin,
+                market::MarketPlugin,
             ),
         ))
         .add_systems(OnExit(Screen::Playing), end_session);

@@ -16,7 +16,7 @@ use mmo_protocol::rules::{
     self, ASTEROID_CENTER, ASTEROID_RADIUS, ASTEROID_RELIEF, HANGAR_HEIGHT, HANGAR_X, HANGAR_Z,
     MOUTH_Z, distance,
 };
-use mmo_protocol::{ServerMessage, ShipPlace};
+use mmo_protocol::{ServerMessage, ShipPlace, quests};
 
 use super::{Galaxy, ShipRecord};
 
@@ -451,7 +451,8 @@ impl Galaxy {
                 || self.met(&beam).is_some()
                 || !flies
                     && self.present.values().any(|p| {
-                        p.frame == beam.frame
+                        !p.ghost
+                            && p.frame == beam.frame
                             && meets_someone(&beam, p.from)
                             && !self.pilots.values().any(|name| *name == p.name)
                     });
@@ -733,12 +734,11 @@ impl Galaxy {
             if let Some(record) = self.players.get_mut(&owner) {
                 ship.hold = 0.0;
                 record.ore += hold as u64;
+                let ore = record.ore;
                 self.dirty = true;
+                self.achieve(&owner, quests::FIRST_ORE);
                 told.push(has(0));
-                told.push(ServerMessage::Delivered {
-                    owner,
-                    ore: record.ore,
-                });
+                told.push(ServerMessage::Delivered { owner, ore });
             }
         }
         told
@@ -890,7 +890,7 @@ mod tests {
         }
         println!("trips {trips:?}, {far} m away");
         assert!(trips.len() >= 3 && far > 2_000.0, "{trips:?}");
-        assert_eq!(trips[1].1, 2 * u64::from(rules::HOLD));
+        assert_eq!(trips[1].1 - trips[0].1, u64::from(rules::HOLD));
         // Turned off, it comes home and stays there.
         galaxy.circuits.get_mut(&Some(id)).unwrap().press(switch);
         run(&mut galaxy, 150);

@@ -473,7 +473,7 @@ fn news(
     session: Res<Session>,
     paints: Option<Res<ShipGrid>>,
     mut helm: ResMut<Helm>,
-    mut ore: ResMut<Ore>,
+    (mut ore, mut wallet): (ResMut<Ore>, ResMut<crate::market::Wallet>),
     mut autopilot: ResMut<Autopilot>,
     mut cosmos: ResMut<Cosmos>,
     mut passage: ResMut<Passage>,
@@ -493,7 +493,17 @@ fn news(
         match message {
             ServerMessage::ShipAdded { ship } => {
                 if find(ship.id).is_none() {
-                    if ship.owner == session.name && ship.base {
+                    // (A base begins with one voxel; the seed comes up as a tree.)
+                    if ship.owner == session.name && ship.base && ship.voxels.len() > 1 {
+                        helm.said = Some((
+                            t(
+                                "It grows at once. It will still be here when you are not.",
+                                "Il pousse aussitôt. Il sera encore là quand vous n'y serez plus.",
+                            )
+                            .into(),
+                            now + 7.0,
+                        ));
+                    } else if ship.owner == session.name && ship.base {
                         helm.said = Some((
                             t(
                                 "A base begins here: it stays, and everyone can see it",
@@ -695,6 +705,7 @@ fn news(
             ServerMessage::Delivered { owner, ore: total } if owner == session.name => {
                 let brought = total.saturating_sub(ore.0);
                 ore.0 = total;
+                wallet.0.ore = total;
                 helm.said = Some((
                     format!(
                         "{} +{brought}  ·  {total} {}",
@@ -707,6 +718,11 @@ fn news(
             ServerMessage::Account { ore: total } => {
                 let brought = total.saturating_sub(ore.0);
                 ore.0 = total;
+                wallet.0.ore = total;
+                // (Told only that some was spent.)
+                if brought == 0 {
+                    continue;
+                }
                 helm.said = Some((
                     format!(
                         "+{brought} {}  ·  {total} {}",
@@ -1029,6 +1045,7 @@ fn obstacles(cosmos: &Cosmos, frame: Frame, now: f64) -> Obstacles {
                 // Over its highest ground, in its upper air: lower, only landing ships go.
                 spheres.push((local(at), (planet.radius + nav::AIR_TOP * 0.8) as f32));
             }
+            spheres.extend(crate::market::solid(&cosmos.nav, frame));
             let here = match frame {
                 Frame::Beacon(id) => cosmos.nav.beacon(id).map(|b| b.anchor),
                 _ => None,
@@ -1890,7 +1907,9 @@ pub fn rock_in(frame: Frame) -> Option<(Vec3, f32)> {
         let radius = ASTEROID_RADIUS * (1.0 + ASTEROID_RELIEF);
         return Some((Vec3::from_array(ASTEROID_CENTER), radius));
     }
-    let sight = crate::sights::sight_of(frame)?;
+    let Some(sight) = crate::sights::sight_of(frame) else {
+        return crate::market::rock_of(frame);
+    };
     Some((Vec3::ZERO, mmo_protocol::sights::SIGHTS[sight].ore?))
 }
 

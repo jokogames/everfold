@@ -527,6 +527,31 @@ fn receive(
                         .push(message);
                 });
             }
+            NetEvent::Message(message @ ServerMessage::Done { .. }) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::journal::QuestNews>()
+                        .0
+                        .push(message);
+                });
+            }
+            NetEvent::Message(
+                message @ (ServerMessage::Purse { .. }
+                | ServerMessage::Market { .. }
+                | ServerMessage::Sold { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::market::MarketNews>()
+                        .0
+                        .push(message);
+                });
+            }
+            NetEvent::Message(ServerMessage::Mode { mode }) => {
+                commands.queue(move |world: &mut World| {
+                    world.resource_mut::<crate::ghost::Playing>().said(mode);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Lifted { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world

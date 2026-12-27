@@ -5,7 +5,11 @@ use bevy::input::InputSystems;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 
-use crate::lang::t;
+use mmo_protocol::modes::MODES;
+use mmo_protocol::{ClientMessage, Mode};
+
+use crate::lang::{french, t};
+use crate::net::Connection;
 use crate::ui::{self, ACCENT, BRIGHT, Icon, Icons, Lights, SOFT, WARM};
 use crate::{InGame, Screen, Session};
 
@@ -47,6 +51,8 @@ enum Does {
     Keys,
     Menu,
     Quit,
+    /// Another way of playing.
+    Play(Mode),
 }
 
 /// Escape closes what is open, else opens the menu. While it is open, the game hears no key.
@@ -63,6 +69,7 @@ fn escape(
     context: Res<crate::context::Context>,
     belt: Res<crate::inventory::Belt>,
     lift: Res<crate::station::lift::Lift>,
+    counter: Res<crate::market::Counter>,
 ) {
     // (Not while it is held: the keys forgotten below would seem pressed anew.)
     let pressed = typed
@@ -74,6 +81,7 @@ fn escape(
         || context.open.is_some()
         || belt.open
         || lift.open
+        || counter.open
         || typing.0.is_some();
     let was = pause.open;
     if pressed && !other {
@@ -89,6 +97,7 @@ fn escape(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn click(
     pressed: Query<(&Interaction, &Does), Changed<Interaction>>,
     mut pause: ResMut<Pause>,
@@ -96,6 +105,7 @@ fn click(
     mut places: ResMut<crate::travel::NavPanel>,
     mut settings: ResMut<crate::settings::Settings>,
     mut help: ResMut<crate::hud::Help>,
+    connection: Option<Res<Connection>>,
     mut quit: crate::menu::Quit,
 ) {
     let Some((_, does)) = pressed.iter().find(|(i, _)| **i == Interaction::Pressed) else {
@@ -115,7 +125,61 @@ fn click(
         Does::Keys => help.show(),
         Does::Menu => quit.back_to_menu(),
         Does::Quit => quit.now(),
+        Does::Play(mode) => {
+            if let Some(connection) = connection {
+                connection.send(ClientMessage::Mode { mode: *mode });
+            }
+        }
     }
+}
+
+/// The three ways of playing, the one now lit.
+fn modes(panel: &mut ChildSpawnerCommands, icons: &Icons, now: Mode) {
+    panel
+        .spawn(Node {
+            column_gap: Val::Px(6.0),
+            margin: UiRect::bottom(Val::Px(4.0)),
+            ..default()
+        })
+        .with_children(|line| {
+            for mode in MODES {
+                let on = mode == now;
+                let rest = if on { ui::ON } else { ui::REST };
+                let face = match mode {
+                    Mode::Survival => Icon::Rock,
+                    Mode::Creative => Icon::Build,
+                    Mode::Spectator => Icon::Eye,
+                };
+                let color = if on { ACCENT } else { SOFT };
+                line.spawn((
+                    Does::Play(mode),
+                    Button,
+                    Lights(rest, ui::LIT),
+                    BackgroundColor(rest),
+                    BorderColor::all(color.with_alpha(if on { 0.8 } else { 0.15 })),
+                    Node {
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(2.0),
+                        padding: UiRect::axes(Val::Px(4.0), Val::Px(6.0)),
+                        border: UiRect::all(Val::Px(1.0)),
+                        border_radius: ui::corners(10.0),
+                        ..default()
+                    },
+                    children![
+                        ui::icon(icons, face, 18.0, color),
+                        ui::label(
+                            mode.name(french()),
+                            13.0,
+                            600,
+                            if on { BRIGHT } else { SOFT }
+                        ),
+                    ],
+                ));
+            }
+        });
 }
 
 fn build(
@@ -123,6 +187,7 @@ fn build(
     pause: Res<Pause>,
     icons: Res<Icons>,
     session: Option<Res<Session>>,
+    playing: Res<crate::ghost::Playing>,
     roots: Query<Entity, With<Root>>,
 ) {
     if pause.open != roots.is_empty() {
@@ -135,6 +200,7 @@ fn build(
         return;
     }
     let name = session.map_or(String::new(), |s| s.name.clone());
+    let small = crate::touch::on();
     commands
         .spawn((
             Root,
@@ -158,11 +224,12 @@ fn build(
                 Node {
                     width: Val::Px(340.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(8.0),
-                    ..ui::panel(UiRect::all(Val::Px(20.0)))
+                    row_gap: Val::Px(if small { 4.0 } else { 8.0 }),
+                    ..ui::panel(UiRect::all(Val::Px(if small { 10.0 } else { 20.0 })))
                 },
             ))
             .with_children(|panel| {
+                let who = mmo_protocol::tester(&name);
                 panel.spawn(ui::label(name, 22.0, 700, BRIGHT));
                 panel.spawn((
                     ui::label(
@@ -175,10 +242,14 @@ fn build(
                         SOFT,
                     ),
                     Node {
-                        margin: UiRect::bottom(Val::Px(8.0)),
+                        margin: UiRect::bottom(Val::Px(if small { 2.0 } else { 6.0 })),
                         ..default()
                     },
                 ));
+                // (Who comes only to look has nothing else to be.)
+                if who != Some(mmo_protocol::Tester::Observer) {
+                    modes(panel, &icons, playing.0);
+                }
                 let web = cfg!(target_arch = "wasm32");
                 for (does, face, words) in [
                     (Does::Resume, Icon::Arrow, t("Resume", "Reprendre")),
@@ -207,7 +278,7 @@ fn build(
                         BackgroundColor(rest),
                         BorderColor::all(Color::NONE),
                         Node {
-                            height: Val::Px(42.0),
+                            height: Val::Px(if small { 34.0 } else { 42.0 }),
                             align_items: AlignItems::Center,
                             column_gap: Val::Px(12.0),
                             padding: UiRect::horizontal(Val::Px(14.0)),

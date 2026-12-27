@@ -12,7 +12,6 @@ use bevy::render::{ExtractSchedule, MainWorld, RenderApp};
 use std::f32::consts::TAU;
 
 use crate::Screen;
-use crate::journal::Journal;
 use crate::menu::{ACCENT, FAINT};
 use crate::player::CameraRig;
 use crate::voxel::{MeshBudget, MeshQueue, VoxelBody};
@@ -251,7 +250,6 @@ fn progress(
     bodies: Query<&VoxelBody>,
     waiting: Res<WaitingPipelines>,
     rig: Option<ResMut<CameraRig>>,
-    journal: Option<ResMut<Journal>>,
     screens: Query<Entity, With<Screenful>>,
 ) {
     let Some(mut rig) = rig else {
@@ -322,12 +320,6 @@ fn progress(
     budget.0 = graphics.triangles();
     commands.remove_resource::<Loading>();
     commands.insert_resource(Arrived(now));
-    // The new quest is told once the player can see it.
-    if let Some(mut journal) = journal
-        && journal.added_at.is_some()
-    {
-        journal.added_at = Some(now);
-    }
     for screen in &screens {
         commands.entity(screen).insert(FadingOut(now));
     }

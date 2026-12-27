@@ -328,11 +328,15 @@ pub enum Icon {
     Sliders,
     Info,
     Power,
+    /// Photons, the money.
+    Coin,
+    Eye,
+    Leaf,
     /// An active block's sign, as on its screens; the lower part is left for a word.
     Gate(Kind),
 }
 
-const ICONS: [Icon; 38] = [
+const ICONS: [Icon; 41] = [
     Icon::Journal,
     Icon::Compass,
     Icon::Ship,
@@ -350,6 +354,9 @@ const ICONS: [Icon; 38] = [
     Icon::Sliders,
     Icon::Info,
     Icon::Power,
+    Icon::Coin,
+    Icon::Eye,
+    Icon::Leaf,
     Icon::Gate(Kind::And),
     Icon::Gate(Kind::Or),
     Icon::Gate(Kind::Not),
@@ -639,6 +646,26 @@ fn inside(icon: Icon, p: Vec2) -> bool {
             let r = p.length();
             ((0.52..0.76).contains(&r) && !(p.y > 0.0 && p.x.abs() < 0.34))
                 || line([0.0, 0.84], [0.0, 0.1], 0.1)
+        }
+        // A wave in a ring.
+        Icon::Coin => {
+            ring([0.0, 0.0], 0.8, 0.075)
+                || p.x.abs() < 0.56 && (p.y - 0.26 * (p.x * 5.6).sin()).abs() < 0.12
+        }
+        Icon::Eye => {
+            let off = p
+                .distance(Vec2::new(0.0, 0.62))
+                .max(p.distance(Vec2::new(0.0, -0.62)));
+            (off - 1.03).abs() < 0.08 || disc([0.0, 0.0], 0.2)
+        }
+        // Its vein left out, its stalk under it.
+        Icon::Leaf => {
+            let q = Vec2::new(p.x + p.y, p.y - p.x) * std::f32::consts::FRAC_1_SQRT_2;
+            let off = q
+                .distance(Vec2::new(0.0, 0.5))
+                .max(q.distance(Vec2::new(0.0, -0.5)));
+            off < 0.92 && !line([-0.3, -0.3], [0.32, 0.32], 0.06)
+                || line([-0.78, -0.78], [-0.5, -0.5], 0.08)
         }
         // Three lines, a knob on each.
         Icon::Sliders => [(0.56, -0.36), (0.0, 0.34), (-0.56, -0.1)]

@@ -28,6 +28,7 @@ fn record(name: &str, place: ShipPlace, voxels: BTreeMap<Cell, u8>, base: bool) 
         fresh: false,
         hold: 0.0,
         base,
+        tree: false,
     }
 }
 
@@ -120,19 +121,83 @@ impl Galaxy {
             }
             self.drifts.remove(&id);
             self.spins.remove(&id);
-            if let Some(ship) = self.ships.get_mut(&id) {
-                ship.place = place;
+            let built: BTreeMap<Cell, u8> = toy.voxels.into_iter().collect();
+            let Some(ship) = self.ships.get_mut(&id) else {
+                continue;
+            };
+            ship.place = place;
+            if ship.voxels == built {
+                told.push(ServerMessage::ShipMoved { ship: id, place });
+                continue;
             }
-            told.push(ServerMessage::ShipMoved { ship: id, place });
+            // Changed since: as it was built.
+            ship.voxels = built;
+            self.hulls.remove(&id);
+            self.wire(id, &toy.links, &[]);
+            told.extend(self.ship(id).map(|ship| ServerMessage::Redrawn {
+                ship: Box::new(ship),
+            }));
         }
         self.dirty = true;
         told
     }
 
-    /// Special comes: on the platform, whatever they did before, their ship beside them, its small
-    /// ships at their places if nobody else is there to play with them. These, to tell everyone.
-    pub(super) fn special_comes(&mut self, starter: Option<u64>) -> Vec<ServerMessage> {
-        if let Some(record) = self.players.get_mut(SPECIAL) {
+    /// The logic of one of its grids as it was built.
+    fn wire(&mut self, id: u64, links: &[(Cell, Cell)], latched: &[Cell]) {
+        let Some(ship) = self.ships.get(&id) else {
+            return;
+        };
+        let mut circuit = Circuit::new(
+            ship.voxels.iter().map(|(at, v)| (*at, *v)),
+            links.iter().copied(),
+            latched.iter().copied(),
+        );
+        circuit.settle();
+        if circuit.is_empty() {
+            self.circuits.remove(&Some(id));
+        } else {
+            self.circuits.insert(Some(id), circuit);
+        }
+    }
+
+    /// The platform as its plan has it, and its small ships at their places, unless someone is
+    /// there: what changed, to tell everyone.
+    pub(super) fn platform_anew(&mut self) -> Vec<ServerMessage> {
+        if self.on_the_platform() {
+            return Vec::new();
+        }
+        let mut told = Vec::new();
+        let (voxels, links) = platform::plan();
+        let ids: Vec<u64> = (self.ships.keys().copied())
+            .filter(|id| self.is_platform(*id))
+            .collect();
+        for id in ids {
+            let changed = self.ships.get_mut(&id).is_some_and(|ship| {
+                let changed = ship.voxels != *voxels;
+                if changed {
+                    ship.voxels.clone_from(voxels);
+                }
+                changed
+            });
+            let linked = |g: &Self| g.circuits.get(&Some(id)).map(Circuit::links);
+            let before = linked(self);
+            self.wire(id, links, &platform::latched());
+            self.hulls.remove(&id);
+            if changed || before != linked(self) {
+                told.extend(self.ship(id).map(|ship| ServerMessage::Redrawn {
+                    ship: Box::new(ship),
+                }));
+            }
+        }
+        told.extend(self.ready_toys());
+        self.dirty = true;
+        told
+    }
+
+    /// Special comes, on the platform, their ship beside them; it is as its plan has it, its small
+    /// ships at their places, if nobody else is there. What changed, to tell everyone.
+    pub(super) fn special_comes(&mut self, name: &str, starter: Option<u64>) -> Vec<ServerMessage> {
+        if let Some(record) = self.players.get_mut(name) {
             record.place = Some(Place {
                 position: platform::ARRIVAL,
                 heading: platform::HEADING,
@@ -148,11 +213,7 @@ impl Galaxy {
                 ship.place = there(platform::DOCK);
             }
         }
-        if self.on_the_platform() {
-            Vec::new()
-        } else {
-            self.ready_toys()
-        }
+        self.platform_anew()
     }
 
     /// Whether anyone is there, on foot or flying: its circuits rest otherwise.
@@ -160,10 +221,9 @@ impl Galaxy {
         let at = Frame::platform();
         let flown = |id: &u64| self.ships.get(id).is_some_and(|s| s.place.frame == at);
         self.pilots.keys().any(flown)
-            || self
-                .present
-                .values()
-                .any(|p| p.frame == at && !self.pilots.values().any(|name| *name == p.name))
+            || self.present.values().any(|p| {
+                p.frame == at && !p.ghost && !self.pilots.values().any(|name| *name == p.name)
+            })
     }
 
     /// The grids that rest now: those there, while nobody is to see them.
@@ -179,8 +239,12 @@ impl Galaxy {
     }
 }
 
-fn is_toy(ship: &ShipRecord) -> bool {
-    ship.owner == SPECIAL && platform::TOYS.contains(&ship.name.as_str())
+pub(super) fn is_toy(ship: &ShipRecord) -> bool {
+    is_toys(&ship.owner, &ship.name)
+}
+
+pub(super) fn is_toys(owner: &str, name: &str) -> bool {
+    owner == SPECIAL && platform::TOYS.contains(&name)
 }
 
 #[cfg(test)]
@@ -278,23 +342,37 @@ mod tests {
         assert!(galaxy.may_leave_controls(SPECIAL));
         galaxy.let_go(presence, SPECIAL);
         galaxy.leave(presence);
-        // What they built there is kept.
+        // What was built there, by them or anyone, is gone when they come back, and so is what
+        // was done to its small ships; under whatever number.
         let id = the_platform(&galaxy);
-        let edit = |at, voxel| VoxelEdit {
+        let toy_id = |g: &Galaxy| *g.ships.iter().find(|(_, s)| s.name == "Palet").unwrap().0;
+        let palet = toy_id(&galaxy);
+        let edit = |ship, at, voxel| VoxelEdit {
             at,
             voxel,
-            ship: Some(id),
+            ship: Some(ship),
         };
-        galaxy.edit_ship(edit([0, 0, 0], 1));
-        galaxy.edit_ship(edit([0, -1, 0], 0));
-        galaxy.save().unwrap();
-        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
-        assert_eq!(the_platform(&galaxy), id);
-        let (welcome, _, _) = galaxy.arrive(SPECIAL, false);
-        assert_eq!(welcome.place.unwrap().position, platform::ARRIVAL);
-        let sent = welcome.ships.iter().find(|s| s.platform).unwrap();
-        assert_eq!(sent.voxels, vec![([0, -1, 0], 0), ([0, 0, 0], 1)]);
-        assert!(sent.links.is_empty());
+        for (name, reload) in [("Special", false), ("Special7", true)] {
+            galaxy.edit_ship(edit(id, [0, 0, 0], 1));
+            galaxy.edit_ship(edit(id, [0, -1, 0], 0));
+            galaxy.edit_ship(edit(palet, [0, 9, 0], 1));
+            if reload {
+                galaxy.save().unwrap();
+                galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+                assert_eq!(the_platform(&galaxy), id);
+                assert_eq!(galaxy.ships[&id].voxels[&[0, 0, 0]], 1);
+            }
+            let (welcome, _, told) = galaxy.arrive(name, false);
+            assert_eq!(welcome.mode, mmo_protocol::Mode::Creative);
+            assert_eq!(welcome.place.unwrap().position, platform::ARRIVAL);
+            let sent = welcome.ships.iter().find(|s| s.platform).unwrap();
+            assert!(sent.voxels.is_empty() && sent.links.is_empty());
+            assert!(!galaxy.ships[&palet].voxels.contains_key(&[0, 9, 0]));
+            let redrawn = told
+                .iter()
+                .filter(|m| matches!(m, ServerMessage::Redrawn { .. }));
+            assert_eq!(redrawn.count(), 2, "{name}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

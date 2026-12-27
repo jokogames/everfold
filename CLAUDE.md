@@ -241,6 +241,18 @@ The project will be renamed (probably "Big Rip").
   vein of the novel Starship Troopers; TRAPPIST-1, beer, holidays and show business, with a party
   city in the vein of Treno or the Gold Saucer. Three first contacts with aliens, in known and
   interesting systems. Every known moon, realistic ones elsewhere.
+- 2026-12-27: Quests of three kinds: the thread (the Big Rip), the ones on the side, the places
+  worth seeing. Never mandatory, as The End in Minecraft: the game proposes its thread without
+  saying it is one, and "Ignore quests" is right by the quest's card.
+- 2026-12-27: Money: photons (the name is Claude's, the user may change it). Trading posts and
+  auctions round a quarter of the stars; the three great systems (Sun, Proxima, TRAPPIST-1) always
+  have every place one plays in.
+- 2026-12-27: Survival, creative and spectator, which a player changes at will (Escape). The names
+  for trying the game are made anew each time they come, and nothing of them is kept: "Testing",
+  "Testing2"... in survival, "Special" in creative (their belt is all active blocks), "Observer"
+  as a spectator. Real players' saves are never touched by it.
+- 2026-12-27: Who only looks on goes anywhere, at once, and makes the server keep nothing: what is
+  seen is worked out by their own game, the same for everyone.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 
 ## Status
@@ -419,5 +431,16 @@ on or off redraws only its region's screens, not its casings: thousands of gates
 `update.rs`: an installed game updates itself as it starts (4 s of patience, Escape plays at once);
 `MMO_UPDATES=<folder>` takes the packages and their feed from a folder, to try one unpublished;
 `MMO_UPDATE=<percent>` in a capture shows its screen. A plain executable and the APK do not.
+
+Then (protocol 24, 2026-12-27): `mmo_protocol::quests` is the one table of quests (what is asked,
+how it is done, what it pays), read by the server, which decides, and by `journal.rs`.
+`mmo_protocol::modes`: the three modes and the names for trying the game (`tester`); in survival a
+block set costs ore (`cost`; one taken off gives nothing back), a drone photons.
+`mmo_protocol::market`: prices from the system, the good and the clock (both sides work them out),
+where the posts, the counters and the rocks are, the auctions. On the server `galaxy/lives.rs`
+(modes, quests, money) and `galaxy/trade.rs`; on the client `market.rs` (posts, panel, the seed)
+and `ghost.rs` (the spectator: a place in 64 bits in a frame of its own; nothing of it is sent).
+Captures: `--show market:<0 or 1>` with a trading post within reach, `views:` lines with
+`ghost:<beacon>` for `--name Observer`.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

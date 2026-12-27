@@ -13,7 +13,9 @@ pub mod drone;
 pub mod exotic;
 pub mod laser;
 pub mod logic;
+pub mod market;
 pub mod milkyway;
+pub mod modes;
 pub mod moons;
 pub mod nav;
 pub mod orbit;
@@ -21,6 +23,7 @@ pub mod packed;
 pub mod platform;
 pub mod powers;
 pub mod procgen;
+pub mod quests;
 pub mod reach;
 pub mod research;
 pub mod rules;
@@ -36,7 +39,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 23;
+pub const PROTOCOL_VERSION: u32 = 24;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -53,6 +56,7 @@ pub fn is_valid_name(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
+pub use modes::{Mode, OBSERVER, SPECIAL, TESTING, Tester, tester};
 use orbit::{Elements, G, State, V3};
 
 /// A rotation as a quaternion `[x, y, z, w]`.
@@ -191,6 +195,24 @@ pub enum ClientMessage {
     Gather {
         cave: nav::Frame,
         at: [i32; 3],
+    },
+    /// Another way of playing asked for (answered by [`ServerMessage::Mode`]).
+    Mode {
+        mode: Mode,
+    },
+    /// The quests left aside, or taken up again.
+    IgnoreQuests {
+        ignored: bool,
+    },
+    /// Something asked at the market one is at ([`market`]): answered by
+    /// [`ServerMessage::Market`], and by [`ServerMessage::Purse`] when something changed hands.
+    Deal {
+        deal: market::Deal,
+    },
+    /// The seed set in the ground of the world one stands on ([`quests::SEED`]): a tree grows
+    /// there, `frame` that of the ground under it.
+    Sow {
+        frame: nav::Frame,
     },
 }
 
@@ -375,6 +397,19 @@ pub enum ServerMessage {
         by: String,
         ore: caves::Ore,
     },
+    /// How the player plays from now on (sent to them alone).
+    Mode { mode: Mode },
+    /// What they have now (sent to them alone).
+    Purse { purse: market::Purse },
+    /// A quest done, or a mark toward one kept, and the photons it paid (sent to them alone).
+    Done { quest: String, paid: u64 },
+    /// What is offered at the auctions, and whether what was asked was done (sent to who asked).
+    Market { lots: Vec<market::Lot>, done: bool },
+    /// Someone took a player's lot (sent to everyone): what its seller has now.
+    Sold {
+        lot: market::Lot,
+        purse: market::Purse,
+    },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -419,15 +454,16 @@ pub struct Welcome {
     /// The ore taken out of the caves so far: each cave by its frame, and its cells.
     #[serde(default)]
     pub gathered: Vec<(nav::Frame, Vec<[i32; 3]>)>,
+    /// How they play.
+    #[serde(default)]
+    pub mode: Mode,
+    /// Their photons and minerals (their ore is there too).
+    #[serde(default)]
+    pub purse: market::Purse,
+    /// Whether they left the quests aside.
+    #[serde(default)]
+    pub quests_ignored: bool,
 }
-
-/// The name of the player kept for tests: each time they come, they start again deep in the
-/// station, their ship on its pad.
-pub const TESTING: &str = "Testing";
-
-/// The name of the player who starts, each time they come, on their own platform round TRAPPIST-1 e
-/// ([`platform`]), their ship beside them.
-pub const SPECIAL: &str = "Special";
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct GalaxyInfo {

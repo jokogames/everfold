@@ -86,12 +86,16 @@ async fn main() -> Result<()> {
     let (news, _) = broadcast::channel::<News>(4096);
 
     // Saved every few seconds when something changed, and once more on Ctrl+C.
-    let saver = galaxy.clone();
+    let (saver, trade) = (galaxy.clone(), news.clone());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(5));
         loop {
             tick.tick().await;
-            if let Err(error) = saver.lock().await.save_if_dirty() {
+            let mut galaxy = saver.lock().await;
+            if let Some(sold) = galaxy.tick_market() {
+                trade.send((EVERYONE, sold)).ok();
+            }
+            if let Err(error) = galaxy.save_if_dirty() {
                 eprintln!("saving the galaxy failed: {error:#}");
             }
         }
@@ -228,16 +232,19 @@ async fn serve(
         let heard = news.subscribe();
         let (welcome, out, told) = galaxy.arrive(&name, bot);
         let (presence, others) = galaxy.come_aboard(&name, bot);
-        news.send((
-            presence,
-            ServerMessage::Joined {
+        // (Who only looks on comes unseen.)
+        if !galaxy.is_ghost(presence) {
+            news.send((
                 presence,
-                name: name.clone(),
-                place: welcome.place,
-                bot,
-            },
-        ))
-        .ok();
+                ServerMessage::Joined {
+                    presence,
+                    name: name.clone(),
+                    place: welcome.place,
+                    bot,
+                },
+            ))
+            .ok();
+        }
         // Their ship out, for the others (it is in their own welcome).
         if let Some(ship) = out {
             let ship = Box::new(ship);
@@ -285,11 +292,17 @@ async fn serve(
             news.send((EVERYONE, ServerMessage::Piloted { ship, pilot }))
                 .ok();
         }
+        let ghost = galaxy.is_ghost(presence);
         let stowed = galaxy.leave(presence);
-        news.send((presence, ServerMessage::Left { presence })).ok();
+        if !ghost {
+            news.send((presence, ServerMessage::Left { presence })).ok();
+        }
         if let Some(ship) = stowed {
             news.send((EVERYONE, ServerMessage::ShipRemoved { ship }))
                 .ok();
+        }
+        for told in galaxy.gone(&name) {
+            news.send((EVERYONE, told)).ok();
         }
     }
     println!("{address}: {name} disconnected");
@@ -350,7 +363,13 @@ async fn aboard(
             Ok(Message::Close(_)) | Err(_) => break,
             Ok(_) => continue,
         };
-        match decode::<ClientMessage>(&text) {
+        let message = decode::<ClientMessage>(&text);
+        if let Ok(asked) = &message
+            && !galaxy.lock().await.allows(name, asked)
+        {
+            continue;
+        }
+        match message {
             Ok(ClientMessage::Moved { place }) => {
                 let mut galaxy = galaxy.lock().await;
                 if galaxy.moved(presence, name, place) {
@@ -375,17 +394,32 @@ async fn aboard(
                 galaxy.lock().await.quest_done(name, &quest);
             }
             Ok(ClientMessage::Edit { edit }) if edit.ship.is_none() => {
-                if galaxy.lock().await.edit(edit) {
-                    news.send((presence, ServerMessage::Edited { edit })).ok();
+                let outcome = galaxy.lock().await.edit_as(name, edit);
+                match outcome {
+                    Ok(()) => {
+                        news.send((presence, ServerMessage::Edited { edit })).ok();
+                    }
+                    // Not paid for: as it was, for them.
+                    Err(Some(edit)) => {
+                        write
+                            .send(Message::text(encode(&ServerMessage::Edited { edit })))
+                            .await?;
+                    }
+                    Err(None) => {}
                 }
             }
             Ok(ClientMessage::Edit { edit }) => {
-                let outcome = galaxy.lock().await.edit_ship(edit);
+                let outcome = galaxy.lock().await.edit_ship_as(name, edit);
                 match (outcome, edit.ship) {
-                    (ShipEdit::Taken, _) => {
+                    (Ok(ShipEdit::Taken), _) => {
                         news.send((presence, ServerMessage::Edited { edit })).ok();
                     }
-                    (ShipEdit::Removed, Some(ship)) => {
+                    (Err(Some(edit)), _) => {
+                        write
+                            .send(Message::text(encode(&ServerMessage::Edited { edit })))
+                            .await?;
+                    }
+                    (Ok(ShipEdit::Removed), Some(ship)) => {
                         println!("{address}: {name} took ship {ship} apart");
                         news.send((EVERYONE, ServerMessage::ShipRemoved { ship }))
                             .ok();
@@ -396,7 +430,7 @@ async fn aboard(
             Ok(ClientMessage::NewShip { place, drone }) => {
                 let mut galaxy = galaxy.lock().await;
                 let id = if drone {
-                    galaxy.new_drone(name, place)
+                    galaxy.new_drone_as(name, place)
                 } else {
                     galaxy.new_ship(name, place)
                 };
@@ -426,7 +460,7 @@ async fn aboard(
             }
             Ok(ClientMessage::Found { frame, voxel }) => {
                 let mut galaxy = galaxy.lock().await;
-                let id = galaxy.found(presence, name, frame, voxel);
+                let id = galaxy.found_as(presence, name, frame, voxel);
                 if let Some(base) = id.and_then(|id| galaxy.ship(id)) {
                     println!("{address}: {name} starts {} ({:?})", base.name, frame);
                     let ship = Box::new(base);
@@ -564,8 +598,48 @@ async fn aboard(
                         .await?;
                 }
             }
+            Ok(ClientMessage::Mode { mode }) => {
+                let told = galaxy.lock().await.set_mode(name, mode);
+                for message in told.into_iter().flatten() {
+                    // (They know where they are themselves, on this connection as on another.)
+                    news.send((presence, message)).ok();
+                }
+                let mode = galaxy.lock().await.mode(name);
+                println!("{address}: {name} plays in {}", mode.name(false));
+                write
+                    .send(Message::text(encode(&ServerMessage::Mode { mode })))
+                    .await?;
+            }
+            Ok(ClientMessage::IgnoreQuests { ignored }) => {
+                galaxy.lock().await.ignore_quests(name, ignored);
+            }
+            Ok(ClientMessage::Deal { deal }) => {
+                let outcome = galaxy.lock().await.deal(presence, name, deal);
+                if let Some((market, sold)) = outcome {
+                    write.send(Message::text(encode(&market))).await?;
+                    if let Some(sold) = sold {
+                        news.send((EVERYONE, sold)).ok();
+                    }
+                }
+            }
+            Ok(ClientMessage::Sow { frame }) => {
+                let mut galaxy = galaxy.lock().await;
+                let id = galaxy.sow(presence, name, frame);
+                if let Some(tree) = id.and_then(|id| galaxy.ship(id)) {
+                    println!("{address}: {name} sows a tree ({frame:?})");
+                    let ship = Box::new(tree);
+                    news.send((EVERYONE, ServerMessage::ShipAdded { ship }))
+                        .ok();
+                }
+            }
             Ok(ClientMessage::Hello { .. }) => {}
             Err(error) => println!("{address}: unreadable message: {error}"),
+        }
+        if !bot {
+            let told = galaxy.lock().await.take_told(name);
+            for message in told {
+                write.send(Message::text(encode(&message))).await?;
+            }
         }
     }
     Ok(())

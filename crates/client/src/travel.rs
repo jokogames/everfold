@@ -146,9 +146,20 @@ pub struct Goal {
     pub name: String,
 }
 
+/// Where who only looks on asked to be ([`crate::ghost`]).
+#[derive(Clone, Copy, Debug)]
+pub enum Leap {
+    Beacon(u32),
+    /// So near a point of a frame.
+    Point(Frame, Vec3, f32),
+}
+
 /// The autopilot: where it goes, the legs left, what it is doing.
 #[derive(Resource, Default)]
 pub struct Autopilot {
+    /// One only looks on: there is no ship to fly, one is there at once.
+    pub ghost: bool,
+    pub leap: Option<Leap>,
     pub target: Option<u32>,
     pub legs: Vec<Leg>,
     pub phase: Phase,
@@ -413,6 +424,10 @@ impl Autopilot {
     /// The same from on foot: to one's ship first.
     pub fn fly_to_on_foot(&mut self, goal: Goal, now: f64) {
         self.cancel();
+        if self.ghost {
+            self.leap = Some(Leap::Point(goal.frame, goal.at, goal.stop));
+            return;
+        }
         self.target = None;
         self.goal = Some(goal);
         self.phase = Phase::Walking;
@@ -994,6 +1009,10 @@ pub fn set_off(
     feet: Frame,
     now: f64,
 ) -> bool {
+    if autopilot.ghost {
+        autopilot.leap = Some(Leap::Beacon(to));
+        return true;
+    }
     let Some((ship, at)) = flown else {
         autopilot.engage_on_foot(cosmos, to, feet, now);
         return true;

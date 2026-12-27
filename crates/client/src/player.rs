@@ -35,7 +35,7 @@ const WALK: f32 = 2.6;
 const RUN: f32 = 8.0;
 const JUMP: f32 = 4.2;
 const GRAVITY: f32 = 9.81;
-const EYE: f32 = 1.6;
+pub const EYE: f32 = 1.6;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 /// How often where the player stands is sent while they move: it is how the others see them walk.
 const REPORT_EVERY: f32 = 0.1;
@@ -64,11 +64,12 @@ impl Plugin for PlayerPlugin {
                     walk.run_if(
                         not(crate::compas::building)
                             .and_then(not(crate::ship::piloting))
-                            .and_then(not(crate::town::riding)),
+                            .and_then(not(crate::town::riding))
+                            .and_then(not(crate::ghost::haunting)),
                     ),
                     animate,
                     crate::avatar::animate,
-                    report,
+                    report.run_if(not(crate::ghost::haunting)),
                 )
                     .chain()
                     .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
@@ -106,6 +107,7 @@ fn swing_arms(
     rig: Option<Res<CameraRig>>,
     compas: Option<Res<crate::compas::Compas>>,
     helm: Option<Res<Helm>>,
+    ghost: Res<crate::ghost::Ghost>,
     mut swing: Local<Swing>,
     bodies: Query<&Player>,
     cameras: Query<&Transform, (With<MainCamera>, Without<OwnArms>, Without<Limb>)>,
@@ -118,7 +120,7 @@ fn swing_arms(
         return;
     };
     let away = compas.is_some_and(|c| c.active) || helm.is_some_and(|h| h.ship.is_some());
-    let inside = rig.is_some_and(|r| r.first_person()) && !away;
+    let inside = rig.is_some_and(|r| r.first_person()) && !away && !ghost.on;
     seen.set_if_neq(crate::ui::shown(inside));
     if !inside {
         return;
@@ -182,6 +184,9 @@ pub struct CameraRig {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
+    /// How the view is turned on top of that, for who only looks on: come from another frame, its
+    /// horizon is not level yet.
+    pub tilt: Quat,
 }
 
 impl CameraRig {
@@ -277,6 +282,7 @@ fn spawn_player(
         yaw: place.heading,
         pitch: if graphics.first_person() { 0.0 } else { -0.25 },
         distance: if graphics.first_person() { 0.0 } else { BEHIND },
+        tilt: Quat::IDENTITY,
     });
     commands.spawn((
         InGame,
@@ -370,6 +376,7 @@ fn grab_cursor(
     mut belt: ResMut<crate::inventory::Belt>,
     lift: Res<crate::station::lift::Lift>,
     pause: Res<crate::pause::Pause>,
+    mut counter: ResMut<crate::market::Counter>,
     mut mouse: ResMut<Mouse>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
@@ -399,6 +406,9 @@ fn grab_cursor(
         if belt.open {
             belt.open = false;
         }
+        if counter.open {
+            counter.open = false;
+        }
     }
     let open = journal.open
         || places.open
@@ -406,6 +416,7 @@ fn grab_cursor(
         || context.open.is_some()
         || belt.open
         || lift.open
+        || counter.open
         || pause.open;
     let fingers = crate::touch::on();
     let held = (mouse.taken || fingers) && !alt && !open;
@@ -448,6 +459,7 @@ fn look(
     settings: Res<crate::settings::Settings>,
     places: Res<crate::travel::NavPanel>,
     keys: Res<ButtonInput<KeyCode>>,
+    ghost: Res<crate::ghost::Ghost>,
     mut graphics: ResMut<Graphics>,
     mut rig: ResMut<CameraRig>,
 ) {
@@ -463,6 +475,10 @@ fn look(
             (-1.3, 0.9)
         };
         rig.pitch = (rig.pitch - moved.y).clamp(low, high);
+    }
+    // (Who only looks on has no body to be behind of; the wheel is their speed.)
+    if ghost.on {
+        return;
     }
     if !building && keys.just_pressed(KeyCode::KeyV) {
         let view = graphics.get(Param::View);
@@ -1026,7 +1042,7 @@ pub fn follow_camera(
     }
     *flown = None;
     *aloof = 0.0;
-    let look = Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch);
+    let look = rig.tilt * Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch);
     // The frame the player stands in: the station's, or that of a world's ground.
     let frame = parent
         .and_then(|p| frames.get(p.parent()).ok())

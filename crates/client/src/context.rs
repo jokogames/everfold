@@ -1822,6 +1822,9 @@ fn choose(
                 }
             }
         }
+        Go::Walk(to, stop) if autopilot.ghost => {
+            autopilot.leap = Some(crate::travel::Leap::Point(footing.frame, to, stop));
+        }
         Go::Walk(to, stop) => {
             autopilot.cancel();
             let way = if footing.frame == Frame::Station {

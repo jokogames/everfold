@@ -67,6 +67,8 @@ pub struct Belt {
     dragged: Option<(Voxel, Option<usize>)>,
     /// How far the mouse went since it was pressed, in pixels: a click goes nowhere.
     went: f32,
+    /// Whether it is kept from one time to the next.
+    lasts: bool,
 }
 
 impl Default for Belt {
@@ -92,6 +94,7 @@ impl Default for Belt {
             hovered: None,
             dragged: None,
             went: 0.0,
+            lasts: true,
         }
     }
 }
@@ -285,8 +288,34 @@ impl Belt {
     }
 }
 
-fn load(mut belt: ResMut<Belt>) {
-    *belt = Belt::default();
+/// Special's: nine active blocks, for a circuit to be laid at once. What one presses, what lights
+/// up a while, the four gates, the pulse, the delay, then what a ship does with it.
+const ACTIVE: [Kind; SLOTS] = [
+    Kind::Activator,
+    Kind::Or,
+    Kind::And,
+    Kind::Not,
+    Kind::Xor,
+    Kind::Pulse,
+    Kind::Delay,
+    Kind::Thruster,
+    Kind::Shutter,
+];
+
+fn load(session: Res<crate::Session>, mut belt: ResMut<Belt>) {
+    *belt = Belt {
+        lasts: mmo_protocol::tester(&session.name).is_none(),
+        ..default()
+    };
+    if mmo_protocol::tester(&session.name) == Some(mmo_protocol::Tester::Special) {
+        belt.slots = ACTIVE.map(|k| k.paint());
+        // (Their catalogue opens on the others of the kind.)
+        belt.group = Some(Group::Logic);
+    }
+    // (Those kept for trying the game are new each time.)
+    if !belt.lasts {
+        return;
+    }
     let Some(kept) = crate::memory::belt() else {
         return;
     };
@@ -300,6 +329,9 @@ fn load(mut belt: ResMut<Belt>) {
 }
 
 fn keep(belt: &Belt) {
+    if !belt.lasts {
+        return;
+    }
     let kept: Vec<String> = belt.slots.iter().map(|v| v.to_string()).collect();
     crate::memory::keep_belt(&kept.join(","));
 }

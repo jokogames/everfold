@@ -7,11 +7,15 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use mmo_protocol::nav::{Frame, Way};
-use mmo_protocol::rules;
+use mmo_protocol::quests::{self, FIRST_ORE, Goal, Kind, REACH_SHIP};
+use mmo_protocol::{ClientMessage, Mode as Playing, rules};
 
+use crate::ghost::Ghost;
 use crate::graphics::{Graphics, Param};
-use crate::journal::{CONTACT, FIRST_ORE, Journal, NIGHT, OWN_SHIP, Quest, REACH_SHIP, WONDERS};
+use crate::journal::{Journal, OWN_SHIP, Said, leads};
 use crate::lang::{french, t};
+use crate::market::Wallet;
+use crate::net::Connection;
 use crate::player::Footing;
 use crate::player::Player;
 use crate::settings::Settings;
@@ -47,14 +51,14 @@ impl Plugin for HudPlugin {
                 Update,
                 (
                     frame_rate,
-                    plate,
+                    (plate, purse),
                     news.run_if(crate::loading::loaded),
                     toast,
                     room_title.run_if(crate::loading::loaded),
                     open_panels,
                     name_on_hover,
                     fill_journal,
-                    click_cards,
+                    (click_cards, leave_quests),
                     scroll_cards,
                     cards,
                     follow_card,
@@ -107,6 +111,13 @@ fn row(gap: f32) -> Node {
 struct PlateIcon;
 #[derive(Component)]
 struct PlatePlace;
+/// The photons one has, and the ore one builds with.
+#[derive(Component)]
+struct PlatePurse;
+#[derive(Component)]
+struct PlatePhotons;
+#[derive(Component)]
+struct PlateOre;
 /// The frame rate, shown and hidden with F3.
 #[derive(Component)]
 struct FrameRate;
@@ -134,6 +145,29 @@ fn spawn_plate(mut commands: Commands, session: Res<Session>, icons: Res<Icons>)
                     (PlatePlace, label("", 11.0, 500, SOFT)),
                 ],
             ));
+            plate.spawn((
+                PlatePurse,
+                Node {
+                    margin: UiRect::left(Val::Px(6.0)),
+                    ..row(5.0)
+                },
+                children![
+                    icon(&icons, Icon::Coin, 15.0, WARM),
+                    (PlatePhotons, label("", 13.0, 700, WARM)),
+                    (
+                        icon(&icons, Icon::Rock, 14.0, SOFT),
+                        UiTransform::from_translation(Val2::px(3.0, 0.0)),
+                    ),
+                    (
+                        PlateOre,
+                        label("", 13.0, 600, SOFT),
+                        Node {
+                            margin: UiRect::left(Val::Px(3.0)),
+                            ..default()
+                        },
+                    ),
+                ],
+            ));
         });
     commands.spawn((
         InGame,
@@ -142,6 +176,31 @@ fn spawn_plate(mut commands: Commands, session: Res<Session>, icons: Res<Icons>)
         at(Val::Px(18.0), Val::Auto, Val::Px(84.0), Val::Auto),
         floating("", 13.0, 500, SOFT),
     ));
+}
+
+/// What one has, but in the modes where nothing is paid for.
+#[allow(clippy::type_complexity)]
+fn purse(
+    wallet: Res<Wallet>,
+    playing: Res<crate::ghost::Playing>,
+    mut nodes: Query<&mut Node, With<PlatePurse>>,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<PlatePhotons>>,
+        Query<&mut Text, With<PlateOre>>,
+    )>,
+) {
+    for mut node in &mut nodes {
+        let display = if playing.0 == Playing::Survival {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    set_text_in(&mut texts.p0(), &wallet.0.photons.to_string());
+    set_text_in(&mut texts.p1(), &wallet.0.ore.to_string());
 }
 
 /// Frames counted over half a second, and the slowest of them.
@@ -182,6 +241,7 @@ fn plate(
     deck: Res<Deck>,
     cosmos: Res<Cosmos>,
     icons: Res<Icons>,
+    ghost: Res<Ghost>,
     players: Query<(&Transform, &Footing), With<Player>>,
     flown: Query<&Ship, With<Helmed>>,
     mut places: Query<&mut Text, With<PlatePlace>>,
@@ -194,6 +254,8 @@ fn plate(
     let station = t("Eternal Encounter", "Éternelle Rencontre");
     let ship = flown.single().ok();
     match ship {
+        // (Where they are is said on their own card.)
+        _ if ghost.on => set_text(&mut place, t("Spectator", "Spectateur")),
         Some(ship) if ship.warp.is_some() => {
             let way = ship.warp.map(|w| w.way).unwrap_or_default();
             let doing = match way {
@@ -343,35 +405,35 @@ fn spawn_toast(mut commands: Commands, mut toasts: ResMut<Toasts>, icons: Res<Ic
 
 /// What happens that deserves a message.
 fn news(
-    journal: Option<Res<Journal>>,
+    journal: Option<ResMut<Journal>>,
+    ghost: Res<Ghost>,
     mut autopilot: ResMut<Autopilot>,
     mut toasts: ResMut<Toasts>,
-    mut told: Local<(Option<f64>, Option<f64>)>,
 ) {
-    if let Some(journal) = journal {
-        let done = journal.done_at.map(|(at, _)| at);
-        if done != told.1
-            && let Some((_, title)) = journal.done_at
-        {
-            toasts.say(Toast {
-                icon: Icon::Check,
-                kicker: t("QUEST DONE", "QUÊTE ACCOMPLIE"),
-                title: title.to_string(),
-                color: GO,
-            });
+    if let Some(mut journal) = journal.filter(|j| !j.said.is_empty()) {
+        let quiet = journal.ignored || ghost.on;
+        for said in std::mem::take(&mut journal.said) {
+            let toast = match said {
+                Said::Done(quest, paid) => Toast {
+                    icon: Icon::Check,
+                    kicker: t("DONE", "ACCOMPLI"),
+                    title: match paid {
+                        0 => t(quest.title.0, quest.title.1).to_string(),
+                        _ => format!("{}  ·  +{paid} photons", t(quest.title.0, quest.title.1)),
+                    },
+                    color: GO,
+                },
+                Said::New(quest) => Toast {
+                    icon: face_of(quest.id),
+                    kicker: t("AND THEN?", "ET SI…"),
+                    title: t(quest.title.0, quest.title.1).to_string(),
+                    color: ACCENT,
+                },
+            };
+            if !quiet {
+                toasts.say(toast);
+            }
         }
-        if journal.added_at != told.0
-            && journal.added_at.is_some()
-            && let Some(quest) = journal.active()
-        {
-            toasts.say(Toast {
-                icon: face_of(quest.id),
-                kicker: t("NEW QUEST", "NOUVELLE QUÊTE"),
-                title: quest.title.to_string(),
-                color: ACCENT,
-            });
-        }
-        *told = (journal.added_at, done);
     }
     if autopilot.notice.is_some()
         && let Some((said, _)) = autopilot.notice.take()
@@ -769,6 +831,11 @@ struct CardChip(&'static str);
 struct CardIcon(&'static str);
 #[derive(Component)]
 struct CardGauge(&'static str);
+/// Leaves the quests aside, or takes them up again: by their card, and in the journal.
+#[derive(Component)]
+struct LeaveQuests;
+#[derive(Component)]
+struct LeaveWord;
 #[derive(Component)]
 struct FollowPanel;
 #[derive(Component)]
@@ -784,9 +851,60 @@ struct FollowGauge;
 
 fn face_of(id: &str) -> Icon {
     match id {
-        FIRST_ORE => Icon::Rock,
-        WONDERS | NIGHT | CONTACT => Icon::Star,
-        _ => Icon::Ship,
+        FIRST_ORE | quests::COLORS => Icon::Rock,
+        REACH_SHIP | OWN_SHIP | quests::DRONE => Icon::Ship,
+        quests::FIRST_SALE | quests::LOT | quests::POSTS => Icon::Coin,
+        quests::FIRST_BASE | quests::PLATFORM => Icon::Build,
+        quests::SEED => Icon::Leaf,
+        quests::GROUNDS => Icon::Target,
+        _ => Icon::Star,
+    }
+}
+
+/// The small button that leaves the quests aside.
+fn leave_button(tall: f32) -> impl Bundle {
+    (
+        LeaveQuests,
+        Button,
+        Lights(Color::NONE, BUTTON_LIT),
+        BackgroundColor(Color::NONE),
+        Node {
+            height: Val::Px(tall),
+            flex_shrink: 0.0,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            padding: UiRect::horizontal(Val::Px(9.0)),
+            border_radius: ui::corners(7.0),
+            ..default()
+        },
+        children![(LeaveWord, Pickable::IGNORE, label("", 11.5, 500, SOFT))],
+    )
+}
+
+#[allow(clippy::type_complexity)]
+fn leave_quests(
+    journal: Option<ResMut<Journal>>,
+    connection: Option<Res<Connection>>,
+    pressed: Query<&Interaction, (Changed<Interaction>, With<LeaveQuests>)>,
+    mut words: Query<&mut Text, With<LeaveWord>>,
+) {
+    let Some(mut journal) = journal else {
+        return;
+    };
+    if pressed.iter().any(|i| *i == Interaction::Pressed) {
+        let ignored = !journal.ignored;
+        journal.ignore(ignored);
+        if let Some(connection) = &connection {
+            connection.send(ClientMessage::IgnoreQuests { ignored });
+        }
+    }
+    let word = if journal.ignored {
+        t("Take the quests up again", "Reprendre les quêtes")
+    } else {
+        t("Ignore the quests", "Ignorer les quêtes")
+    };
+    for mut text in &mut words {
+        set_text(&mut text, word);
     }
 }
 
@@ -830,14 +948,23 @@ fn spawn_journal(mut commands: Commands, icons: Res<Icons>) {
                     ),
                 ],
             ),
-            label(
-                t(
-                    "Pick a quest to follow it, again to stop.",
-                    "Choisissez une quête pour la suivre, encore une fois pour arrêter.",
-                ),
-                13.0,
-                400,
-                SOFT
+            (
+                Node {
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..row(8.0)
+                },
+                children![
+                    label(
+                        t(
+                            "Pick one to follow it, again to stop.",
+                            "Choisissez pour suivre, encore une fois pour arrêter.",
+                        ),
+                        13.0,
+                        400,
+                        SOFT
+                    ),
+                    leave_button(if crate::touch::on() { 38.0 } else { 26.0 }),
+                ],
             ),
             (
                 JournalList,
@@ -894,25 +1021,34 @@ fn spawn_journal(mut commands: Commands, icons: Res<Icons>) {
                 ],
             ));
             ui::gauge(card, FollowGauge, WARM, 24);
-            // On with it from wherever one is, or a stop.
-            card.spawn((
-                QuestButton,
-                Button,
-                Lights(BUTTON, BUTTON_LIT),
-                BackgroundColor(BUTTON),
-                Node {
-                    height: Val::Px(if crate::touch::on() { 38.0 } else { 28.0 }),
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    column_gap: Val::Px(8.0),
-                    border_radius: ui::corners(7.0),
-                    ..default()
-                },
-                children![
-                    (QuestKey, Pickable::IGNORE, key("G")),
-                    (QuestWord, Pickable::IGNORE, label("", 13.0, 600, BRIGHT)),
-                ],
-            ));
+            card.spawn(Node {
+                justify_content: JustifyContent::End,
+                ..row(6.0)
+            })
+            .with_children(|line| {
+                let tall = if crate::touch::on() { 38.0 } else { 28.0 };
+                // On with it from wherever one is, or a stop.
+                line.spawn((
+                    QuestButton,
+                    Button,
+                    Lights(BUTTON, BUTTON_LIT),
+                    BackgroundColor(BUTTON),
+                    Node {
+                        height: Val::Px(tall),
+                        flex_grow: 1.0,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: Val::Px(8.0),
+                        border_radius: ui::corners(7.0),
+                        ..default()
+                    },
+                    children![
+                        (QuestKey, Pickable::IGNORE, key("G")),
+                        (QuestWord, Pickable::IGNORE, label("", 13.0, 600, BRIGHT)),
+                    ],
+                ));
+                line.spawn(leave_button(tall));
+            });
         });
 }
 
@@ -940,9 +1076,7 @@ fn quest_button(
     if pressed.iter().any(|i| *i == Interaction::Pressed) {
         onward.0 = true;
     }
-    let far = journal
-        .and_then(|j| j.followed)
-        .is_some_and(|id| matches!(id, FIRST_ORE | WONDERS | NIGHT | CONTACT));
+    let far = journal.and_then(|j| j.followed).is_some_and(leads);
     for mut node in &mut buttons {
         let display = if far { Display::Flex } else { Display::None };
         if node.display != display {
@@ -954,7 +1088,7 @@ fn quest_button(
     let word = if going {
         t("Stop", "Arrêter")
     } else if flying {
-        t("On with the quest", "Reprendre la quête")
+        t("On with it", "Continuer")
     } else {
         t("Go there", "Y aller")
     };
@@ -972,26 +1106,47 @@ fn quest_button(
     }
 }
 
-/// The journal's cards: the way back to one's ship, then the quests.
+/// The journal's cards: the quests by their kind, then the way back to one's ship. Again when the
+/// thread has gone on.
 fn fill_journal(
     mut commands: Commands,
     journal: Option<Res<Journal>>,
     icons: Res<Icons>,
-    lists: Query<Entity, (With<JournalList>, Without<Children>)>,
+    lists: Query<(Entity, Has<Children>), With<JournalList>>,
+    mut told: Local<usize>,
 ) {
-    let (Some(journal), Ok(list)) = (journal, lists.single()) else {
+    let (Some(journal), Ok((list, filled))) = (journal, lists.single()) else {
         return;
     };
-    commands.entity(list).with_children(|list| {
-        list.spawn(kicker(t("QUESTS", "QUÊTES"), ACCENT));
-        for Quest {
-            id,
-            title,
-            description,
-            ..
-        } in &journal.quests
-        {
-            card(list, &icons, id, title, description);
+    let thread = journal.shown(Kind::Main).len();
+    if filled && *told == thread {
+        return;
+    }
+    *told = thread;
+    let mut list = commands.entity(list);
+    list.despawn_related::<Children>();
+    list.with_children(|list| {
+        for (kind, name) in [
+            (Kind::Main, t("MAIN STORY", "TRAME PRINCIPALE")),
+            (Kind::Side, t("SIDE QUESTS", "QUÊTES SECONDAIRES")),
+            (Kind::Interest, t("WORTH SEEING", "QUÊTES D'INTÉRÊT")),
+        ] {
+            list.spawn((
+                kicker(name, ACCENT),
+                Node {
+                    margin: UiRect::top(Val::Px(4.0)),
+                    ..default()
+                },
+            ));
+            let mut shown = journal.shown(kind);
+            // (Where one is in the thread first.)
+            if kind == Kind::Main {
+                shown.reverse();
+            }
+            for quest in shown {
+                let title = t(quest.title.0, quest.title.1);
+                card(list, &icons, quest.id, title, t(quest.text.0, quest.text.1));
+            }
         }
         list.spawn((
             kicker(t("LANDMARK", "REPÈRE"), ACCENT),
@@ -1051,7 +1206,8 @@ fn card(
                 ],
             ));
             body.spawn(label(description, 13.0, 400, SOFT));
-            if id == FIRST_ORE {
+            let parts = quests::quest(id).is_some_and(|q| matches!(q.goal, Goal::Marks(_)));
+            if id == FIRST_ORE || parts {
                 ui::gauge(body, CardGauge(id), WARM, 30);
             }
         });
@@ -1129,7 +1285,8 @@ fn cards(
     if !journal.open {
         return;
     }
-    let done = |id: &str| journal.quests.iter().any(|q| q.id == id && q.done);
+    let done = |id: &str| journal.done(id);
+    let progress = |id: &str| quests::quest(id).and_then(|q| journal.progress(q));
     let followed = |id: &str| journal.followed == Some(id);
     for (card, mut border, mut lights) in &mut frames {
         let edge = match () {
@@ -1144,12 +1301,15 @@ fn cards(
         });
     }
     for (chip, mut text, mut color) in &mut chips {
+        let pays = quests::pays(chip.0);
         let (word, tint) = if done(chip.0) {
-            (t("DONE", "ACCOMPLIE"), GO.with_alpha(0.7))
+            (t("DONE", "ACCOMPLIE").to_string(), GO.with_alpha(0.7))
         } else if followed(chip.0) {
-            (t("FOLLOWED", "SUIVI ACTIF"), GO)
+            (t("FOLLOWED", "SUIVI ACTIF").to_string(), GO)
+        } else if pays > 0 {
+            (format!("{pays} photons"), WARM)
         } else {
-            (t("FOLLOW", "SUIVRE"), ACCENT)
+            (t("FOLLOW", "SUIVRE").to_string(), ACCENT)
         };
         set_text(&mut text, word);
         color.set_if_neq(TextColor(tint));
@@ -1169,7 +1329,11 @@ fn cards(
     }
     let hold = own_hold(&ships, &session.name);
     for (card, mut gauge) in &mut gauges {
-        let share = if done(card.0) { 1.0 } else { hold };
+        let share = match progress(card.0) {
+            _ if done(card.0) => 1.0,
+            Some((done, wanted)) => done as f32 / wanted as f32,
+            None => hold,
+        };
         let tint = if done(card.0) { GO } else { WARM };
         Gauge::show(&mut gauge, share, tint);
     }
@@ -1190,6 +1354,7 @@ fn follow_card(
     icons: Res<Icons>,
     trail: Res<Trail>,
     places: Res<NavPanel>,
+    ghost: Res<Ghost>,
     journal: Option<Res<Journal>>,
     helm: Option<Res<Helm>>,
     ships: Query<&Ship>,
@@ -1213,35 +1378,27 @@ fn follow_card(
     };
     let on_foot = helm.is_none_or(|h| h.ship.is_none());
     // At the controls, one's ship is reached.
-    let far_off = matches!(id, WONDERS | NIGHT | CONTACT);
-    let nothing = !on_foot && !far_off && id != FIRST_ORE;
+    let nothing = !on_foot && matches!(id, OWN_SHIP | REACH_SHIP) || ghost.on;
     seen.set_if_neq(shown(!journal.open && !places.open && !nothing));
     if nothing {
         return;
     }
     let hold = own_hold(&ships, &session.name);
     let away = (flown.single()).is_ok_and(|(ship, _)| ship.frame != Frame::Station);
-    let title = journal
-        .quests
-        .iter()
-        .find(|q| q.id == id)
-        .map_or(t("Back to my ship", "Retour à mon vaisseau"), |q| q.title);
+    let quest = quests::quest(id);
+    let title = quest.map_or(t("Back to my ship", "Retour à mon vaisseau"), |q| {
+        t(q.title.0, q.title.1)
+    });
+    let part = quest
+        .and_then(|q| journal.progress(q))
+        .filter(|(_, wanted)| *wanted > 1)
+        .map_or(String::new(), |(done, wanted)| {
+            format!("  ·  {done}/{wanted}")
+        });
     let line = match (id, on_foot) {
-        (NIGHT, false) => t(
-            "The autopilot knows the way to the city",
-            "Le pilote automatique connaît le chemin de la ville",
-        ),
-        (CONTACT, false) => t(
-            "The autopilot goes to the next signal",
-            "Le pilote automatique va au prochain signal",
-        ),
-        (FIRST_ORE | WONDERS | NIGHT | CONTACT, true) => t(
+        (FIRST_ORE, true) => t(
             "Take your ship's controls",
             "Prenez les commandes du vaisseau",
-        ),
-        (WONDERS, false) => t(
-            "The autopilot goes to the next one",
-            "Le pilote automatique va à la prochaine",
         ),
         (FIRST_ORE, false) if away => t(
             "Far from here: back to the station first",
@@ -1252,24 +1409,24 @@ fn follow_card(
             "Soute pleine : retour au hangar",
         ),
         (FIRST_ORE, false) => t("Fill your hold", "Remplissez la soute"),
-        _ if trail.left.is_none() => t("Follow its marker", "Suivez son repère"),
-        (REACH_SHIP, _) | (OWN_SHIP, _) => t(
+        (REACH_SHIP | OWN_SHIP, _) if trail.left.is_none() => {
+            t("Follow its marker", "Suivez son repère")
+        }
+        (REACH_SHIP | OWN_SHIP, _) => t(
             "Follow the green lane on the ground",
             "Suivez la voie verte au sol",
         ),
-        _ => "",
+        _ => quest.map_or("", |q| t(q.now.0, q.now.1)),
     };
-    let distance = if on_foot {
-        trail.left
-    } else if far_off {
-        None
-    } else {
-        flown
+    let distance = match id {
+        REACH_SHIP | OWN_SHIP => trail.left,
+        FIRST_ORE if !on_foot => flown
             .single()
             .ok()
-            .and_then(|(ship, at)| flight_target(ship).map(|to| to.0.distance(at.translation)))
+            .and_then(|(ship, at)| flight_target(ship).map(|to| to.0.distance(at.translation))),
+        _ => None,
     };
-    set_text_in(&mut texts.p0(), title);
+    set_text_in(&mut texts.p0(), &format!("{title}{part}"));
     set_text_in(&mut texts.p1(), line);
     let far = distance.map_or(String::new(), |d| distance_text(f64::from(d)));
     set_text_in(&mut texts.p2(), &far);
@@ -1346,6 +1503,7 @@ enum Mode {
     Foot,
     Flight,
     Build,
+    Ghost,
 }
 
 #[derive(Component)]
@@ -1389,6 +1547,20 @@ fn thumbs_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (
                 vec![tap],
                 t("A world: head there, infos", "Un monde : y aller, infos"),
+            ),
+        ],
+        Mode::Ghost => vec![
+            (
+                vec![left],
+                t(
+                    "Fly; to the rim, faster",
+                    "Voler ; jusqu'au bord, plus vite",
+                ),
+            ),
+            (vec![right], t("Look around", "Regarder")),
+            (
+                vec![tap],
+                t("A world: be there at once", "Un monde : y être aussitôt"),
             ),
         ],
         Mode::Build => vec![
@@ -1487,6 +1659,24 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (vec!["O"], t("Settings", "Paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),
         ],
+        Mode::Ghost => vec![
+            (moves, t("Fly", "Voler")),
+            (vec![space, "C"], t("Up, down", "Monter, descendre")),
+            (vec![shift], t("Ten times faster", "Dix fois plus vite")),
+            (vec![t("Wheel", "Molette")], t("Speed", "Vitesse")),
+            (
+                vec!["Tab"],
+                t(
+                    "Navigation: anywhere, at once",
+                    "Navigation : partout, aussitôt",
+                ),
+            ),
+            (
+                vec!["F"],
+                t("Down to the ground, up again", "Descendre au sol, remonter"),
+            ),
+            (vec![t("Esc", "Échap")], "Menu"),
+        ],
         Mode::Build => vec![
             (moves, t("Fly", "Voler")),
             (vec![space, "C"], t("Up, down", "Monter, descendre")),
@@ -1535,6 +1725,7 @@ fn help_card(
     session: Res<Session>,
     helm: Option<Res<Helm>>,
     compas: Option<Res<crate::compas::Compas>>,
+    ghost: Res<Ghost>,
     mut help: ResMut<Help>,
     travel: Res<crate::travel::Autopilot>,
     mut panels: Query<(Entity, &mut Visibility, Has<Children>), With<HelpPanel>>,
@@ -1543,7 +1734,9 @@ fn help_card(
         return;
     };
     let now = time.elapsed_secs_f64();
-    let mode = if helm.is_some_and(|h| h.ship.is_some()) {
+    let mode = if ghost.on {
+        Mode::Ghost
+    } else if helm.is_some_and(|h| h.ship.is_some()) {
         Mode::Flight
     } else if compas.is_some_and(|c| c.active) {
         Mode::Build
@@ -1556,7 +1749,7 @@ fn help_card(
         if session.welcome.quests_done.iter().any(|q| q == REACH_SHIP) {
             help.met.push(Mode::Foot);
         }
-        if session.welcome.ore > 0 {
+        if session.welcome.quests_done.iter().any(|q| q == FIRST_ORE) {
             help.met.push(Mode::Flight);
         }
     }
@@ -1586,6 +1779,7 @@ fn help_card(
                         Mode::Foot => t("ON FOOT", "À PIED"),
                         Mode::Flight => t("AT THE CONTROLS", "AUX COMMANDES"),
                         Mode::Build => t("BUILDING", "CONSTRUCTION"),
+                        Mode::Ghost => t("SPECTATOR", "SPECTATEUR"),
                     },
                     ACCENT,
                 ),
@@ -1655,7 +1849,7 @@ fn spawn_marker(mut commands: Commands, icons: Res<Icons>) {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn marker(
     journal: Option<Res<Journal>>,
-    session: Res<Session>,
+    (session, ghost): (Res<Session>, Res<Ghost>),
     icons: Res<Icons>,
     toasts: Res<Toasts>,
     trail: Res<Trail>,
@@ -1681,6 +1875,7 @@ fn marker(
     let followed = journal.and_then(|j| j.followed);
     let on_foot = helm.is_none_or(|h| h.ship.is_none());
     let target = match followed {
+        _ if ghost.on => None,
         Some(_) if on_foot => ships
             .iter()
             .find(|(ship, _)| ship.waits_for(&session.name))

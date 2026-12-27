@@ -322,10 +322,17 @@ fn instruments(
     } else if rock.is_none_or(|far| !home && far > 1_500.0) {
         String::new()
     } else if ship.hold >= rules::HOLD {
-        t(
-            "Hold full: back to the hangar",
-            "Soute pleine : retour au hangar",
-        )
+        if home {
+            t(
+                "Hold full: back to the hangar",
+                "Soute pleine : retour au hangar",
+            )
+        } else {
+            t(
+                "Hold full: to a hangar or a trading post",
+                "Soute pleine : au hangar ou à un comptoir",
+            )
+        }
         .to_string()
     } else if helm.mining {
         t("Mining", "Minage en cours").to_string()

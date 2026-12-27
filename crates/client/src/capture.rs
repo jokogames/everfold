@@ -44,6 +44,8 @@
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+use mmo_protocol::ClientMessage;
+use mmo_protocol::modes::MODES;
 
 use crate::journal::Journal;
 use crate::player::{Autopilot, CameraRig, Player};
@@ -95,7 +97,8 @@ fn destination(scenario: &str) -> &'static str {
 /// What to open over the picture (`--show`): `settings:<page>`, `materials:<family>` (build mode,
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
 /// stars; the beacon picked, else the first bookmark), `menu:x,y` or
-/// `infos:x,y` (a right click there), `pause` (the menu of Escape).
+/// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
+/// trading post within reach; 1 the auctions).
 #[derive(Resource)]
 pub struct Show(pub Option<String>);
 
@@ -480,6 +483,7 @@ fn open_over(
     mut settings: ResMut<crate::settings::Settings>,
     mut context: ResMut<crate::context::Context>,
     mut pause: ResMut<crate::pause::Pause>,
+    mut counter: ResMut<crate::market::Counter>,
     (compas, mut belt, players, mut places): (
         Option<ResMut<crate::compas::Compas>>,
         ResMut<crate::inventory::Belt>,
@@ -503,6 +507,11 @@ fn open_over(
             settings.open = true;
         }
         ("pause", _) => pause.open = true,
+        ("market", tab) => {
+            if !counter.show(tab.first() == Some(&1.0)) {
+                return;
+            }
+        }
         ("infos", _) if context.open.is_some() => {
             if let Some(open) = &mut context.open {
                 println!("menu: {} / {}", open.kind, open.title);
@@ -936,8 +945,11 @@ fn platform(
     }
 }
 
-/// `views:<file>`: from one view to the next, as the file says, a line each: a name, `walk` or
-/// `fly` (the Compas), x, y, z, yaw, pitch, and how long to wait before its picture, seconds.
+/// `views:<file>`: from one view to the next, as the file says, a line each: a name, `walk`,
+/// `fly` (the Compas) or `ghost:<beacon>` (a spectator, from that beacon, by its number or its
+/// English name, `_` for a space; `ghost:town`, from the middle of the party city), x, y, z, yaw,
+/// pitch, and how long to wait before its picture, seconds. `mode:<0 to 2>` asks for that mode, its
+/// numbers but the last meaning nothing.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn views(
     mut commands: Commands,
@@ -945,14 +957,17 @@ pub fn views(
     arrived: Res<crate::loading::Arrived>,
     wanted: Res<Capture>,
     mut scenario: ResMut<CaptureScenario>,
-    (rig, compas): (
+    (rig, compas, mut ghost, mut cosmos): (
         Option<ResMut<CameraRig>>,
         Option<ResMut<crate::compas::Compas>>,
+        ResMut<crate::ghost::Ghost>,
+        ResMut<crate::space::Cosmos>,
     ),
+    connection: Option<Res<crate::net::Connection>>,
     mut players: Query<(&mut Player, &mut Transform)>,
     mut frames: Local<u32>,
     mut at: Local<(usize, f64, bool)>,
-    mut list: Local<Option<Vec<(String, bool, [f32; 6])>>>,
+    mut list: Local<Option<Vec<(String, String, [f32; 6])>>>,
 ) {
     let Some(file) = scenario
         .name
@@ -973,7 +988,7 @@ pub fn views(
                 let mut words = line.split_whitespace();
                 let (name, how) = (words.next()?, words.next()?);
                 let numbers: Vec<f32> = words.filter_map(|w| w.parse().ok()).collect();
-                Some((name.into(), how == "fly", numbers.try_into().ok()?))
+                Some((name.into(), how.into(), numbers.try_into().ok()?))
             })
             .collect()
     });
@@ -981,18 +996,47 @@ pub fn views(
     if now - arrived.0 < 2.0 || scenario.step >= 9 {
         return;
     }
-    let Some((name, flying, [x, y, z, yaw, pitch, wait])) = list.get(at.0) else {
+    let Some((name, how, [x, y, z, yaw, pitch, wait])) = list.get(at.0) else {
         if now - at.1 > 1.0 {
             scenario.step = 9;
         }
         return;
     };
+    // Another way of playing asked for, and nothing else.
+    if let Some(mode) = how.strip_prefix("mode:")
+        && !at.2
+    {
+        let mode = mode.parse().ok().and_then(|m: usize| MODES.get(m).copied());
+        if let (Some(mode), Some(connection)) = (mode, &connection) {
+            connection.send(ClientMessage::Mode { mode });
+        }
+        *at = (at.0, now, true);
+        return;
+    }
     *frames += 1;
     if !at.2 {
         *at = (at.0, now, true);
         *frames = 0;
-        compas.active = false;
-        if *flying {
+        if compas.active {
+            compas.active = false;
+        }
+        if let Some(host) = how.strip_prefix("ghost:") {
+            let named = host.replace('_', " ");
+            let id = host.parse().ok().or_else(|| {
+                let at = cosmos.nav.beacons.iter().position(|b| b.en == named);
+                at.map(|i| i as u32)
+            });
+            let frame = if host == "town" {
+                Some(mmo_protocol::town::placed().frame)
+            } else {
+                id.and_then(|id| cosmos.nav.beacon(id).map(|b| b.frame(id)))
+            };
+            if let Some(frame) = frame {
+                cosmos.shown = cosmos.nav.system_of(frame);
+                ghost.put(frame, Vec3::new(*x, *y, *z));
+                rig.tilt = Quat::IDENTITY;
+            }
+        } else if how == "fly" {
             compas.fly_out(Vec3::new(*x, *y, *z));
         } else {
             body.translation = Vec3::new(*x, *y, *z);
@@ -1903,7 +1947,7 @@ fn scenario(
             autopilot.0 = route.first().copied();
             let heading = player.heading;
             rig.yaw += (heading - rig.yaw) * 0.1;
-            if journal.quests.iter().all(|q| q.done) {
+            if journal.done(mmo_protocol::quests::REACH_SHIP) {
                 println!(
                     "board: quest done after {:.1} s of running, at {:.1} m from the ramp's foot",
                     elapsed - *started,
@@ -1923,7 +1967,7 @@ fn scenario(
         (Some("board"), 2)
             if journal
                 .done_at
-                .is_some_and(|(at, _)| time.elapsed_secs_f64() - at > 1.0) =>
+                .is_some_and(|at| time.elapsed_secs_f64() - at > 1.0) =>
         {
             wanted.step = 3;
         }

@@ -34,7 +34,7 @@ impl Plugin for TouchPlugin {
     fn build(&self, app: &mut App) {
         ON.store(self.given || a_phone(), Ordering::Relaxed);
         app.init_resource::<Thumbs>()
-            .add_systems(PreUpdate, fingers.after(UiSystems::Focus))
+            .add_systems(PreUpdate, fingers.after(UiSystems::Focus).in_set(Fingers))
             .add_systems(OnEnter(Screen::Playing), spawn_pads)
             .add_systems(OnExit(Screen::Playing), let_go)
             .add_systems(
@@ -45,6 +45,10 @@ impl Plugin for TouchPlugin {
             .add_systems(PostUpdate, hide_caps);
     }
 }
+
+/// The fingers are turned into keys: what reads or takes those comes after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fingers;
 
 static ON: AtomicBool = AtomicBool::new(false);
 
@@ -467,6 +471,10 @@ enum Does {
     Undo,
     Materials,
     PutAway,
+    /// For who only looks on: down to the ground, or up from it.
+    Ground,
+    /// With the trading post one flies by.
+    Trade,
 }
 
 impl Does {
@@ -479,8 +487,9 @@ impl Does {
             Does::Laser | Does::Take => return Press::Mouse(MouseButton::Left),
             Does::Place => return Press::Mouse(MouseButton::Right),
             Does::Stop => KeyCode::KeyX,
-            Does::Leave => KeyCode::KeyF,
+            Does::Leave | Does::Ground => KeyCode::KeyF,
             Does::Wonder => KeyCode::KeyG,
+            Does::Trade => KeyCode::KeyT,
             Does::Undo => KeyCode::Backspace,
             Does::Materials => KeyCode::KeyI,
         })
@@ -503,6 +512,8 @@ impl Does {
             Does::Undo => t("Undo", "Annuler"),
             Does::Materials => t("Blocks", "Blocs"),
             Does::PutAway => t("Done", "Fini"),
+            Does::Ground => t("Ground", "Sol"),
+            Does::Trade => t("Trade", "Troc"),
         }
     }
 
@@ -522,6 +533,8 @@ impl Does {
             Does::Undo => (50.0, 54.0, 218.0),
             Does::Materials => (52.0, 214.0, 100.0),
             Does::PutAway => (52.0, 212.0, 38.0),
+            Does::Ground => (58.0, 60.0, 142.0),
+            Does::Trade => (54.0, 54.0, 222.0),
         };
         (wide, Vec2::new(x, y))
     }
@@ -529,14 +542,14 @@ impl Does {
     fn color(self) -> Color {
         match self {
             Does::Jump | Does::Place | Does::Climb => ACCENT,
-            Does::Act => GO,
+            Does::Act | Does::Ground | Does::Trade => GO,
             Does::Laser | Does::Stop => WARM,
             _ => QUIET,
         }
     }
 }
 
-const ALL: [Does; 15] = [
+const ALL: [Does; 17] = [
     Does::Jump,
     Does::Act,
     Does::Build,
@@ -552,6 +565,8 @@ const ALL: [Does; 15] = [
     Does::Undo,
     Does::Materials,
     Does::PutAway,
+    Does::Ground,
+    Does::Trade,
 ];
 
 #[derive(Component)]
@@ -571,11 +586,20 @@ struct Now {
     /// Something asks for E.
     asks: bool,
     wonders: bool,
+    /// Only looking on.
+    ghost: bool,
+    /// Something asks for T.
+    trades: bool,
 }
 
 fn offered(does: Does, now: Now) -> bool {
+    if now.ghost {
+        return matches!(does, Does::Up | Does::Down | Does::Ground);
+    }
     let free = now.flying && !now.landed && !now.warping;
     match does {
+        Does::Ground => false,
+        Does::Trade => free && now.trades,
         Does::Place | Does::Take | Does::Undo | Does::Materials | Does::PutAway => now.building,
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,
@@ -661,6 +685,7 @@ fn offer(
     compas: Res<Compas>,
     autopilot: Res<crate::travel::Autopilot>,
     contact: Res<crate::contact::Contact>,
+    ghost: Res<crate::ghost::Ghost>,
     thumbs: Res<Thumbs>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
     asking: Query<(&ui::Asks, &InheritedVisibility)>,
@@ -679,6 +704,8 @@ fn offer(
         asks: asked(KeyCode::KeyE),
         // (Elsewhere, the button of the quest's card.)
         wonders: ship.is_some_and(|(s, _)| crate::sights::sight_of(s.frame).is_some()),
+        ghost: ghost.on,
+        trades: asked(KeyCode::KeyT),
     };
     for (pad, mut seen, mut color) in &mut pads {
         seen.set_if_neq(ui::shown(!busy && offered(pad.does, now)));
@@ -764,7 +791,7 @@ mod tests {
 
     #[test]
     fn no_two_pads_offered_together_overlap() {
-        for bits in 0..256u32 {
+        for bits in 0..1024u32 {
             let bit = |k: u32| bits >> k & 1 == 1;
             let now = Now {
                 building: bit(0),
@@ -775,6 +802,8 @@ mod tests {
                 mines: bit(5),
                 asks: bit(6),
                 wonders: bit(7),
+                ghost: bit(8),
+                trades: bit(9),
             };
             if now.building && now.flying {
                 continue;

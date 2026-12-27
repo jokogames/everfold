@@ -167,15 +167,19 @@ fn toggle(
     players: Query<(&Player, &Transform, &crate::player::Footing)>,
     mut docked: Query<&mut Visibility, With<DockedCompas>>,
     helm: Option<Res<crate::ship::Helm>>,
+    ghost: Res<crate::ghost::Ghost>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyB) || helm.is_some_and(|h| h.ship.is_some()) {
+    // (Who only looks on has none in hand.)
+    let away = ghost.on && compas.active;
+    let asked = keys.just_pressed(KeyCode::KeyB) && !ghost.on;
+    if !away && (!asked || helm.is_some_and(|h| h.ship.is_some())) {
         return;
     }
     let Ok((player, body, footing)) = players.single() else {
         return;
     };
     // Aboard the station, on Special's platform, or on the ground of a world.
-    if !footing.frame.has_deck() && !matches!(footing.frame, Frame::Ground { .. }) {
+    if !away && !footing.frame.has_deck() && !matches!(footing.frame, Frame::Ground { .. }) {
         return;
     }
     compas.active = !compas.active;

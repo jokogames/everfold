@@ -407,7 +407,15 @@ fn what(nav: &nav::Nav, id: u32) -> String {
         Anchor::Sight(i) => crate::context::sight_kind(i).to_string(),
         Anchor::Town => t("Party city", "Ville-fête").to_string(),
     };
-    let kind = if nav.landable(id) {
+    // (Where a trading post stands, beside the place's own beacon.)
+    let trades = match beacon.anchor {
+        Anchor::Station | Anchor::Town | Anchor::Platform(_) => true,
+        Anchor::Star => beacon.system != SOL && mmo_protocol::market::has_market(beacon.system),
+        _ => false,
+    };
+    let kind = if trades {
+        format!("{kind} · {}", t("trading post", "comptoir"))
+    } else if nav.landable(id) {
         format!("{kind} · {}", t("can be landed on", "on peut s'y poser"))
     } else {
         kind
@@ -563,6 +571,11 @@ fn system_row(nav: &nav::Nav, system: usize, here: usize) -> impl Bundle {
         0 => t("no planet", "aucune planète").to_string(),
         1 => t("1 planet", "1 planète").to_string(),
         n => format!("{n} {}", t("planets", "planètes")),
+    };
+    let sub = if mmo_protocol::market::has_market(system) {
+        format!("{sub} · {}", t("trading post", "comptoir"))
+    } else {
+        sub
     };
     let way = if system == here {
         t("here", "ici")
@@ -1013,7 +1026,7 @@ fn refresh(
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     origin: Res<Origin>,
-    helm: Option<Res<Helm>>,
+    (helm, ghost): (Option<Res<Helm>>, Res<crate::ghost::Ghost>),
     mut panel: ResMut<NavPanel>,
     ships: Query<&Ship, With<Helmed>>,
     players: Query<&Footing, With<Player>>,
@@ -1166,11 +1179,13 @@ fn refresh(
                 }
             }
             (Says::Far, Some(id)) => far(id),
+            (Says::Way, Some(_)) if ghost.on => t("There at once", "On y est aussitôt").to_string(),
             (Says::Way, Some(id)) => {
                 let legs = nav.route_down(flying, id);
                 way(nav, &legs, aboard, here_system)
             }
             (Says::Engage, None) => t("Pick a place", "Choisissez un lieu").to_string(),
+            (Says::Engage, Some(_)) if ghost.on => t("Go there", "Y aller").to_string(),
             (Says::Engage, Some(_)) => t("Autopilot", "Pilote automatique").to_string(),
             (Says::Keep, _) => {
                 if picked_kept {

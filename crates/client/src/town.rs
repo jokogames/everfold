@@ -1114,6 +1114,10 @@ fn settle(
         commands.entity(root).with_children(|root| {
             light_up(root, place, &mut meshes, &mut materials);
             people(root, place, &mut meshes, &mut materials);
+            root.spawn((place, Visibility::default()))
+                .with_children(|city| {
+                    city.spawn(crate::market::sign(mmo_protocol::market::TOWN_COUNTER));
+                });
         });
     }
     let Some(root) = town.root else {
@@ -1496,6 +1500,11 @@ enum Ride {
 impl Night {
     pub fn riding(&self) -> bool {
         self.ride.is_some()
+    }
+
+    /// Off the wheel at once.
+    pub fn get_off(&mut self) {
+        self.ride = None;
     }
 }
 

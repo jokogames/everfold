@@ -1,39 +1,32 @@
-//! The journal: the player's quests. The first one, on arrival, is to reach their ship, waiting
-//! on its pad in the hangar; it is done when they stand beside it. The second is to mine the
-//! great asteroid and bring the ore back: done at the first hold unloaded in the hangar. Done
-//! quests are told to the server, which remembers them.
+//! The journal: the quests ([`mmo_protocol::quests`]), of three kinds, none of which has to be
+//! done. The thread comes one quest after the other; the others are all there from the start. The
+//! server remembers what is done, and pays for it.
 //!
-//! One thing at a time is followed, a quest or simply the player's own ship: while it is, the way
-//! is drawn on the ground (`trail.rs`) and its marker is on the screen. A click on it in the
-//! journal follows it, another stops.
+//! One thing at a time is followed, a quest or simply the player's own ship: while it is, its card
+//! is on the screen, and the way to one's ship is drawn on the ground (`trail.rs`). A click on it
+//! in the journal follows it, another stops. Who would rather do without leaves them all aside:
+//! nothing more is said of them, until they are taken up again in the journal.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use bevy::prelude::*;
+use mmo_protocol::nav::{self, Frame, Nav};
+use mmo_protocol::quests::{self, Kind, Quest};
+use mmo_protocol::sights::{self, SIGHTS};
+use mmo_protocol::{ClientMessage, ServerMessage, market, rules};
 
 use crate::lang::t;
-use bevy::prelude::*;
-use mmo_protocol::ClientMessage;
-
 use crate::net::Connection;
 use crate::player::{Footing, Player};
 use crate::ship::{Helm, Helmed, Ship};
 use crate::space::Cosmos;
 use crate::travel::{Autopilot, Goal, Passage, Phase, set_off};
 use crate::{Screen, Session};
-use mmo_protocol::nav::{self, Frame};
-use mmo_protocol::rules;
-use mmo_protocol::sights::{self, SIGHTS};
 
-/// The quests' ids, as the server keeps them.
-pub const REACH_SHIP: &str = "reach-ship";
-pub const FIRST_ORE: &str = "first-ore";
-/// Every sight round the station seen ([`crate::sights`]).
-pub const WONDERS: &str = "wonders";
-/// The three peoples who are not of the Earth met ([`crate::contact`]).
-pub const CONTACT: &str = "contact";
-/// A night out in the party city ([`crate::town`]).
-pub const NIGHT: &str = "merry-night";
 /// Not a quest, followed the same way: the way back to one's ship.
 pub const OWN_SHIP: &str = "own-ship";
 
-/// Within this many metres of a quest's place, it is reached.
+/// Within this many metres of one's ship's side, it is reached.
 const REACH: f32 = 3.0;
 
 pub struct JournalPlugin;
@@ -41,10 +34,11 @@ pub struct JournalPlugin;
 impl Plugin for JournalPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Onward>()
+            .init_resource::<QuestNews>()
             .add_systems(OnEnter(Screen::Playing), open_journal)
             .add_systems(
                 Update,
-                (check_quests, onward)
+                (check_quests, hear, onward)
                     .chain()
                     .run_if(in_state(Screen::Playing)),
             );
@@ -55,6 +49,101 @@ impl Plugin for JournalPlugin {
 #[derive(Resource, Default)]
 pub struct Onward(pub bool);
 
+/// What the server said is done, waiting to be written down.
+#[derive(Resource, Default)]
+pub struct QuestNews(pub Vec<ServerMessage>);
+
+/// What there is to say of the quests.
+#[derive(Clone, Copy)]
+pub enum Said {
+    Done(&'static Quest, u64),
+    New(&'static Quest),
+}
+
+#[derive(Resource, Default)]
+pub struct Journal {
+    /// The quests done, and what counts toward those of several parts.
+    done: BTreeSet<String>,
+    pub said: VecDeque<Said>,
+    /// When (game clock) a quest was last done.
+    pub done_at: Option<f64>,
+    pub open: bool,
+    /// What is followed: a quest's id, or [`OWN_SHIP`].
+    pub followed: Option<&'static str>,
+    /// The quests left aside.
+    pub ignored: bool,
+}
+
+impl Journal {
+    pub fn done(&self, id: &str) -> bool {
+        self.done.contains(id)
+    }
+
+    /// A click on it: followed, or no longer. (What is done is not followed.)
+    pub fn toggle(&mut self, id: &'static str) {
+        if self.done(id) {
+            return;
+        }
+        self.followed = if self.followed == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+    }
+
+    /// The quests left aside, or taken up again.
+    pub fn ignore(&mut self, ignored: bool) {
+        self.ignored = ignored;
+        self.followed = if ignored { None } else { Some(self.next()) };
+    }
+
+    /// What is followed until something else is asked: the thread, else one's ship.
+    fn next(&self) -> &'static str {
+        self.active().map_or(OWN_SHIP, |q| q.id)
+    }
+
+    /// Where the thread is: its first quest not done.
+    pub fn active(&self) -> Option<&'static Quest> {
+        quests::all().find(|q| q.kind == Kind::Main && !self.done(q.id))
+    }
+
+    /// The quests of a kind the journal shows: of the thread, those done and the one to do.
+    pub fn shown(&self, kind: Kind) -> Vec<&'static Quest> {
+        let active = self.active().map(|q| q.id);
+        quests::all()
+            .filter(|q| q.kind == kind)
+            .filter(|q| kind != Kind::Main || self.done(q.id) || Some(q.id) == active)
+            .collect()
+    }
+
+    /// How far a quest of several parts is.
+    pub fn progress(&self, quest: &Quest) -> Option<(usize, usize)> {
+        let (done, wanted) = quests::progress(quest, self.done.iter().map(String::as_str))?;
+        Some((if self.done(quest.id) { wanted } else { done }, wanted))
+    }
+
+    /// Something done, for so many photons.
+    fn write(&mut self, id: String, paid: u64, now: f64) {
+        let quest = quests::quest(&id);
+        if !self.done.insert(id) {
+            return;
+        }
+        let Some(quest) = quest else {
+            return;
+        };
+        self.done_at = Some(now);
+        self.said.push_back(Said::Done(quest, paid));
+        if self.followed == Some(quest.id) {
+            self.followed = Some(self.next());
+        }
+        if quest.kind == Kind::Main
+            && let Some(next) = self.active()
+        {
+            self.said.push_back(Said::New(next));
+        }
+    }
+}
+
 /// Where a quest leads now.
 #[derive(Debug, Clone)]
 enum Toward {
@@ -62,43 +151,111 @@ enum Toward {
     Point(Goal),
 }
 
+/// Whether the autopilot can take one there, wherever one is.
+pub fn leads(id: &str) -> bool {
+    !matches!(
+        id,
+        quests::REACH_SHIP | OWN_SHIP | quests::SEED | quests::COLORS | quests::FIRST_BASE
+    )
+}
+
+/// A system's trading post, from the frame one is in: to it, or to its star first.
+fn to_post(nav: &Nav, system: usize, frame: Frame) -> Option<Toward> {
+    let (there, at) = market::post(nav, system)?;
+    Some(match there {
+        _ if there == frame => Toward::Point(Goal {
+            frame,
+            at: Vec3::from_array(at),
+            stop: 420.0,
+            name: t("Trading post", "Comptoir").into(),
+        }),
+        Frame::Beacon(star) => Toward::Place(star),
+        _ => Toward::Place(0),
+    })
+}
+
+/// The nearest system with a trading post one did not stop at: the great ones first.
+fn next_post(nav: &Nav, journal: &Journal, here: usize) -> Option<usize> {
+    let far = |system: usize| {
+        let (a, b) = (nav::catalog_position(here), nav::catalog_position(system));
+        (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>()
+    };
+    (0..nav.systems.len())
+        .filter(|s| market::has_market(*s))
+        .filter(|s| !journal.done(&format!("{}{s}", quests::POST_MARK)))
+        .min_by(|a, b| {
+            let rank = |s: usize| (!market::is_great(s), far(s));
+            rank(*a).partial_cmp(&rank(*b)).expect("no star is nowhere")
+        })
+}
+
+/// The next world to land on: one of this system first, else of the Sun's, else of Proxima's.
+fn next_ground(nav: &Nav, journal: &Journal, here: usize) -> Option<u32> {
+    [here, nav::SOL, nav::PROXIMA]
+        .into_iter()
+        .flat_map(|s| nav.beacons_of(s))
+        .map(|(id, _)| id)
+        .find(|id| {
+            nav.ground_of(*id) == *id
+                && nav.landable(*id)
+                && !journal.done(&format!("{}{id}", quests::GROUND_MARK))
+        })
+}
+
 /// Where the quest leads a pilot from the frame they are in, wherever that is.
-fn toward(
-    quest: &str,
-    frame: Frame,
-    full: bool,
-    seen: &crate::sights::Seen,
-    contact: &crate::contact::Contact,
-) -> Option<Toward> {
-    use crate::sights::{beacon_of, next_sight, sight_of};
-    Some(match quest {
+fn toward(quest: &str, nav: &Nav, journal: &Journal, frame: Frame, full: bool) -> Option<Toward> {
+    use crate::sights::{beacon_of, sight_of};
+    let here = nav.system_of(frame);
+    // The next of these sights not seen yet, not the one one is at if there is another.
+    let next = |of: std::ops::Range<usize>, seen: &dyn Fn(usize) -> bool| {
+        let at = sight_of(frame);
+        let left = || of.clone().filter(|i| !seen(*i));
+        let sight = left().find(|i| Some(*i) != at).or_else(|| left().next())?;
+        Some(Toward::Place(beacon_of(sight)))
+    };
+    let found = |i: usize| journal.done(SIGHTS[i].id);
+    match quest {
         // The station first, from wherever one strayed.
-        FIRST_ORE if frame != Frame::Station => Toward::Place(0),
-        FIRST_ORE if full => Toward::Point(Goal {
+        quests::FIRST_ORE if frame != Frame::Station => Some(Toward::Place(0)),
+        quests::FIRST_ORE if full => Some(Toward::Point(Goal {
             frame,
             at: Vec3::new(0.0, rules::HANGAR_FLIGHT_HEIGHT, rules::OUTSIDE_Z),
             stop: 20.0,
             name: t("Hangar", "Hangar").into(),
-        }),
-        FIRST_ORE => Toward::Point(Goal {
+        })),
+        quests::FIRST_ORE => Some(Toward::Point(Goal {
             frame,
             at: Vec3::from_array(rules::ASTEROID_CENTER),
             stop: rules::ASTEROID_RADIUS + 110.0,
             name: t("The great asteroid", "Le grand astéroïde").into(),
+        })),
+        quests::DRONE => Some(Toward::Place(0)),
+        quests::RACE => Some(Toward::Place(beacon_of(1))),
+        quests::WONDERS_SEEN => next(0..sights::WONDERS, &found),
+        quests::SEATS => next(sights::WONDERS..sights::CONTACTS, &found),
+        quests::CONTACT => next(sights::CONTACTS..SIGHTS.len(), &|i| {
+            crate::contact::met(i - sights::CONTACTS).is_none_or(|mark| journal.done(mark))
         }),
-        WONDERS => {
-            let here = sight_of(frame).filter(|i| *i < sights::WONDERS);
-            Toward::Place(beacon_of(next_sight(&seen.all, here)))
+        quests::NIGHT => (0u32..)
+            .zip(nav::beacons())
+            .find(|(_, b)| b.anchor == nav::Anchor::Town)
+            .map(|(id, _)| Toward::Place(id)),
+        quests::PLATFORM => Some(Toward::Place(nav::platform_beacon())),
+        quests::FIRST_SALE | quests::LOT => {
+            let system = if market::has_market(here) {
+                here
+            } else {
+                nav::SOL
+            };
+            to_post(nav, system, frame)
         }
-        CONTACT => Toward::Place(beacon_of(sights::CONTACTS + contact.next()?)),
-        NIGHT => Toward::Place(
-            (0u32..)
-                .zip(nav::beacons())
-                .find(|(_, b)| b.anchor == nav::Anchor::Town)
-                .map(|(id, _)| id)?,
-        ),
-        _ => return None,
-    })
+        quests::POSTS => to_post(nav, next_post(nav, journal, here)?, frame),
+        quests::GROUNDS => next_ground(nav, journal, here).map(Toward::Place),
+        id => SIGHTS
+            .iter()
+            .position(|s| s.id == id)
+            .map(|i| Toward::Place(beacon_of(i))),
+    }
 }
 
 /// G, or the button of the quest's card: on with what is followed, from wherever one is, by the
@@ -109,8 +266,6 @@ fn onward(
     keys: Res<ButtonInput<KeyCode>>,
     cosmos: Res<Cosmos>,
     passage: Res<Passage>,
-    seen: Res<crate::sights::Seen>,
-    contact: Res<crate::contact::Contact>,
     journal: Option<Res<Journal>>,
     helm: Option<ResMut<Helm>>,
     mut asked: ResMut<Onward>,
@@ -119,7 +274,7 @@ fn onward(
     walkers: Query<&Footing, With<Player>>,
 ) {
     let button = std::mem::take(&mut asked.0);
-    let (Ok(footing), Some(mut helm)) = (walkers.single(), helm) else {
+    let (Ok(footing), Some(mut helm), Some(journal)) = (walkers.single(), helm, journal) else {
         return;
     };
     let flown = flown.single().ok().filter(|_| helm.ship.is_some());
@@ -136,16 +291,19 @@ fn onward(
         return;
     }
     let frame = flown.map_or(footing.frame, |(ship, _)| ship.frame);
-    let followed = journal.and_then(|j| j.followed);
-    let at_wonder = crate::sights::sight_of(frame).is_some_and(|i| i < sights::WONDERS);
-    let quest = match followed {
-        Some(quest) if button || !at_wonder => quest,
-        _ if at_wonder => WONDERS,
-        _ => return,
-    };
+    let at_wonder = crate::sights::sight_of(frame).filter(|i| *i < sights::WONDERS);
     let full = flown.is_some_and(|(ship, _)| ship.hold >= rules::HOLD);
+    let way = match (journal.followed, at_wonder) {
+        (Some(quest), None) => toward(quest, &cosmos.nav, &journal, frame, full),
+        (Some(quest), _) if button => toward(quest, &cosmos.nav, &journal, frame, full),
+        // (All seen already: round again.)
+        (_, Some(at)) => toward(quests::WONDERS_SEEN, &cosmos.nav, &journal, frame, full).or(Some(
+            Toward::Place(crate::sights::beacon_of((at + 1) % sights::WONDERS)),
+        )),
+        _ => None,
+    };
     let now = time.elapsed_secs_f64();
-    match toward(quest, frame, full, &seen, &contact) {
+    match way {
         Some(Toward::Place(to)) => {
             autopilot.beside(None);
             set_off(&mut autopilot, &cosmos, &passage, to, flown, frame, now);
@@ -165,52 +323,6 @@ pub fn under_way(autopilot: &Autopilot) -> bool {
         || autopilot.engaged() && !matches!(autopilot.phase, Phase::Contemplate | Phase::Escort)
 }
 
-pub struct Quest {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
-    /// Where to go, in the station's frame.
-    pub target: Option<Vec3>,
-    /// Done when that place is reached (else when ore is first brought back).
-    pub reached_there: bool,
-    pub done: bool,
-}
-
-#[derive(Resource)]
-pub struct Journal {
-    pub quests: Vec<Quest>,
-    /// When (game clock) a quest was last added, and when one was last done.
-    pub added_at: Option<f64>,
-    pub done_at: Option<(f64, &'static str)>,
-    pub open: bool,
-    /// What is followed: a quest's id, or [`OWN_SHIP`].
-    pub followed: Option<&'static str>,
-}
-
-impl Journal {
-    /// A click on it: followed, or no longer. (What is done is not followed.)
-    pub fn toggle(&mut self, id: &'static str) {
-        if self.quests.iter().any(|q| q.id == id && q.done) {
-            return;
-        }
-        self.followed = if self.followed == Some(id) {
-            None
-        } else {
-            Some(id)
-        };
-    }
-
-    /// What is followed until something else is asked: the quest to do, else one's ship.
-    fn next(&self) -> &'static str {
-        self.active().map_or(OWN_SHIP, |q| q.id)
-    }
-
-    /// The quest to do: the first one not done.
-    pub fn active(&self) -> Option<&Quest> {
-        self.quests.iter().find(|q| !q.done)
-    }
-}
-
 /// Where the player's own ship waits: beside it, on its pad's lane.
 pub fn own_boarding_spot(session: &Session) -> Vec3 {
     session
@@ -224,176 +336,66 @@ pub fn own_boarding_spot(session: &Session) -> Vec3 {
         })
 }
 
-fn open_journal(mut commands: Commands, session: Res<Session>, time: Res<Time>) {
-    let done = |id: &str| session.welcome.quests_done.iter().any(|q| q == id);
-    let reached = done(REACH_SHIP);
-    let mined = done(FIRST_ORE) || session.welcome.ore > 0;
+fn open_journal(mut commands: Commands, session: Res<Session>, mut news: ResMut<QuestNews>) {
+    news.0.clear();
     let mut journal = Journal {
-        quests: vec![
-            Quest {
-                id: REACH_SHIP,
-                title: t("Reach your ship", "Rejoindre votre vaisseau"),
-                description: t(
-                    "Your ship, drawn just for you, is waiting on its pad, in the hangar of the \
-                     Eternal Encounter: follow the green lane on the ground. Until you first take \
-                     off, you may have another drawn. Behind you is the whole station to visit.",
-                    "Votre vaisseau, dessiné rien que pour vous, vous attend sur son pad, dans le \
-                     hangar de l'Éternelle Rencontre : suivez la voie verte au sol. Jusqu'à votre \
-                     premier décollage, vous pouvez en tirer un autre. Derrière vous, toute la \
-                     station se visite.",
-                ),
-                target: Some(own_boarding_spot(&session)),
-                reached_there: true,
-                done: reached,
-            },
-            Quest {
-                id: FIRST_ORE,
-                title: t("Mine the great asteroid", "Miner le gros astéroïde"),
-                description: if crate::touch::on() {
-                    t(
-                        "Take your ship's controls: it leaves the hangar by itself. Fly to the \
-                         great asteroid, keep a thumb on Laser within its range to fill your \
-                         hold, then fly back into the hangar: the ore is unloaded there.",
-                        "Prenez les commandes de votre navette : elle sort seule du hangar. Volez \
-                         jusqu'au gros astéroïde, gardez le pouce sur Laser à sa portée pour \
-                         remplir la soute, puis revenez dans le hangar : le minerai y est déchargé.",
-                    )
-                } else {
-                    t(
-                        "Take your ship's controls: it leaves the hangar by itself. Fly to the great \
-                     asteroid, hold the left button within the laser's range to fill your hold, \
-                     then fly back into the hangar: the ore is unloaded there.",
-                        "Prenez les commandes de votre navette : elle sort seule du hangar. Volez \
-                     jusqu'au gros astéroïde, maintenez le clic gauche à portée du laser pour \
-                     remplir la soute, puis revenez dans le hangar : le minerai y est déchargé.",
-                    )
-                },
-                target: Some(Vec3::from_array(rules::ASTEROID_CENTER)),
-                reached_there: false,
-                done: mined,
-            },
-            Quest {
-                id: WONDERS,
-                title: t(
-                    "The wonders of the Encounter",
-                    "Les merveilles de la Rencontre",
-                ),
-                description: if crate::touch::on() {
-                    t(
-                        "Eight wonders stand round the station, a few seconds of ultra-boost \
-                         away. At the controls, the button of this quest's card takes you to the \
-                         next one; the autopilot then goes round it, for the view.",
-                        "Huit merveilles entourent la station, à quelques secondes d'ultra-boost. \
-                         Aux commandes, le bouton de la carte de quête vous mène à la suivante ; \
-                         le pilote automatique en fait ensuite le tour, pour la vue.",
-                    )
-                } else {
-                    t(
-                        "Eight wonders stand round the station, a few seconds of ultra-boost away. At \
-                     the controls, G takes you to the next one; the autopilot then goes round it, \
-                     for the view.",
-                        "Huit merveilles entourent la station, à quelques secondes d'ultra-boost. Aux \
-                     commandes, G vous mène à la suivante ; le pilote automatique en fait ensuite \
-                     le tour, pour la vue.",
-                    )
-                },
-                target: None,
-                reached_there: false,
-                done: done(WONDERS) || SIGHTS[..sights::WONDERS].iter().all(|s| done(s.id)),
-            },
-            Quest {
-                id: NIGHT,
-                title: t("A night in Merrynight", "Une nuit à Nuit-Blanche"),
-                description: t(
-                    "On TRAPPIST-1 d stands a city where it is always night, and always a feast. \
-                     Pick it in the list of places, land beside it, then: have a pint, go up in \
-                     the great wheel, ask your fortune.",
-                    "Sur TRAPPIST-1 d se dresse une ville où il fait toujours nuit, et toujours \
-                     fête. Choisissez-la dans la liste des lieux, posez-vous à côté, puis : buvez \
-                     une pinte, montez dans la grande roue, tirez la bonne aventure.",
-                ),
-                target: None,
-                reached_there: false,
-                done: done(NIGHT),
-            },
-            Quest {
-                id: CONTACT,
-                title: t("We are not alone", "Nous ne sommes pas seuls"),
-                description: t(
-                    "Three signals no human sent: from the double pulsar PSR J0737−3039, from the \
-                     black hole Gaia BH1, from the Helix Nebula. Go there, listen, and answer.",
-                    "Trois signaux qu'aucun humain n'a émis : du pulsar double PSR J0737−3039, du \
-                     trou noir Gaia BH1, de la nébuleuse de l'Hélice. Allez-y, écoutez, répondez.",
-                ),
-                target: None,
-                reached_there: false,
-                done: done(CONTACT),
-            },
-        ],
-        added_at: (!reached).then(|| time.elapsed_secs_f64()),
-        done_at: None,
-        open: false,
-        followed: None,
+        done: session.welcome.quests_done.iter().cloned().collect(),
+        ..default()
     };
-    journal.followed = Some(journal.next());
+    journal.ignore(session.welcome.quests_ignored);
+    if let Some(first) = journal.active().filter(|q| q.id == quests::REACH_SHIP) {
+        journal.said.push_back(Said::New(first));
+    }
     commands.insert_resource(journal);
 }
 
-/// A quest is done when its place is reached, or its ore brought back.
+/// What is done where the player stands, told to the server: their ship reached, the platform
+/// walked on.
 fn check_quests(
-    time: Res<Time>,
-    ore: Option<Res<crate::ship::Ore>>,
-    (sights, night, contact): (
-        Res<crate::sights::Seen>,
-        Res<crate::town::Night>,
-        Res<crate::contact::Contact>,
-    ),
-    journal: Option<ResMut<Journal>>,
+    session: Res<Session>,
+    journal: Option<Res<Journal>>,
     connection: Option<Res<Connection>>,
-    players: Query<&Transform, With<Player>>,
+    helm: Option<Res<Helm>>,
+    players: Query<(&Transform, &Footing), With<Player>>,
+    ghost: Res<crate::ghost::Ghost>,
+    mut told: Local<BTreeSet<&'static str>>,
 ) {
-    let (Some(mut journal), Ok(player)) = (journal, players.single()) else {
+    let (Some(journal), Ok((at, footing)), Some(connection)) =
+        (journal, players.single(), connection)
+    else {
         return;
     };
-    let now = time.elapsed_secs_f64();
-    let mut finished = None;
-    let brought = ore.is_some_and(|o| o.0 > 0);
-    // In order: the second only once the first is done.
-    let mut first = true;
-    for quest in journal.quests.iter_mut().filter(|q| !q.done) {
-        // (Those far away, in any order.)
-        let any = matches!(quest.id, WONDERS | NIGHT | CONTACT);
-        if !std::mem::take(&mut first) && !any {
-            continue;
-        }
-        let reached = quest.reached_there
-            && quest
-                .target
-                .is_some_and(|target| player.translation.with_y(0.0).distance(target) < REACH);
-        let done = match quest.id {
-            WONDERS => sights.wonders() == sights::WONDERS,
-            NIGHT => night.done.iter().all(|d| *d),
-            CONTACT => contact.everyone(),
-            _ => reached || (!quest.reached_there && brought),
-        };
-        if done {
-            quest.done = true;
-            finished = Some((quest.id, quest.title));
-            if let Some(connection) = &connection {
-                connection.send(ClientMessage::QuestDone {
-                    quest: quest.id.to_string(),
-                });
-            }
+    if session.is_added() {
+        told.clear();
+    }
+    if ghost.on {
+        return;
+    }
+    let by_ship = helm.is_some_and(|h| h.ship.is_some())
+        || footing.frame == Frame::Station
+            && at
+                .translation
+                .with_y(0.0)
+                .distance(own_boarding_spot(&session))
+                < REACH;
+    for (id, there) in [
+        (quests::REACH_SHIP, by_ship),
+        (quests::PLATFORM, footing.frame == Frame::platform()),
+    ] {
+        if there && !journal.done(id) && told.insert(id) {
+            connection.send(ClientMessage::QuestDone { quest: id.into() });
         }
     }
-    if let Some((id, title)) = finished {
-        if journal.followed == Some(id) {
-            journal.followed = Some(journal.next());
-        }
-        journal.done_at = Some((now, title));
-        // The next one, if any, is new in the journal.
-        if journal.active().is_some() {
-            journal.added_at = Some(now);
+}
+
+/// What the server wrote down.
+fn hear(time: Res<Time>, mut news: ResMut<QuestNews>, journal: Option<ResMut<Journal>>) {
+    let Some(mut journal) = journal.filter(|_| !news.0.is_empty()) else {
+        return;
+    };
+    for message in news.0.drain(..) {
+        if let ServerMessage::Done { quest, paid } = message {
+            journal.write(quest, paid, time.elapsed_secs_f64());
         }
     }
 }
@@ -404,53 +406,76 @@ mod tests {
 
     #[test]
     fn a_quest_leads_on_from_anywhere() {
-        let (seen, contact) = Default::default();
-        let place = |quest, frame| match toward(quest, frame, false, &seen, &contact) {
-            Some(Toward::Place(to)) => to,
-            other => panic!("{quest}: {other:?}"),
-        };
+        let nav = Nav::default();
+        let journal = Journal::default();
         // Strayed by another star: every quest has its way back.
-        let nav = nav::Nav::default();
-        let far = nav.star_beacon(5).expect("a star");
-        for quest in [FIRST_ORE, WONDERS, NIGHT, CONTACT] {
-            let to = place(quest, Frame::Beacon(far));
-            assert!(
-                !nav.route_down(Frame::Beacon(far), to).is_empty(),
-                "{quest}"
-            );
+        let far = Frame::Beacon(nav.star_beacon(5).expect("a star"));
+        for quest in quests::all().filter(|q| leads(q.id)) {
+            match toward(quest.id, &nav, &journal, far, false) {
+                Some(Toward::Place(to)) => {
+                    assert!(!nav.route_down(far, to).is_empty(), "{}", quest.id);
+                }
+                Some(Toward::Point(goal)) => assert_eq!(goal.frame, far, "{}", quest.id),
+                None => panic!("{} leads nowhere", quest.id),
+            }
         }
-        assert!(matches!(
-            toward(FIRST_ORE, Frame::Station, false, &seen, &contact),
-            Some(Toward::Point(_))
-        ));
+        for quest in [quests::FIRST_ORE, quests::FIRST_SALE] {
+            assert!(matches!(
+                toward(quest, &nav, &journal, Frame::Station, false),
+                Some(Toward::Point(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn what_was_seen_is_not_gone_to_again() {
+        let nav = Nav::default();
+        let mut journal = Journal::default();
+        let mut been = BTreeSet::new();
+        for _ in 0..sights::WONDERS {
+            let Some(Toward::Place(to)) =
+                toward(quests::WONDERS_SEEN, &nav, &journal, Frame::Station, false)
+            else {
+                panic!("nowhere");
+            };
+            assert!(been.insert(to));
+            let sight = crate::sights::sight_of(Frame::Beacon(to)).unwrap();
+            journal.write(SIGHTS[sight].id.into(), 10, 0.0);
+        }
+        assert!(toward(quests::WONDERS_SEEN, &nav, &journal, Frame::Station, false).is_none());
     }
 
     #[test]
     fn a_click_follows_and_another_stops() {
-        let quest = |id, done| Quest {
-            id,
-            title: "",
-            description: "",
-            target: None,
-            reached_there: false,
-            done,
-        };
-        let mut journal = Journal {
-            quests: vec![quest(REACH_SHIP, true), quest(FIRST_ORE, false)],
-            added_at: None,
-            done_at: None,
-            open: false,
-            followed: None,
-        };
-        assert_eq!(journal.next(), FIRST_ORE);
-        journal.toggle(FIRST_ORE);
-        assert_eq!(journal.followed, Some(FIRST_ORE));
+        let mut journal = Journal::default();
+        journal.ignore(false);
+        assert_eq!(journal.followed, Some(quests::REACH_SHIP));
+        journal.toggle(quests::FIRST_ORE);
+        assert_eq!(journal.followed, Some(quests::FIRST_ORE));
         journal.toggle(OWN_SHIP);
         assert_eq!(journal.followed, Some(OWN_SHIP));
         // What is done is not followed again.
-        journal.toggle(REACH_SHIP);
+        journal.write(quests::REACH_SHIP.into(), 50, 1.0);
+        journal.toggle(quests::REACH_SHIP);
         assert_eq!(journal.followed, Some(OWN_SHIP));
         journal.toggle(OWN_SHIP);
+        assert_eq!(journal.followed, None);
+    }
+
+    #[test]
+    fn the_thread_goes_on_and_can_be_left_aside() {
+        let mut journal = Journal::default();
+        journal.ignore(false);
+        assert_eq!(journal.shown(Kind::Main).len(), 1);
+        assert!(journal.shown(Kind::Side).len() > 5);
+        journal.write(quests::REACH_SHIP.into(), 50, 1.0);
+        assert_eq!(journal.shown(Kind::Main).len(), 2);
+        assert_eq!(journal.followed, journal.active().map(|q| q.id));
+        assert!(matches!(journal.said[0], Said::Done(q, 50) if q.id == quests::REACH_SHIP));
+        assert!(matches!(journal.said[1], Said::New(_)));
+        journal.ignore(true);
+        assert_eq!(journal.followed, None);
+        journal.write("sight-light".into(), 60, 2.0);
         assert_eq!(journal.followed, None);
     }
 }
