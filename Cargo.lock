@@ -3416,6 +3416,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "web-time",
 ]
 
 [[package]]
@@ -3426,6 +3427,7 @@ dependencies = [
  "jni 0.21.1",
  "js-sys",
  "mmo-protocol",
+ "mmo-server",
  "serde_json",
  "sys-locale",
  "tungstenite",
@@ -3450,12 +3452,14 @@ version = "0.13.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "js-sys",
  "mmo-bots",
  "mmo-protocol",
  "serde",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "web-sys",
 ]
 
 [[package]]

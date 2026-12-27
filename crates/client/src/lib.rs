@@ -344,6 +344,8 @@ pub fn main() {
     }
     #[cfg(target_arch = "wasm32")]
     app.add_plugins(web::WebPlugin);
+    #[cfg(feature = "solo")]
+    app.add_plugins(net::SoloPlugin);
     app.run();
 }
 

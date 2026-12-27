@@ -8,6 +8,7 @@
 //!
 //! Voxels are a quarter of a metre; things stand on y = 0, and the planet is toward -z.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -743,15 +744,27 @@ pub fn latched() -> Vec<Cell> {
 /// or taken away.
 pub fn changes(voxels: &BTreeMap<Cell, u8>, links: &[(Cell, Cell)]) -> (Voxels, Links) {
     let (built, linked) = plan();
-    let taken = built.keys().filter(|at| !voxels.contains_key(*at));
-    let set = voxels.iter().filter(|(at, v)| built.get(*at) != Some(*v));
-    (
-        taken
-            .map(|at| (*at, 0))
-            .chain(set.map(|(at, v)| (*at, *v)))
-            .collect(),
-        toggled(linked, links),
-    )
+    // Side by side, both being in order: looking each voxel up took a tenth of a second.
+    let mut set = Voxels::new();
+    let (mut before, mut now) = (built.iter().peekable(), voxels.iter().peekable());
+    loop {
+        let order = match (before.peek(), now.peek()) {
+            (Some((a, _)), Some((b, _))) => a.cmp(b),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => break,
+        };
+        let old = before.next_if(|_| order.is_le());
+        let new = now.next_if(|_| order.is_ge());
+        match (old, new) {
+            (Some((at, _)), None) => set.push((*at, 0)),
+            (old, Some((at, voxel))) if old.map(|(_, v)| v) != Some(voxel) => {
+                set.push((*at, *voxel));
+            }
+            _ => {}
+        }
+    }
+    (set, toggled(linked, links))
 }
 
 /// The platform as it is, from those changes.

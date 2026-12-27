@@ -4,14 +4,14 @@
 **Kind of project:** HTML
 **Release status:** In development
 **Pricing:** No payments (or "$0 or donate")
-**Short description:** Build, fly and explore our real solar system together. / Construis, vole et explore notre vrai système solaire à plusieurs.
+**Short description:** Build, fly and explore our real solar system, alone or together. / Construis, vole et explore notre vrai système solaire, seul ou à plusieurs.
 **Genre:** Simulation
-**Tags:** space, voxel, sandbox, mmo, multiplayer, exploration, building, sci-fi, open-world, rust
+**Tags:** space, voxel, sandbox, mmo, singleplayer, multiplayer, exploration, building, sci-fi, open-world, rust
 **Languages:** English, French
 **Inputs:** Keyboard, Mouse, Touchscreen
 **Multiplayer:** Server-based networked multiplayer
 **AI disclosure:** Yes, code
-**Uploads:** on the `web` file, tick "This file will be played in the browser"
+**Uploads:** on the `web` file, tick "This file will be played in the browser". It is the game played alone, without a server; the downloads play online
 **Embed:** Click to launch in fullscreen, Mobile friendly (Landscape)
 
 ## Description
@@ -21,12 +21,12 @@
 *Version française plus bas.*
 
 - **Real scale.** The planets are at their real distances, under the real catalogued stars. Ultra-boost takes you close to the speed of light.
-- **Build with voxels.** Switch to the Compass, place and remove blocks, make your own ship. The server keeps it all, for everyone.
+- **Build with voxels.** Switch to the Compass, place and remove blocks, make your own ship. It all stays where you put it.
 - **Blocks that do things.** Switches, doors, lasers and logic blocks link together, up to a working 8-bit computer.
 - **Wonders to find.** Sleeping Leviathans, a graveyard of titans, a tree in a globe of glass...
-- **One galaxy.** Every connected player shares it.
+- **Alone or together.** Here in the page, the galaxy is yours, with bots for company. In the download, every connected player shares one.
 
-Play in the browser, or download it for Windows, Linux and Android. Pick a name and board.
+**In the browser, you play alone**, and your galaxy is kept in this browser. **The downloads for Windows, Linux and Android play online**, in the galaxy everyone shares. Pick a name and board. The two galaxies are apart: what you build in one is not in the other.
 
 **Controls:** W A S D to walk, mouse to look, E to use, B to build, J for the journal, Tab for the navigation. Hold Alt to free the mouse, then right click anything to head there. On a phone, two thumbs are enough.
 
@@ -37,12 +37,12 @@ Play in the browser, or download it for Windows, Linux and Android. Pick a name 
 **Un MMO spatial dans notre vrai système solaire.** En 2144, tu es l'un des explorateurs qui quittent Éternelle Rencontre, la station géante au point de Lagrange L2, pour chercher une issue au Big Rip.
 
 - **À l'échelle réelle.** Les planètes sont à leurs vraies distances, sous les vraies étoiles des catalogues. L'ultra-boost t'emmène près de la vitesse de la lumière.
-- **Construis en voxels.** Passe en Compas, pose et retire des blocs, fabrique ton vaisseau. Le serveur garde tout, pour tout le monde.
+- **Construis en voxels.** Passe en Compas, pose et retire des blocs, fabrique ton vaisseau. Tout reste là où tu l'as mis.
 - **Des blocs qui agissent.** Interrupteurs, portes, lasers et blocs logiques se relient, jusqu'à un ordinateur 8 bits qui fonctionne.
 - **Des merveilles à trouver.** Des Léviathans endormis, un cimetière de titans, un arbre dans un globe de verre...
-- **Une seule galaxie.** Tous les joueurs connectés la partagent.
+- **Seul ou à plusieurs.** Ici, dans la page, la galaxie est à toi, avec des bots pour compagnie. Dans la version à télécharger, tous les joueurs connectés partagent la même.
 
-Joue dans le navigateur, ou télécharge le jeu pour Windows, Linux et Android. Choisis un nom et embarque.
+**Dans le navigateur, tu joues seul**, et ta galaxie est gardée dans ce navigateur. **Les versions à télécharger, pour Windows, Linux et Android, se jouent en ligne**, dans la galaxie que tout le monde partage. Choisis un nom et embarque. Les deux galaxies sont séparées : ce que tu construis dans l'une n'est pas dans l'autre.
 
 **Commandes :** Z Q S D pour marcher, la souris pour regarder, E pour utiliser, B pour construire, J pour le journal, Tab pour la navigation. Maintiens Alt pour libérer la souris, puis fais un clic droit sur n'importe quoi pour t'y diriger. Sur téléphone, deux pouces suffisent.
 

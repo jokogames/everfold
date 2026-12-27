@@ -6,15 +6,14 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use mmo_protocol::nav::{self, Anchor, Frame, Leg, Nav, Site, Warp};
 use mmo_protocol::procgen::Rng;
 use mmo_protocol::rules::{self, distance};
 use mmo_protocol::starter::paint;
-use mmo_protocol::{ClientMessage, Place, ServerMessage, ShipPlace, VoxelEdit, decode, encode};
-use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::{self, Message};
+use mmo_protocol::{ClientMessage, Place, ServerMessage, ShipPlace, VoxelEdit};
 
+use crate::line::Line;
+use crate::line::clock::{self, Instant};
 use crate::{STROLL, TICK, add, heading_of, look, normalize, scale, step_toward, sub, trace};
 
 /// The station's own beacon, where every expedition ends.
@@ -70,9 +69,8 @@ pub fn founding(nav: &Nav) -> Option<Aim> {
 }
 
 /// A bot on an expedition, at the controls of its ship or on foot beside it.
-pub struct Trip<'a, W, R> {
-    pub write: &'a mut W,
-    pub read: &'a mut R,
+pub struct Trip<'a, L> {
+    pub line: &'a mut L,
     pub name: &'a str,
     pub ship: u64,
     pub place: ShipPlace,
@@ -86,17 +84,13 @@ pub struct Trip<'a, W, R> {
     pub beside: Option<u64>,
 }
 
-impl<W, R> Trip<'_, W, R>
-where
-    W: Sink<Message, Error = tungstenite::Error> + Unpin,
-    R: Stream<Item = Result<Message, tungstenite::Error>> + Unpin,
-{
+impl<L: Line> Trip<'_, L> {
     fn now(&self) -> f64 {
         self.universe + self.since.elapsed().as_secs_f64()
     }
 
     async fn say(&mut self, message: ClientMessage) -> Result<()> {
-        Ok(self.write.send(Message::text(encode(&message))).await?)
+        self.line.say(message).await
     }
 
     /// Listens for so long, or until something is heard that `wanted` takes.
@@ -107,15 +101,11 @@ where
     ) -> Result<Option<T>> {
         let until = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
         loop {
-            let Ok(frame) = tokio::time::timeout_at(until, self.read.next()).await else {
+            let Ok(heard) = clock::timeout_at(until, self.line.hear()).await else {
                 return Ok(None);
             };
-            let Message::Text(text) = frame.context("the server is gone")?? else {
-                continue;
-            };
-            if let Ok(message) = decode::<ServerMessage>(&text)
-                && let Some(heard) = wanted(&message)
-            {
+            let message = heard.context("the server is gone")??;
+            if let Some(heard) = wanted(&message) {
                 return Ok(Some(heard));
             }
         }

@@ -3,12 +3,36 @@ name = "mmo-server"
 version.workspace = true
 edition.workspace = true
 
+# The galaxy is a library: the server puts it on the network (`online`), and the game that is
+# played alone, in a page, holds it itself (`solo.rs`).
+[features]
+default = ["online"]
+online = [
+    "dep:tokio-tungstenite",
+    "dep:futures-util",
+    "mmo-bots/online",
+    "tokio/rt-multi-thread",
+    "tokio/net",
+    "tokio/io-util",
+    "tokio/time",
+    "tokio/signal",
+    "tokio/fs",
+]
+
+[[bin]]
+name = "mmo-server"
+required-features = ["online"]
+
 [dependencies]
 anyhow.workspace = true
 mmo-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
-tokio-tungstenite.workspace = true
-futures-util.workspace = true
+tokio = { workspace = true, features = ["macros", "sync"] }
+tokio-tungstenite = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
 mmo-bots.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = ["Storage", "Window"] }

@@ -345,11 +345,16 @@ fn spawn_menu(
                         if status.error { ERROR } else { ACCENT },
                     ),
                 ));
-                root.spawn((label(
-                    &format!("{} {}", t("server:", "serveur :"), server.0),
-                    13.0,
-                    FAINT,
-                ),));
+                let where_to = if cfg!(feature = "solo") {
+                    t(
+                        "Played alone: your game is kept in this browser.",
+                        "Partie en solo, gardée dans ce navigateur.",
+                    )
+                    .to_string()
+                } else {
+                    format!("{} {}", t("server:", "serveur :"), server.0)
+                };
+                root.spawn((label(&where_to, 13.0, FAINT),));
             });
         });
     focus.set(field, FocusCause::Navigated);

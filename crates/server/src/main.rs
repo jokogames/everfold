@@ -13,8 +13,6 @@
 //! Deployed, it listens on the loopback only (`--host 127.0.0.1`), behind Apache, which carries
 //! `wss://<host>/mmo/play/ws` to it (docs/deploy.md).
 
-mod galaxy;
-
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,16 +20,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use mmo_protocol::{
-    ClientMessage, DEFAULT_PORT, PROTOCOL_VERSION, ServerMessage, Welcome, decode, encode,
-    is_valid_name,
-};
+use mmo_protocol::{ClientMessage, DEFAULT_PORT, ServerMessage, decode, encode};
+use mmo_server::aboard::{self, Arrival, To, Told};
+use mmo_server::galaxy::Galaxy;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, broadcast};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-
-use galaxy::{Galaxy, ShipEdit};
 
 /// News from no connection: told to everyone, whoever caused it (presences start at 1).
 const EVERYONE: u64 = 0;
@@ -111,15 +106,7 @@ async fn main() -> Result<()> {
         loop {
             tick.tick().await;
             let mut galaxy = galaxy.lock().await;
-            galaxy.tick_senses();
-            for told in galaxy.tick_logic() {
-                news.send((EVERYONE, told)).ok();
-            }
-            for (ship, place) in galaxy.tick_stops() {
-                news.send((EVERYONE, ServerMessage::ShipPlaced { ship, place }))
-                    .ok();
-            }
-            for told in galaxy.tick_moves() {
+            for told in aboard::tick(&mut galaxy) {
                 news.send((EVERYONE, told)).ok();
             }
         }
@@ -203,17 +190,7 @@ async fn serve(
             name,
             bot,
         } => {
-            let refusal = if protocol != PROTOCOL_VERSION {
-                Some(format!(
-                    "this galaxy speaks protocol {PROTOCOL_VERSION}, the game speaks {protocol}: update the game"
-                ))
-            } else if !is_valid_name(&name) {
-                Some("names are 3 to 24 letters, digits, - or _".to_string())
-            } else if galaxy.lock().await.name_taken(&name, bot) {
-                Some(format!("{name} is someone else's name here: pick another"))
-            } else {
-                None
-            };
+            let refusal = aboard::refusal(&*galaxy.lock().await, protocol, &name, bot);
             if let Some(reason) = refusal {
                 write
                     .send(Message::text(encode(&ServerMessage::Rejected { reason })))
@@ -227,109 +204,66 @@ async fn serve(
 
     // Coming aboard, under the galaxy's lock: what is heard from now on is what happens after
     // the welcome and the list of who is there, so nothing is missed or told twice.
-    let (mut heard, presence, welcome, others) = {
+    let from = address.to_string();
+    let (mut heard, arrival) = {
         let mut galaxy = galaxy.lock().await;
         let heard = news.subscribe();
-        let (welcome, out, told) = galaxy.arrive(&name, bot);
-        let (presence, others) = galaxy.come_aboard(&name, bot);
-        // (Who only looks on comes unseen.)
-        if !galaxy.is_ghost(presence) {
-            news.send((
-                presence,
-                ServerMessage::Joined {
-                    presence,
-                    name: name.clone(),
-                    place: welcome.place,
-                    bot,
-                },
-            ))
-            .ok();
-        }
-        // Their ship out, for the others (it is in their own welcome).
-        if let Some(ship) = out {
-            let ship = Box::new(ship);
-            news.send((presence, ServerMessage::ShipAdded { ship }))
-                .ok();
-        }
-        for message in told {
-            news.send((presence, message)).ok();
-        }
-        // Back at the controls they held.
-        for ship in welcome
-            .ships
-            .iter()
-            .filter(|s| s.pilot.as_deref() == Some(name.as_str()))
-        {
-            println!(
-                "{address}: {name}: back at the controls of ship {}",
-                ship.id
-            );
-            let (ship, pilot) = (ship.id, ship.pilot.clone());
-            news.send((presence, ServerMessage::Piloted { ship, pilot }))
-                .ok();
-        }
-        (heard, presence, welcome, others)
+        let mut arrival = aboard::come(&mut galaxy, &name, bot, &from);
+        tell(&news, arrival.presence, std::mem::take(&mut arrival.told));
+        (heard, arrival)
     };
-    println!(
-        "{address}: {name} comes aboard {}{}",
-        mmo_protocol::sol::STATION_NAME,
-        if welcome.place.is_none() {
-            ", first arrival"
-        } else {
-            ""
-        }
-    );
-    let result = aboard(
-        &mut write, &mut read, &mut heard, welcome, others, presence, bot, &name, address, &galaxy,
-        &news,
+    let presence = arrival.presence;
+    let result = play(
+        &mut write, &mut read, &mut heard, arrival, bot, &name, &from, &galaxy, &news,
     )
     .await;
     // However the connection ended, the others see them go.
     {
         let mut galaxy = galaxy.lock().await;
-        // Whatever ship they piloted, they leave, until they return.
-        for (ship, pilot) in galaxy.let_go(presence, &name) {
-            news.send((EVERYONE, ServerMessage::Piloted { ship, pilot }))
-                .ok();
-        }
-        let ghost = galaxy.is_ghost(presence);
-        let stowed = galaxy.leave(presence);
-        if !ghost {
-            news.send((presence, ServerMessage::Left { presence })).ok();
-        }
-        if let Some(ship) = stowed {
-            news.send((EVERYONE, ServerMessage::ShipRemoved { ship }))
-                .ok();
-        }
-        for told in galaxy.gone(&name) {
-            news.send((EVERYONE, told)).ok();
-        }
+        let told = aboard::go(&mut galaxy, presence, &name);
+        tell(&news, presence, told);
     }
     println!("{address}: {name} disconnected");
     result
 }
 
+/// Passes on what others are to hear, and gives back what is for them alone.
+fn tell(news: &broadcast::Sender<News>, presence: u64, told: Told) -> Vec<ServerMessage> {
+    let mut own = Vec::new();
+    for (to, message) in told {
+        match to {
+            To::Them => own.push(message),
+            To::Others => {
+                news.send((presence, message)).ok();
+            }
+            To::Everyone => {
+                news.send((EVERYONE, message)).ok();
+            }
+        }
+    }
+    own
+}
+
 /// The connection once aboard: what the player says, and what others do, passed on.
 #[allow(clippy::too_many_arguments)]
-async fn aboard(
+async fn play(
     write: &mut (impl SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin),
     read: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin),
     heard: &mut broadcast::Receiver<News>,
-    welcome: Welcome,
-    others: Vec<ServerMessage>,
-    presence: u64,
+    arrival: Arrival,
     bot: bool,
     name: &str,
-    address: SocketAddr,
+    from: &str,
     galaxy: &Mutex<Galaxy>,
     news: &broadcast::Sender<News>,
 ) -> Result<()> {
+    let presence = arrival.presence;
     write
         .send(Message::text(encode(&ServerMessage::Welcome(Box::new(
-            welcome,
+            arrival.welcome,
         )))))
         .await?;
-    for message in others {
+    for message in arrival.others {
         write.send(Message::text(encode(&message))).await?;
     }
 
@@ -340,12 +274,7 @@ async fn aboard(
                 match message {
                     // The bots do not look at how others move, nor at what they lay: with many of
                     // them, that is most of what there is to say.
-                    Ok((
-                        _,
-                        ServerMessage::Walked { .. }
-                        | ServerMessage::ShipMoved { .. }
-                        | ServerMessage::Edited { .. },
-                    )) if bot => {}
+                    Ok((_, message)) if bot && !aboard::told_to_bots(&message) => {}
                     Ok((from, message)) if from != presence => {
                         write.send(Message::text(encode(&message))).await?;
                     }
@@ -363,283 +292,19 @@ async fn aboard(
             Ok(Message::Close(_)) | Err(_) => break,
             Ok(_) => continue,
         };
-        let message = decode::<ClientMessage>(&text);
-        if let Ok(asked) = &message
-            && !galaxy.lock().await.allows(name, asked)
-        {
-            continue;
-        }
-        match message {
-            Ok(ClientMessage::Moved { place }) => {
+        let own = match decode::<ClientMessage>(&text) {
+            Ok(message) => {
                 let mut galaxy = galaxy.lock().await;
-                if galaxy.moved(presence, name, place) {
-                    news.send((presence, ServerMessage::Walked { presence, place }))
-                        .ok();
-                } else if std::env::var_os("MMO_TRACE").is_some() {
-                    println!("{address}: {name}: move refused {place:?}");
-                }
+                let told = aboard::hear(&mut galaxy, presence, name, bot, from, message);
+                tell(news, presence, told)
             }
-            Ok(ClientMessage::Lift { to }) => {
-                let place = galaxy.lock().await.lift(presence, name, to);
-                if let Some(place) = place {
-                    news.send((presence, ServerMessage::Walked { presence, place }))
-                        .ok();
-                    write
-                        .send(Message::text(encode(&ServerMessage::Lifted { place })))
-                        .await?;
-                }
+            Err(error) => {
+                println!("{from}: unreadable message: {error}");
+                continue;
             }
-            Ok(ClientMessage::QuestDone { quest }) => {
-                println!("{address}: {name} completed quest {quest}");
-                galaxy.lock().await.quest_done(name, &quest);
-            }
-            Ok(ClientMessage::Edit { edit }) if edit.ship.is_none() => {
-                let outcome = galaxy.lock().await.edit_as(name, edit);
-                match outcome {
-                    Ok(()) => {
-                        news.send((presence, ServerMessage::Edited { edit })).ok();
-                    }
-                    // Not paid for: as it was, for them.
-                    Err(Some(edit)) => {
-                        write
-                            .send(Message::text(encode(&ServerMessage::Edited { edit })))
-                            .await?;
-                    }
-                    Err(None) => {}
-                }
-            }
-            Ok(ClientMessage::Edit { edit }) => {
-                let outcome = galaxy.lock().await.edit_ship_as(name, edit);
-                match (outcome, edit.ship) {
-                    (Ok(ShipEdit::Taken), _) => {
-                        news.send((presence, ServerMessage::Edited { edit })).ok();
-                    }
-                    (Err(Some(edit)), _) => {
-                        write
-                            .send(Message::text(encode(&ServerMessage::Edited { edit })))
-                            .await?;
-                    }
-                    (Ok(ShipEdit::Removed), Some(ship)) => {
-                        println!("{address}: {name} took ship {ship} apart");
-                        news.send((EVERYONE, ServerMessage::ShipRemoved { ship }))
-                            .ok();
-                    }
-                    _ => {}
-                }
-            }
-            Ok(ClientMessage::NewShip { place, drone }) => {
-                let mut galaxy = galaxy.lock().await;
-                let id = if drone {
-                    galaxy.new_drone_as(name, place)
-                } else {
-                    galaxy.new_ship(name, place)
-                };
-                if let Some(ship) = id.and_then(|id| galaxy.ship(id)) {
-                    println!("{address}: {name} starts {} (ship {})", ship.name, ship.id);
-                    let ship = Box::new(ship);
-                    news.send((EVERYONE, ServerMessage::ShipAdded { ship }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Redraw { design }) => {
-                let mut galaxy = galaxy.lock().await;
-                let id = galaxy.redraw(presence, name, design);
-                if let Some(ship) = id.and_then(|id| galaxy.ship(id)) {
-                    let ship = Box::new(ship);
-                    news.send((EVERYONE, ServerMessage::Redrawn { ship })).ok();
-                }
-            }
-            Ok(ClientMessage::Rebuild { design }) => {
-                let mut galaxy = galaxy.lock().await;
-                let id = galaxy.rebuild(presence, name, design);
-                if let Some(ship) = id.and_then(|id| galaxy.ship(id)) {
-                    println!("{address}: {name} has {} made anew", ship.name);
-                    let ship = Box::new(ship);
-                    news.send((EVERYONE, ServerMessage::Redrawn { ship })).ok();
-                }
-            }
-            Ok(ClientMessage::Found { frame, voxel }) => {
-                let mut galaxy = galaxy.lock().await;
-                let id = galaxy.found_as(presence, name, frame, voxel);
-                if let Some(base) = id.and_then(|id| galaxy.ship(id)) {
-                    println!("{address}: {name} starts {} ({:?})", base.name, frame);
-                    let ship = Box::new(base);
-                    news.send((EVERYONE, ServerMessage::ShipAdded { ship }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Pilot { ship: None })
-                if !galaxy.lock().await.may_leave_controls(name) => {}
-            Ok(ClientMessage::Pilot { ship }) => {
-                for (ship, pilot) in galaxy.lock().await.pilot(presence, name, ship) {
-                    news.send((EVERYONE, ServerMessage::Piloted { ship, pilot }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::ShipMoved { ship, place }) => {
-                if galaxy.lock().await.ship_moved(name, ship, place) {
-                    news.send((presence, ServerMessage::ShipMoved { ship, place }))
-                        .ok();
-                } else if std::env::var_os("MMO_TRACE").is_some() {
-                    println!("{address}: {name}: ship move refused {place:?}");
-                }
-            }
-            Ok(ClientMessage::Mine { ship }) => {
-                let mined = galaxy.lock().await.mine(name, ship);
-                if let Some((ore, mining)) = mined {
-                    news.send((EVERYONE, ServerMessage::Hold { ship, ore, mining }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Unload { ship }) => {
-                let account = galaxy.lock().await.unload(name, ship);
-                if let Some(ore) = account {
-                    news.send((
-                        EVERYONE,
-                        ServerMessage::Hold {
-                            ship,
-                            ore: 0,
-                            mining: false,
-                        },
-                    ))
-                    .ok();
-                    write
-                        .send(Message::text(encode(&ServerMessage::Account { ore })))
-                        .await?;
-                }
-            }
-            Ok(ClientMessage::Warp { ship, to }) => {
-                let warp = galaxy.lock().await.warp(name, ship, to);
-                match warp {
-                    Some(warp) => {
-                        println!(
-                            "{address}: {name}: ship {ship} warps to beacon {to} ({:.0} s)",
-                            warp.duration
-                        );
-                        news.send((EVERYONE, ServerMessage::ShipWarped { ship, warp }))
-                            .ok();
-                    }
-                    None if std::env::var_os("MMO_TRACE").is_some() => {
-                        println!("{address}: {name}: warp to {to} refused");
-                    }
-                    None => {}
-                }
-            }
-            Ok(ClientMessage::Stop { ship }) => {
-                let slowing = galaxy.lock().await.stop(name, ship);
-                if let Some(warp) = slowing {
-                    println!("{address}: {name}: ship {ship} stops on the way");
-                    news.send((EVERYONE, ServerMessage::ShipWarped { ship, warp }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Jump { ship }) => {
-                let out = galaxy.lock().await.jump(name, ship);
-                if let Some(place) = out {
-                    println!("{address}: {name}: ship {ship} through the portal");
-                    news.send((EVERYONE, ServerMessage::ShipPlaced { ship, place }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Leap { ship, to }) => {
-                let out = galaxy.lock().await.leap(name, ship, to);
-                if let Some(place) = out {
-                    println!("{address}: {name}: ship {ship} leaps to beacon {to}");
-                    news.send((EVERYONE, ServerMessage::ShipPlaced { ship, place }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Land {
-                ship,
-                body,
-                base,
-                spot,
-            }) => {
-                if let Some(warp) = galaxy.lock().await.land(name, ship, body, base, spot) {
-                    println!("{address}: {name}: ship {ship} lands at beacon {body}");
-                    news.send((EVERYONE, ServerMessage::ShipWarped { ship, warp }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Climb { ship }) => {
-                if let Some(warp) = galaxy.lock().await.climb(name, ship) {
-                    println!("{address}: {name}: ship {ship} climbs back to space");
-                    news.send((EVERYONE, ServerMessage::ShipWarped { ship, warp }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Bookmark { beacon, kept }) => {
-                galaxy.lock().await.bookmark(name, beacon, kept);
-            }
-            Ok(ClientMessage::Link { ship, from, to }) => {
-                let made = galaxy.lock().await.link(presence, ship, from, to);
-                if let Some(made) = made {
-                    let told = ServerMessage::Linked {
-                        ship,
-                        from,
-                        to,
-                        made,
-                    };
-                    news.send((EVERYONE, told)).ok();
-                }
-            }
-            Ok(ClientMessage::Press { ship, at }) => {
-                galaxy.lock().await.press(presence, ship, at);
-            }
-            Ok(ClientMessage::Gather { cave, at }) => {
-                let gathered = galaxy.lock().await.gather(presence, cave, at);
-                if let Some((ore, account, by)) = gathered {
-                    news.send((EVERYONE, ServerMessage::Gathered { cave, at, by, ore }))
-                        .ok();
-                    write
-                        .send(Message::text(encode(&ServerMessage::Account {
-                            ore: account,
-                        })))
-                        .await?;
-                }
-            }
-            Ok(ClientMessage::Mode { mode }) => {
-                let told = galaxy.lock().await.set_mode(name, mode);
-                for message in told.into_iter().flatten() {
-                    // (They know where they are themselves, on this connection as on another.)
-                    news.send((presence, message)).ok();
-                }
-                let mode = galaxy.lock().await.mode(name);
-                println!("{address}: {name} plays in {}", mode.name(false));
-                write
-                    .send(Message::text(encode(&ServerMessage::Mode { mode })))
-                    .await?;
-            }
-            Ok(ClientMessage::IgnoreQuests { ignored }) => {
-                galaxy.lock().await.ignore_quests(name, ignored);
-            }
-            Ok(ClientMessage::Deal { deal }) => {
-                let outcome = galaxy.lock().await.deal(presence, name, deal);
-                if let Some((market, sold)) = outcome {
-                    write.send(Message::text(encode(&market))).await?;
-                    if let Some(sold) = sold {
-                        news.send((EVERYONE, sold)).ok();
-                    }
-                }
-            }
-            Ok(ClientMessage::Sow { frame }) => {
-                let mut galaxy = galaxy.lock().await;
-                let id = galaxy.sow(presence, name, frame);
-                if let Some(tree) = id.and_then(|id| galaxy.ship(id)) {
-                    println!("{address}: {name} sows a tree ({frame:?})");
-                    let ship = Box::new(tree);
-                    news.send((EVERYONE, ServerMessage::ShipAdded { ship }))
-                        .ok();
-                }
-            }
-            Ok(ClientMessage::Hello { .. }) => {}
-            Err(error) => println!("{address}: unreadable message: {error}"),
-        }
-        if !bot {
-            let told = galaxy.lock().await.take_told(name);
-            for message in told {
-                write.send(Message::text(encode(&message))).await?;
-            }
+        };
+        for message in own {
+            write.send(Message::text(encode(&message))).await?;
         }
     }
     Ok(())
@@ -648,7 +313,7 @@ async fn aboard(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mmo_protocol::Place;
+    use mmo_protocol::{PROTOCOL_VERSION, Place};
 
     type Client = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 

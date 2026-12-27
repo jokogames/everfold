@@ -20,6 +20,7 @@
 #   --online        the game alone, on the jokogames.com server
 #   --clients N     N windows of the game at once
 #   --web           the browser version, served on http://localhost:8000/
+#   --solo          with --web: the game played alone, without a server, as on itch.io
 #   --no-open       with --web: do not open the browser
 #   --jobs N        build and test with N jobs at most, to spare the machine
 #   --help          this text
@@ -39,6 +40,7 @@ server_only=false
 online=false
 clients=1
 web=false
+solo=false
 open=true
 jobs=
 rest=()
@@ -59,6 +61,7 @@ while (($#)); do
         --online) online=true ;;
         --clients) number "$@"; clients=$2; shift ;;
         --web) web=true ;;
+        --solo) web=true; solo=true ;;
         --no-open) open=false ;;
         --jobs) number "$@"; jobs=$2; shift ;;
         -h | --help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$(basename "${BASH_SOURCE[0]}")"; exit 0 ;;
@@ -130,22 +133,28 @@ if $web; then
     web_dir=debug
     if $release; then web_profile=web; web_dir=web; fi
     site=target/run-web
+    solo_arg=()
+    if $solo; then site=target/run-web-solo; solo_arg=(--features solo); fi
     if ! $skip_build; then
         # wasm-bindgen must be the exact version of the crate.
         version=$(grep -A1 '^name = "wasm-bindgen"' Cargo.lock | sed -n 's/^version = "\([^"]*\)".*/\1/p')
         installed=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)
         [[ "$installed" == "$version" ]] ||
             die "wasm-bindgen $version is needed: cargo install wasm-bindgen-cli --version $version --locked"
-        run_cargo build --profile "$web_profile" --target wasm32-unknown-unknown -p mmo-client
-        rm -rf "$site"
-        mkdir -p "$site"
-        cp -r crates/client/web/. "$site/"
-        # The site's shared script only exists on jokogames.com.
-        sed 's|"/shared/|"https://jokogames.com/shared/|g' crates/client/web/index.html >"$site/index.html"
-        wasm-bindgen --target web --no-typescript --out-dir "$site" --out-name mmo-client \
-            "target/wasm32-unknown-unknown/$web_dir/mmo-client.wasm"
+        run_cargo build --profile "$web_profile" --target wasm32-unknown-unknown -p mmo-client ${solo_arg[@]+"${solo_arg[@]}"}
+        if $solo; then
+            bash deploy/web-solo.sh mmo-client crates/client/web "target/wasm32-unknown-unknown/$web_dir/mmo-client.wasm" "$site"
+        else
+            rm -rf "$site"
+            mkdir -p "$site"
+            cp -r crates/client/web/. "$site/"
+            # The site's shared script only exists on jokogames.com.
+            sed 's|"/shared/|"https://jokogames.com/shared/|g' crates/client/web/index.html >"$site/index.html"
+            wasm-bindgen --target web --no-typescript --out-dir "$site" --out-name mmo-client \
+                "target/wasm32-unknown-unknown/$web_dir/mmo-client.wasm"
+        fi
     fi
-    if ! $skip_build && ! $online; then
+    if ! $skip_build && ! $online && ! $solo; then
         run_cargo build ${release_arg[@]+"${release_arg[@]}"} --workspace
     fi
     if $build_only; then exit 0; fi
@@ -154,7 +163,13 @@ if $web; then
     python=$(command -v python3 || command -v python) || die 'Python is needed to serve the page'
 
     url='http://localhost:8000/?server=ws://127.0.0.1:7777/ws'
-    if $online; then url='http://localhost:8000/?server=wss://jokogames.com/mmo/play/ws'; else start_server; fi
+    if $solo; then
+        url='http://localhost:8000/'
+    elif $online; then
+        url='http://localhost:8000/?server=wss://jokogames.com/mmo/play/ws'
+    else
+        start_server
+    fi
     "$python" -m http.server 8000 --bind 127.0.0.1 --directory "$site" &
     pages=$!
     started+=("$pages")

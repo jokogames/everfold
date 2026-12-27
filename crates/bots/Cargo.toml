@@ -3,10 +3,20 @@ name = "mmo-bots"
 version.workspace = true
 edition.workspace = true
 
+# `online`: the bots come to a server over its WebSocket. Without it they live in the same program
+# as the galaxy, in the game played alone (`line.rs`).
+[features]
+default = ["online"]
+online = ["dep:tokio-tungstenite", "dep:futures-util", "tokio/rt", "tokio/net", "tokio/time"]
+
 [dependencies]
 anyhow.workspace = true
 mmo-protocol.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
-tokio-tungstenite.workspace = true
-futures-util.workspace = true
+tokio = { workspace = true, features = ["macros", "sync"] }
+tokio-tungstenite = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+
+# A browser has no clock of the standard library's.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1.1"

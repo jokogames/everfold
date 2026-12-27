@@ -16,20 +16,20 @@
 //! They are not the game's characters (NPCs, to come): those will be the world's own people.
 
 pub mod explore;
+pub mod line;
 pub mod work;
 
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use futures_util::{SinkExt, StreamExt};
 use mmo_protocol::deck::{self, deck};
 use mmo_protocol::nav::Nav;
 use mmo_protocol::procgen::Rng;
 use mmo_protocol::rules::{self, distance};
-use mmo_protocol::{
-    ClientMessage, PROTOCOL_VERSION, Place, Quat, ServerMessage, ShipPlace, decode, encode,
-};
-use tokio_tungstenite::tungstenite::Message;
+use mmo_protocol::{ClientMessage, PROTOCOL_VERSION, Place, Quat, ServerMessage, ShipPlace};
+
+use line::clock::{self, Instant};
+use line::{Door, Line};
 
 /// Bots' names: the stars of the sky.
 const NAMES: [&str; 40] = [
@@ -109,31 +109,37 @@ const ACCELERATION: f32 = rules::BOOST_ACCELERATION;
 
 /// `count` bots playing on the server at `url` (`ws://host:port/ws`), forever. They come in one by
 /// one over the first minute, so their trips are spread out.
+#[cfg(feature = "online")]
 pub async fn fleet(url: String, count: usize) {
     for index in 0..count {
-        let url = url.clone();
-        tokio::spawn(async move {
-            let mut rng = Rng::new(0xB07 ^ (index as u64 * 7919));
-            let first = rng.range(0.0, 60.0);
-            tokio::time::sleep(Duration::from_secs_f32(first)).await;
-            let (mut index, mut name) = (index, name(index));
-            loop {
-                match play(&url, &name, &mut rng).await {
-                    Ok(()) => {}
-                    Err(error) => {
-                        println!("{name}: {error:#}");
-                        if error.is::<Refused>() {
-                            // A player has that name: another one, no other bot's.
-                            index += count;
-                            name = self::name(index);
-                        }
-                    }
-                }
-                // Away a while, then back.
-                tokio::time::sleep(Duration::from_secs_f32(rng.range(15.0, 70.0))).await;
-            }
-        });
+        tokio::spawn(live(line::Url(url.clone()), index, count));
     }
+}
+
+/// A bot, coming and going forever.
+async fn live(door: impl Door, index: usize, count: usize) {
+    let mut rng = Rng::new(0xB07 ^ (index as u64 * 7919));
+    pause(rng.range(0.0, 60.0)).await;
+    let (mut index, mut name) = (index, name(index));
+    loop {
+        match play(&door, &name, &mut rng).await {
+            Ok(()) => {}
+            Err(error) => {
+                println!("{name}: {error:#}");
+                if error.is::<Refused>() {
+                    // A player has that name: another one, no other bot's.
+                    index += count;
+                    name = self::name(index);
+                }
+            }
+        }
+        // Away a while, then back.
+        pause(rng.range(15.0, 70.0)).await;
+    }
+}
+
+async fn pause(seconds: f32) {
+    clock::sleep_until(Instant::now() + Duration::from_secs_f32(seconds)).await;
 }
 
 /// The server would not have a bot of that name.
@@ -195,36 +201,26 @@ fn trace(name: &str, what: impl std::fmt::Display) {
 }
 
 /// One session: connect, play a few trips, go.
-async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
-    let (socket, _) = tokio_tungstenite::connect_async_with_config(
-        url,
-        Some(
-            tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
-                .read_buffer_size(4096),
-        ),
-        false,
-    )
-    .await
-    .with_context(|| format!("connecting to {url}"))?;
-    let (mut write, mut read) = socket.split();
+async fn play(door: &impl Door, name: &str, rng: &mut Rng) -> Result<()> {
+    let mut line = door.open().await?;
     let hello = ClientMessage::Hello {
         protocol: PROTOCOL_VERSION,
         name: name.to_string(),
         bot: true,
     };
-    write.send(Message::text(encode(&hello))).await?;
+    line.say(hello).await?;
 
     let welcome = loop {
-        let frame = tokio::time::timeout(Duration::from_secs(10), read.next())
+        let until = Instant::now() + Duration::from_secs(10);
+        let heard = clock::timeout_at(until, line.hear())
             .await
+            .ok()
             .context("no welcome in time")?
             .context("closed before the welcome")??;
-        if let Message::Text(text) = frame {
-            match decode::<ServerMessage>(&text)? {
-                ServerMessage::Welcome(welcome) => break welcome,
-                ServerMessage::Rejected { reason } => return Err(Refused(reason).into()),
-                _ => {}
-            }
+        match heard {
+            ServerMessage::Welcome(welcome) => break welcome,
+            ServerMessage::Rejected { reason } => return Err(Refused(reason).into()),
+            _ => {}
         }
     };
     let Some(ship) = welcome.ships.iter().find(|s| s.starter && s.owner == name) else {
@@ -237,7 +233,7 @@ async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
     // (One for all the bots: it is big.)
     static NAV: std::sync::OnceLock<Nav> = std::sync::OnceLock::new();
     let nav = NAV.get_or_init(Nav::new);
-    let (joined, universe) = (tokio::time::Instant::now(), welcome.universe_time);
+    let (joined, universe) = (Instant::now(), welcome.universe_time);
     // The bases there are: its own, and all the bots'.
     let bases = || welcome.ships.iter().filter(|s| s.base);
     let bases = (
@@ -276,18 +272,16 @@ async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
     let mut boosting = false;
     let mut since_report = 0.0f32;
     let mut since_mine = 0.0f32;
-    let mut ticker = tokio::time::interval(TICK);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut last = tokio::time::Instant::now();
+    let mut last = Instant::now();
+    let mut next = last;
 
     loop {
         let mut said = Vec::new();
         tokio::select! {
-            frame = read.next() => {
-                let Some(frame) = frame else { return Ok(()) };
-                let Message::Text(text) = frame? else { continue };
-                match decode::<ServerMessage>(&text) {
-                    Ok(ServerMessage::Piloted { ship, pilot }) if ship == ship_id => {
+            heard = line.hear() => {
+                let Some(heard) = heard else { return Ok(()) };
+                match heard? {
+                    ServerMessage::Piloted { ship, pilot } if ship == ship_id => {
                         if let Doing::Boarding { .. } = doing {
                             if pilot.as_deref() == Some(name) {
                                 trace(name, "at the controls, taking off");
@@ -298,19 +292,19 @@ async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
                             }
                         }
                     }
-                    Ok(ServerMessage::Hold { ship, ore, .. }) if ship == ship_id => hold = ore,
-                    Ok(ServerMessage::Account { ore }) => trace(name, format!("unloaded, {ore} ore all told")),
-                    Ok(ServerMessage::ShipRemoved { ship }) if ship == ship_id => {
+                    ServerMessage::Hold { ship, ore, .. } if ship == ship_id => hold = ore,
+                    ServerMessage::Account { ore } => trace(name, format!("unloaded, {ore} ore all told")),
+                    ServerMessage::ShipRemoved { ship } if ship == ship_id => {
                         bail!("its ship is gone");
                     }
-                    Ok(_) => {}
-                    Err(error) => println!("{name}: unreadable message: {error}"),
+                    _ => {}
                 }
                 continue;
             }
-            _ = ticker.tick() => {}
+            () = clock::sleep_until(next) => {}
         }
-        let now = tokio::time::Instant::now();
+        let now = Instant::now();
+        next = now + TICK;
         let dt = (now - last).as_secs_f32().min(0.5);
         last = now;
         clock += dt;
@@ -349,8 +343,8 @@ async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
                         };
                     } else {
                         trace(name, "going");
-                        send_all(&mut write, said).await?;
-                        write.send(Message::Close(None)).await.ok();
+                        send_all(&mut line, said).await?;
+                        line.hang_up().await;
                         return Ok(());
                     }
                 }
@@ -410,8 +404,7 @@ async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
                             AtEnd::Explore(aim) => {
                                 trace(name, format!("exploring: {aim:?}"));
                                 let mut trip = explore::Trip {
-                                    write: &mut write,
-                                    read: &mut read,
+                                    line: &mut line,
                                     name,
                                     ship: ship_id,
                                     place: ship_place,
@@ -425,7 +418,7 @@ async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
                                 trace(name, "back from its expedition");
                                 ship_place = trip.place;
                                 boost = rules::Boost::default();
-                                last = tokio::time::Instant::now();
+                                last = Instant::now();
                                 way_home(pad)
                             }
                             AtEnd::Land => {
@@ -497,7 +490,7 @@ async fn play(url: &str, name: &str, rng: &mut Rng) -> Result<()> {
                 });
             }
         }
-        send_all(&mut write, said).await?;
+        send_all(&mut line, said).await?;
     }
 }
 
@@ -553,12 +546,9 @@ fn way_home(pad: [f32; 3]) -> Doing {
     }
 }
 
-async fn send_all(
-    write: &mut (impl SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin),
-    said: Vec<ClientMessage>,
-) -> Result<()> {
+async fn send_all(line: &mut impl Line, said: Vec<ClientMessage>) -> Result<()> {
     for message in said {
-        write.send(Message::text(encode(&message))).await?;
+        line.say(message).await?;
     }
     Ok(())
 }

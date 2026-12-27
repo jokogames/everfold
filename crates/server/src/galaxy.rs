@@ -4,9 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use mmo_protocol::caves::{self, Ore};
 use mmo_protocol::logic::{self, Circuit};
 use mmo_protocol::market::{self, Good, Lot};
@@ -23,6 +22,8 @@ use mmo_protocol::{
 };
 use mmo_protocol::{city, deck, laser};
 use serde::{Deserialize, Serialize};
+
+use crate::files;
 
 mod lives;
 mod platform;
@@ -304,19 +305,24 @@ pub struct Galaxy {
     dirty: bool,
 }
 
+/// Seconds since 1970.
+#[cfg(not(target_arch = "wasm32"))]
 fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn now() -> f64 {
+    js_sys::Date::now() / 1000.0
+}
+
 impl Galaxy {
     pub fn load_or_create(data: &Path, id: &str, seed: u64) -> Result<Self> {
-        std::fs::create_dir_all(data).with_context(|| format!("creating {}", data.display()))?;
         let path = data.join(format!("{id}.json"));
-        if path.exists() {
-            let text = std::fs::read_to_string(&path)?;
+        if let Some(text) = files::read(&path)? {
             match serde_json::from_str::<Saved>(&text) {
                 Ok(mut saved) if saved.format == FORMAT => {
                     let replanned = saved.plan != deck::PLAN;
@@ -324,7 +330,7 @@ impl Galaxy {
                         // The station was rebuilt: where people stood and what they changed of it
                         // would be in its new walls. The file as it was is kept aside.
                         let aside = path.with_extension(format!("plan-{}.json", saved.plan));
-                        std::fs::copy(&path, &aside)?;
+                        files::copy(&path, &aside, false)?;
                         println!(
                             "the station was rebuilt: everyone starts again at the hangar's entrance, \
                              {} changed voxel(s) set aside in {}",
@@ -440,7 +446,7 @@ impl Galaxy {
                 }
                 _ => {
                     let aside = path.with_extension(format!("old-{}.json", now() as u64));
-                    std::fs::rename(&path, &aside)?;
+                    files::rename(&path, &aside)?;
                     println!(
                         "{} is from an older version: set aside as {}, the galaxy starts over",
                         path.display(),
@@ -1930,10 +1936,7 @@ impl Galaxy {
                 .map(|(cave, cells)| (*cave, cells.iter().copied().collect()))
                 .collect(),
         };
-        // Written aside, then moved over the old file: a crash mid-write loses nothing.
-        let temporary = self.path.with_extension("json.tmp");
-        std::fs::write(&temporary, serde_json::to_string_pretty(&saved)?)?;
-        std::fs::rename(&temporary, &self.path)?;
+        files::write(&self.path, &files::json(&saved)?)?;
         self.dirty = false;
         Ok(())
     }

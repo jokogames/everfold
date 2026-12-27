@@ -17,4 +17,6 @@ This builds in release, starts a local galaxy server and opens the game. `-Debug
 Landing page: https://jokogames.com/mmo/, the game in the browser at
 https://jokogames.com/mmo/play/
 
+`-Web -Solo` (`--web --solo`) plays it alone in the browser, without a server: what itch.io gets.
+
 See [docs/](docs/README.md).

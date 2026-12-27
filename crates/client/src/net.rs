@@ -3,10 +3,13 @@
 //! the page's own `WebSocket` calls back into a queue. Either way no frame ever waits on the
 //! network.
 //!
+//! Played alone (`--features solo`), the game holds the galaxy itself: see `solo.rs`.
+//!
 //! The address is a `ws://` or `wss://` URL, or `host:port` (taken as `ws://host:port/ws`).
 
+#[cfg(not(feature = "solo"))]
 use bevy::prelude::*;
-use mmo_protocol::{ClientMessage, PROTOCOL_VERSION, ServerMessage};
+use mmo_protocol::ServerMessage;
 
 pub enum NetEvent {
     Message(ServerMessage),
@@ -15,6 +18,7 @@ pub enum NetEvent {
 }
 
 /// The server's WebSocket URL, from what the player or the page gave.
+#[cfg(not(feature = "solo"))]
 pub fn url_of(address: &str) -> String {
     if address.starts_with("ws://") || address.starts_with("wss://") {
         address.to_string()
@@ -23,20 +27,26 @@ pub fn url_of(address: &str) -> String {
     }
 }
 
+#[cfg(not(feature = "solo"))]
 fn hello(name: &str) -> String {
-    mmo_protocol::encode(&ClientMessage::Hello {
-        protocol: PROTOCOL_VERSION,
+    mmo_protocol::encode(&mmo_protocol::ClientMessage::Hello {
+        protocol: mmo_protocol::PROTOCOL_VERSION,
         name: name.to_string(),
         bot: false,
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "solo")))]
 pub use native::Connection;
-#[cfg(target_arch = "wasm32")]
+#[cfg(feature = "solo")]
+pub use solo::{Connection, SoloPlugin};
+#[cfg(all(target_arch = "wasm32", not(feature = "solo")))]
 pub use web::Connection;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "solo")]
+mod solo;
+
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "solo")))]
 mod native {
     use std::net::TcpStream;
     use std::sync::Mutex;
@@ -167,7 +177,7 @@ mod native {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "solo")))]
 mod web {
     use std::cell::RefCell;
     use std::collections::VecDeque;

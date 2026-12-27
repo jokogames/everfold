@@ -3,8 +3,13 @@ name = "mmo-client"
 version.workspace = true
 edition.workspace = true
 
+# `solo`: the game played alone, without a server (`src/net/solo.rs`): the page itch.io shows.
+[features]
+solo = ["dep:mmo-server"]
+
 [dependencies]
 mmo-protocol.workspace = true
+mmo-server = { path = "../server", default-features = false, optional = true }
 serde_json.workspace = true
 # Only the parts of Bevy the game uses: meshes built in code, lit and bloomed, and a UI.
 bevy = { version = "0.19.1", default-features = false, features = [

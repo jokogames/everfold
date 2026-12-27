@@ -254,6 +254,16 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-27: Who only looks on goes anywhere, at once, and makes the server keep nothing: what is
   seen is worked out by their own game, the same for everyone.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
+- 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
+  qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
+  rules run inside the page: `mmo-server` is a library and a binary, its network behind the default
+  feature `online`, and the client's feature `solo` takes the library without it
+  (`crates/server/src/solo.rs`, `crates/client/src/net/solo.rs`). A dozen bots live there through
+  queues instead of sockets (`crates/bots/src/line.rs`), five on a phone. The galaxy is kept in the
+  browser, or the player is told it is not. It only lives when called each frame, so a hidden page is
+  a pause. Code reached from `solo` must stay free of files, threads, `tokio::time` and `std` clocks,
+  and never hold a frame long. CI's "Build web (solo)" makes `mmo-web-solo.zip`
+  (`deploy/web-solo.sh`), which `deploy/itch.sh` sends to itch.io's `web` channel.
 
 ## Status
 

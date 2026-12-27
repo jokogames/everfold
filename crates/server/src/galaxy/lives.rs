@@ -26,8 +26,7 @@ pub(super) fn forget_testers(saved: &mut Saved, path: &Path) -> Result<bool> {
         return Ok(false);
     }
     let aside = path.with_extension("before-testers.json");
-    if !aside.exists() {
-        std::fs::copy(path, &aside)?;
+    if crate::files::copy(path, &aside, true)? {
         println!(
             "Testing, Special and Observer are made anew each time now: what they had is set aside \
              in {}",
