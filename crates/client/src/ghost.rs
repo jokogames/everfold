@@ -103,6 +103,7 @@ impl Ghost {
     }
 
     /// Put there at once, by a capture.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn put(&mut self, host: Frame, at: Vec3) {
         self.host = host;
         self.at = at.as_dvec3();

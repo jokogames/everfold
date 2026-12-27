@@ -152,6 +152,7 @@ impl Default for Counter {
 
 impl Counter {
     /// Opened by a capture, once one is within reach.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn show(&mut self, auctions: bool) -> bool {
         self.auctions = auctions;
         self.open = self.at.is_some();
@@ -1128,7 +1129,8 @@ fn coin_grid(scale: f32, radius: f32) -> Grid {
 fn post_grid(flooded: bool) -> Grid {
     let (mut g, p) = grid(5.0);
     let gold = g.paint([0.62, 0.36, 0.1], Finish::Metal);
-    // Each paint of the hull, and what it is under the lights: well lit, less, hardly.
+    // Each paint of the hull, and what it is under the lights: well lit, less, hardly. Strong ones:
+    // near a star the visor is down.
     let floods: Vec<(Voxel, [Voxel; 3])> = [
         (p.panel, [0.3, 0.32, 0.42]),
         (p.pale, [0.34, 0.35, 0.42]),
@@ -1143,7 +1145,7 @@ fn post_grid(flooded: bool) -> Grid {
     .into_iter()
     .filter(|_| flooded)
     .map(|(paint, color)| {
-        let under = [1.0, 0.55, 0.28].map(|k| g.paint(color.map(|c| c * k), Finish::Glow));
+        let under = [2.8, 1.6, 0.8].map(|k| g.paint(color.map(|c| c * k), Finish::Glow));
         (paint, under)
     })
     .collect();
