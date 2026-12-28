@@ -16,6 +16,7 @@ mod context;
 mod device;
 mod entry;
 mod fauna;
+mod gas;
 mod ghost;
 mod graphics;
 mod hud;
@@ -294,7 +295,11 @@ pub fn main() {
             hud::HudPlugin,
             space::SpacePlugin,
             terrain::TerrainPlugin,
-            (atmosphere::AtmospherePlugin, astro::AstroPlugin),
+            (
+                atmosphere::AtmospherePlugin,
+                astro::AstroPlugin,
+                gas::GasPlugin,
+            ),
             voxel::VoxelPlugin,
             compas::CompasPlugin,
             others::OthersPlugin,

@@ -10,8 +10,13 @@
 //! ```
 //!
 //! It writes `all.bin` (every star placed), and into the out folder's `shipped/` what the game
-//! carries (`bright.bin`, `names.tsv`, `planets.tsv`, copied to `crates/protocol/stars/`, and `glow.bin`,
-//! the sky's diffuse glow from the Sun, copied to `crates/client/assets/`).
+//! carries (`bright.bin`, `names.tsv`, `planets.tsv`, copied to `crates/protocol/stars/`).
+//!
+//! The sky's diffuse light seen from the Sun is worked out apart, from the model alone:
+//!
+//! ```text
+//! cargo run -p mmo-starmap --release -- sky crates/client/assets/sky.jpg
+//! ```
 
 mod view;
 
@@ -44,6 +49,11 @@ fn main() -> Result<()> {
         && what == "view"
     {
         return view::view(photo, out, map.first().map(String::as_str));
+    }
+    if let [what, out] = args.as_slice()
+        && what == "sky"
+    {
+        return sky(Path::new(out));
     }
     let [athyg, planets, out] = args.as_slice() else {
         bail!("usage: mmo-starmap <athyg_40.csv.gz> <pscomppars.csv> <out folder>");
@@ -107,10 +117,17 @@ fn main() -> Result<()> {
         planets.push('\n');
     }
     std::fs::write(out.join("shipped/planets.tsv"), planets)?;
+    Ok(())
+}
 
-    // The glow of the uncatalogued galaxy, seen from the Sun.
-    let map = milkyway::sky_map([0.0; 3], milkyway::MAP_WIDTH, milkyway::MAP_HEIGHT);
-    std::fs::write(out.join("shipped/glow.bin"), milkyway::encode_map(&map))?;
+/// The light of the uncatalogued galaxy and its clouds, seen from the Sun, as a picture.
+fn sky(out: &Path) -> Result<()> {
+    let (width, height) = (milkyway::MAP_WIDTH, milkyway::MAP_HEIGHT);
+    let map = milkyway::sky_map([0.0; 3], width, height);
+    let picture = image::RgbImage::from_raw(width as u32, height as u32, milkyway::encode_map(&map))
+        .context("a map of its size")?;
+    let mut file = std::io::BufWriter::new(std::fs::File::create(out)?);
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut file, 90).encode_image(&picture)?;
     Ok(())
 }
 

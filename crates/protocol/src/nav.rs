@@ -2151,10 +2151,7 @@ pub fn catalog_position(system: usize) -> [f64; 3] {
     {
         return e.position;
     }
-    if let Some(n) = system
-        .checked_sub(first_nebula())
-        .and_then(|k| crate::nebulae::nebulae().get(k))
-    {
+    if let Some(n) = crate::nebulae::of(system) {
         return n.from_sun();
     }
     let id = catalog_star(system);

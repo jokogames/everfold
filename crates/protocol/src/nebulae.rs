@@ -199,6 +199,11 @@ pub fn system(n: &Nebula) -> StarSystem {
     }
 }
 
+/// The nebula a system is the middle of.
+pub fn of(system: usize) -> Option<&'static Nebula> {
+    nebulae().get(system.checked_sub(crate::nav::first_nebula())?)
+}
+
 pub fn nebulae() -> &'static [Nebula] {
     static ALL: OnceLock<Vec<Nebula>> = OnceLock::new();
     ALL.get_or_init(|| {

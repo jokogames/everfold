@@ -1,5 +1,5 @@
 //! The gas one flies into: round the place where ships arrive in a named nebula
-//! ([`crate::nebulae`]), it is gathered in banks tens of kilometres long, with globules darker and
+//! ([`crate::nebulae`]), it is gathered in banks kilometres thick, with globules darker and
 //! denser than the rest, where stars will be born. A ship takes it in by its scoop, faster where it
 //! is thicker; what it is follows from what the nebula truly is made of.
 //!
@@ -12,12 +12,12 @@ use crate::nebulae::{Glow, Nebula, nebulae};
 use crate::procgen::Rng;
 
 /// The banks lie within this of where ships arrive, metres.
-pub const REACH: f32 = 60_000.0;
+pub const REACH: f32 = 30_000.0;
 /// How wide the largest billows are, metres.
-pub const BILLOW: f32 = 15_000.0;
+pub const BILLOW: f32 = 7_000.0;
 /// Globules in a nebula, and how wide, metres.
 pub const GLOBULES: usize = 5;
-const GLOBULE: (f32, f32) = (1_300.0, 3_400.0);
+const GLOBULE: (f32, f32) = (700.0, 1_900.0);
 /// What a scoop takes in a second where the gas is thickest.
 pub const RATE: f32 = 2.5;
 /// Thinner than this there is nothing to take.
@@ -83,7 +83,7 @@ impl Banks {
             // Neither on top of who arrives, nor beyond reach.
             let way = [0; 3].map(|_| rng.range64(-1.0, 1.0));
             let long = way.iter().map(|c| c * c).sum::<f64>().sqrt().max(0.1);
-            let far = rng.range64(9_000.0, 34_000.0);
+            let far = rng.range64(4_500.0, 16_000.0);
             let radius = rng.range64(GLOBULE.0.into(), GLOBULE.1.into()) as f32;
             let at = [0, 1, 2].map(|k| {
                 let flat = if k == 1 { 0.5 } else { 1.0 };
@@ -116,7 +116,7 @@ impl Banks {
             + noise(q.map(|c| c * 2.3 + 7.0)) * 0.28
             + noise(q.map(|c| c * 5.1 + 3.0)) * 0.14;
         // Clear round who arrives, and gone at the edge.
-        let clear = smooth(0.03, 0.14, far) * (1.0 - smooth(0.6, 1.0, far));
+        let clear = smooth(0.02, 0.1, far) * (1.0 - smooth(0.6, 1.0, far));
         smooth(0.5, 0.78, n) * clear
     }
 
@@ -167,13 +167,13 @@ mod tests {
             let mut full = 0;
             let mut rng = Rng::new(k as u64);
             for _ in 0..2_000 {
-                let at = [0; 3].map(|_| rng.range64(-30_000.0, 30_000.0) as f32);
+                let at = [0; 3].map(|_| rng.range64(-15_000.0, 15_000.0) as f32);
                 full += usize::from(banks.veil(at) > THIN);
             }
             // Between a tenth and two thirds of the room is clouds.
             assert!((200..1_350).contains(&full), "{k}: {full}");
             for (middle, radius) in banks.globules {
-                assert!(banks.globule(middle) > 0.99 && radius > 1_000.0);
+                assert!(banks.globule(middle) > 0.99 && radius > 600.0);
                 let (good, rate) = banks.taken(middle).unwrap();
                 assert_eq!(good, goods(banks.nebula().glow).1);
                 assert!(rate > RATE * 0.9);

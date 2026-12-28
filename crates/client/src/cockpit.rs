@@ -324,7 +324,9 @@ fn instruments(
         t("Through the portal", "Passage du portail").to_string()
     } else if helm.launching() > 0 {
         t("Leaving the hangar", "Sortie du hangar").to_string()
-    } else if rock.is_none_or(|far| !home && far > 1_500.0) {
+    } else if let Some((good, rate)) = helm.gas.filter(|_| ship.hold < rules::HOLD) {
+        gas_line(good, rate, helm.scooping.is_some())
+    } else if helm.gas.is_none() && rock.is_none_or(|far| !home && far > 1_500.0) {
         String::new()
     } else if ship.hold >= rules::HOLD {
         if home {
@@ -365,6 +367,20 @@ fn instruments(
         }
     };
     say(&mut texts, Says::State, &state);
+}
+
+/// What is said in the gas of a nebula: what it is, how thick, and how to take it in.
+fn gas_line(good: mmo_protocol::market::Good, rate: f32, taking: bool) -> String {
+    let name = good.name(crate::lang::french());
+    let thick = (rate / mmo_protocol::gas::RATE * 100.0).round();
+    let how = if taking {
+        t("scoop open", "collecte en cours")
+    } else if crate::touch::on() {
+        t("keep a thumb on Laser", "gardez le pouce sur Laser")
+    } else {
+        t("hold the left button to take it in", "maintenez le clic gauche pour le récolter")
+    };
+    format!("{name} {thick} % · {how}")
 }
 
 /// Where to, how far there is still to go (from where the ship is at this very moment, so that it
