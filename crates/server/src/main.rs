@@ -364,6 +364,7 @@ mod tests {
             position: [5.0, 0.0, -78.0],
             heading: 1.0,
             frame: mmo_protocol::nav::Frame::Station,
+            drift: None,
         };
         alpha
             .send(Message::text(encode(&ClientMessage::Moved { place })))
@@ -401,6 +402,7 @@ mod tests {
             position: [6.0, 0.0, -79.0],
             heading: 2.0,
             frame: mmo_protocol::nav::Frame::Station,
+            drift: None,
         };
         beta.send(Message::text(encode(&ClientMessage::Moved {
             place: moved,

@@ -47,6 +47,7 @@ mod sky;
 mod sound;
 mod space;
 mod station;
+mod suit;
 mod system;
 mod terrain;
 mod touch;
@@ -333,6 +334,7 @@ pub fn main() {
                 powers::PowersPlugin,
                 ghost::GhostPlugin,
                 market::MarketPlugin,
+                suit::SuitPlugin,
             ),
         ))
         .add_systems(OnExit(Screen::Playing), end_session);

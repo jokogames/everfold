@@ -249,6 +249,7 @@ impl<L: Line> Trip<'_, L> {
                 position: *feet,
                 heading,
                 frame: site.frame,
+                drift: None,
             };
             self.say(ClientMessage::Moved { place }).await?;
             if arrived {

@@ -12,7 +12,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use mmo_protocol::nav::{Frame, Site};
 use mmo_protocol::{ClientMessage, Place, platform};
 
-use crate::avatar::{Gait, Limb, OwnArms, Part, Stride, Swing, spawn_arms, spawn_avatar};
+use crate::avatar::{Gait, Limb, OwnArms, Part, Stride, Suited, Swing, spawn_arms, spawn_avatar};
 use crate::graphics::{Graphics, Param};
 use crate::net::Connection;
 use crate::ship::{Helm, Ship, pilot_view};
@@ -64,11 +64,13 @@ impl Plugin for PlayerPlugin {
                     walk.run_if(
                         not(crate::compas::building)
                             .and_then(not(crate::ship::piloting))
+                            .and_then(not(crate::suit::drifting))
                             .and_then(not(crate::town::riding))
                             .and_then(not(crate::ghost::haunting)),
                     ),
                     animate,
                     crate::avatar::animate,
+                    crate::avatar::wear,
                     report.run_if(not(crate::ghost::haunting)),
                 )
                     .chain()
@@ -196,7 +198,7 @@ impl CameraRig {
 }
 
 #[derive(Component)]
-struct Model;
+pub struct Model;
 
 /// Where the player runs to by themselves (the autopilot on foot, a capture scenario), and whether
 /// they jump now, over what is in the way.
@@ -277,6 +279,7 @@ fn spawn_player(
         position: ARRIVAL.to_array(),
         heading: ARRIVAL_HEADING,
         frame: Frame::Station,
+        drift: None,
     });
     commands.insert_resource(CameraRig {
         yaw: place.heading,
@@ -335,6 +338,7 @@ fn spawn_player(
                 Model,
                 Gait::Idle,
                 Stride::default(),
+                Suited::default(),
                 Transform::from_rotation(Quat::from_rotation_y(place.heading)),
                 Visibility::default(),
             ))
@@ -459,13 +463,14 @@ fn look(
     settings: Res<crate::settings::Settings>,
     places: Res<crate::travel::NavPanel>,
     keys: Res<ButtonInput<KeyCode>>,
-    ghost: Res<crate::ghost::Ghost>,
+    (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
     mut graphics: ResMut<Graphics>,
     mut rig: ResMut<CameraRig>,
 ) {
     let building = compas.is_some_and(|c| c.active);
     let held = mouse.held || (buttons.pressed(MouseButton::Right) && !building);
-    if held {
+    // (Floating, the view turns every way: `suit.rs`.)
+    if held && (!suit.on || ghost.on) {
         let moved = motion.delta * graphics.mouse() * LOOK_SENSITIVITY;
         rig.yaw -= moved.x;
         // The Compas, and one's own eyes, may look straight up and down.
@@ -956,11 +961,34 @@ fn gait_of(player: &Player) -> Gait {
     }
 }
 
-/// The body's gait, from how it moves (its limbs are swung by [`crate::avatar::animate`]).
-fn animate(players: Query<&Player>, mut models: Query<&mut Gait, With<Model>>) {
-    if let (Ok(player), Ok(mut gait)) = (players.single(), models.single_mut()) {
-        *gait = gait_of(player);
+/// The body's gait, from how it moves (its limbs are swung by [`crate::avatar::animate`]); in the
+/// suit, how it lies.
+fn animate(
+    players: Query<&Player>,
+    suit: Res<crate::suit::Suit>,
+    mut models: Query<(&mut Gait, &mut Suited, &mut Transform), With<Model>>,
+) {
+    let (Ok(player), Ok((mut gait, mut suited, mut at))) = (players.single(), models.single_mut())
+    else {
+        return;
+    };
+    let wanted = Suited {
+        on: suit.on,
+        thrust: suit.thrust,
+    };
+    suited.set_if_neq(wanted);
+    if suit.on {
+        *gait = Gait::Floating;
+        // (Its place is that of its middle.)
+        at.rotation = suit.body;
+        at.translation = suit.body * Vec3::NEG_Y * crate::suit::MIDDLE;
+        return;
     }
+    if at.translation != Vec3::ZERO {
+        at.translation = Vec3::ZERO;
+        at.rotation = Quat::from_rotation_y(player.heading);
+    }
+    *gait = gait_of(player);
 }
 
 /// The view, behind and above the player, turned by the mouse; in the station's frame, then placed
@@ -969,11 +997,13 @@ fn animate(players: Query<&Player>, mut models: Query<&mut Gait, With<Model>>) {
 pub fn follow_camera(
     (time, graphics): (Res<Time>, Res<Graphics>),
     (mut flown, mut gait, mut aloof): (Local<Option<Quat>>, Local<(f32, f32)>, Local<f32>),
-    (rig, compas, helm, travel): (
+    (rig, compas, helm, travel, suit, ghost): (
         Option<Res<CameraRig>>,
         Option<Res<crate::compas::Compas>>,
         Option<Res<Helm>>,
         Res<crate::travel::Autopilot>,
+        Res<crate::suit::Suit>,
+        Res<crate::ghost::Ghost>,
     ),
     deck: Res<Deck>,
     stations: Query<&Transform, (With<Station>, Without<MainCamera>, Without<Player>)>,
@@ -1054,7 +1084,17 @@ pub fn follow_camera(
         camera.rotation = frame.rotation * look;
         return;
     }
-    let target = player.translation + Vec3::Y * EYE;
+    let floats = suit.on && !ghost.on;
+    let target = if floats {
+        player.translation + suit.look * Vec3::Y * crate::suit::EYES
+    } else {
+        player.translation + Vec3::Y * EYE
+    };
+    if floats && rig.first_person() {
+        camera.translation = frame.translation + frame.rotation * target;
+        camera.rotation = frame.rotation * look;
+        return;
+    }
     if rig.first_person() {
         // From the eyes, swaying a little with the steps.
         let speed = body.velocity.xz().length();
@@ -1084,7 +1124,25 @@ pub fn follow_camera(
         let at = target + back * (distance + 0.25);
         // In a room, under its ceiling, above its floor: not inside a wall, a roof, the deck or
         // something standing on it.
-        let inside = if let Some(site) = &underfoot.0 {
+        let inside = if floats {
+            let clear = |(place, _, _, body): (&Transform, &Ship, _, &VoxelBody)| {
+                let local = place.compute_affine().inverse().transform_point3(at);
+                body.grid.at_point(local) == crate::voxel::AIR
+            };
+            ships
+                .iter()
+                .filter(|(place, s, ..)| {
+                    s.frame == footing.frame
+                        && s.warp.is_none()
+                        && place.translation.distance(at) < s.extent + 1.0
+                })
+                .all(clear)
+                && (footing.frame != Frame::Station
+                    || outside
+                        .iter()
+                        .filter(|(_, of)| whole.contains(of.parent()))
+                        .all(|(solid, _)| solid.grid.at_point(at) == crate::voxel::AIR))
+        } else if let Some(site) = &underfoot.0 {
             at.y > site.height(at.x, at.z) + 0.3
                 && caves.iter().all(|(body, place)| {
                     let local = place.compute_affine().inverse().transform_point3(at);
@@ -1133,6 +1191,7 @@ fn report(
     mut timer: ResMut<ReportTimer>,
     connection: Option<Res<Connection>>,
     helm: Option<Res<Helm>>,
+    suit: Res<crate::suit::Suit>,
     players: Query<(&Player, &Transform, &Footing)>,
 ) {
     let (Some(connection), Ok((player, transform, footing))) = (connection, players.single())
@@ -1145,13 +1204,19 @@ fn report(
     }
     let place = Place {
         position: transform.translation.to_array(),
-        heading: player.heading,
+        heading: if suit.on { 0.0 } else { player.heading },
         frame: footing.frame,
+        drift: suit.on.then(|| suit.body.normalize().to_array()),
     };
     let last = timer.1;
+    let turned = match (last.drift, place.drift) {
+        (Some(a), Some(b)) => Quat::from_array(a).angle_between(Quat::from_array(b)) > 0.02,
+        (a, b) => a.is_some() != b.is_some(),
+    };
     if Vec3::from_array(last.position).distance(transform.translation) > 0.02
         || (last.heading - place.heading).abs() > 0.02
         || last.frame != place.frame
+        || turned
     {
         connection.send(ClientMessage::Moved { place });
         timer.1 = place;

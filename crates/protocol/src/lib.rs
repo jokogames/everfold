@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 24;
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -323,6 +323,27 @@ pub struct Place {
     pub heading: f32,
     #[serde(default)]
     pub frame: nav::Frame,
+    /// Out of their ship in space, floating in their suit: how their body lies. The position is
+    /// then that of its middle, not of its feet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift: Option<Quat>,
+}
+
+impl Place {
+    /// Numbers, not too far off, and a body that lies some way.
+    pub fn is_sane(&self) -> bool {
+        let far = match self.drift {
+            Some(_) => MAX_SHIP_DISTANCE,
+            None => rules::STATION_REACH,
+        };
+        self.position
+            .iter()
+            .chain(std::iter::once(&self.heading))
+            .all(|v| v.is_finite() && v.abs() < far)
+            && self.drift.is_none_or(|turn| {
+                (turn.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.0).abs() < 0.01
+            })
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
