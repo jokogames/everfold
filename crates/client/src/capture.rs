@@ -1460,6 +1460,69 @@ fn scenario(
             }
             wanted.step = 1;
         }
+        (Some("small"), 0) if elapsed > 1.0 => {
+            // Two globes of the same size, in cells and in voxels four times smaller; the second
+            // told to the server, piece by piece, as a player would set it.
+            use mmo_protocol::small::{Node, SPLIT, Small, SmallEdit};
+            if let (Some(mut compas), Ok(mut body), Some(connection)) =
+                (compas, insides.single_mut(), &pilot.connection)
+            {
+                transform.translation = Vec3::new(6.0, 0.0, -36.0);
+                compas.fly_out(Vec3::new(4.5, 1.9, -42.6));
+                compas.set_grain(2);
+                rig.yaw = 0.0;
+                rig.pitch = -0.22;
+                let radius = 3.4;
+                let mut told = 0;
+                for i in 0..512 {
+                    let from = IVec3::new(i % 8, i / 8 % 8, i / 64);
+                    let inside = |p: Vec3| (p - 4.0).length() < radius;
+                    if inside(from.as_vec3() + 0.5) {
+                        body.set(IVec3::new(12, 0, -186) + from, 7);
+                    }
+                    let cell = IVec3::new(21, 0, -186) + from;
+                    let mut node = Node::Full(0);
+                    for k in 0..64u16 {
+                        let small = Small {
+                            grain: 2,
+                            at: [k % 4, k / 4 % 4, k / 16],
+                        };
+                        let (corner, side) = small.corner();
+                        let at = from.as_vec3() + Vec3::from_array(corner) + side / 2.0;
+                        if inside(at) {
+                            node.set(small, if at.y > 4.0 { 7 } else { 25 });
+                        }
+                    }
+                    for (small, voxel) in node.leaves().into_iter().filter(|(_, v)| *v != 0) {
+                        told += 1;
+                        let at = cell.to_array();
+                        connection.send(if small == Small::WHOLE {
+                            body.set(cell, voxel);
+                            mmo_protocol::ClientMessage::Edit {
+                                edit: mmo_protocol::VoxelEdit {
+                                    at,
+                                    voxel,
+                                    ship: None,
+                                },
+                            }
+                        } else {
+                            body.carve(cell, small, voxel);
+                            mmo_protocol::ClientMessage::Carve {
+                                edit: SmallEdit {
+                                    at,
+                                    small,
+                                    voxel,
+                                    ship: None,
+                                },
+                            }
+                        });
+                    }
+                }
+                let divided = body.grid.voxels().filter(|(_, v)| *v == SPLIT).count();
+                println!("small: {told} pieces told, {divided} cells divided");
+            }
+            wanted.step = 1;
+        }
         (Some(name @ ("laser" | "laser-push")), 0) if elapsed > 1.0 => {
             if let (Some(mut compas), Ok(mut body), Some(connection)) =
                 (compas, insides.single_mut(), &pilot.connection)

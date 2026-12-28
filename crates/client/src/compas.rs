@@ -172,6 +172,12 @@ impl Compas {
         self.paint = paint;
     }
 
+    /// The size of what it sets (for the capture scenarios).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn set_grain(&mut self, grain: i8) {
+        self.grain = grain;
+    }
+
     /// Out of the holder, at once, there (for the capture scenarios).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn fly_out(&mut self, at: Vec3) {
