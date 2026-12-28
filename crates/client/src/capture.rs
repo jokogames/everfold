@@ -244,6 +244,7 @@ fn series(
     fields: Query<(Entity, &InheritedVisibility), With<crate::typing::Field>>,
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
+    mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
@@ -290,6 +291,23 @@ fn series(
                 keys.press(key);
             }
             "G" => keys.press(KeyCode::KeyG),
+            // Three notches of the wheel.
+            "IN" | "OUT" => {
+                let Ok((window, _)) = windows_of.single() else {
+                    return;
+                };
+                wheel.write(bevy::input::mouse::MouseWheel {
+                    unit: bevy::input::mouse::MouseScrollUnit::Line,
+                    x: 0.0,
+                    y: if key == "IN" { 3.0 } else { -3.0 },
+                    window,
+                    phase: bevy::input::touch::TouchPhase::Moved,
+                });
+            }
+            "P" => {
+                keys.release(KeyCode::KeyP);
+                keys.press(KeyCode::KeyP);
+            }
             "W" => keys.press(KeyCode::KeyW),
             "H" => keys.press(KeyCode::KeyH),
             "SPACE" => keys.press(KeyCode::Space),

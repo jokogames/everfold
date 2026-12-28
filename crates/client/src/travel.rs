@@ -146,6 +146,13 @@ pub struct Goal {
     pub name: String,
 }
 
+/// Where the player last wanted to go, until they are there.
+#[derive(Clone, Debug)]
+pub enum Course {
+    Place(u32),
+    Point(Goal),
+}
+
 /// Where who only looks on asked to be ([`crate::ghost`]).
 #[derive(Clone, Copy, Debug)]
 pub enum Leap {
@@ -160,6 +167,8 @@ pub struct Autopilot {
     /// One only looks on: there is no ship to fly, one is there at once.
     pub ghost: bool,
     pub leap: Option<Leap>,
+    /// Where it goes when turned on again ([`crate::pilot`]).
+    pub course: Option<Course>,
     pub target: Option<u32>,
     pub legs: Vec<Leg>,
     pub phase: Phase,
@@ -345,6 +354,7 @@ impl Autopilot {
         now: f64,
     ) {
         chase.seen(to, dt);
+        self.course = None;
         let goal = Goal {
             frame,
             at: to,
@@ -355,6 +365,8 @@ impl Autopilot {
             self.goal = Some(goal);
         } else {
             self.fly_to(goal.clone(), at, now);
+            // (It moves: no place to come back to.)
+            self.course = None;
             if chase.keep && self.phase != Phase::Flying {
                 // Already beside it: kept there.
                 self.notice = None;
@@ -392,6 +404,7 @@ impl Autopilot {
         self.cancel();
         self.target = Some(to);
         if from != Frame::Station && cosmos.nav.route_down(from, to).is_empty() {
+            self.course = None;
             self.notice = Some((t("You are there", "Vous y êtes").into(), now + 3.0));
             return;
         }
@@ -405,10 +418,12 @@ impl Autopilot {
     pub fn fly_to(&mut self, goal: Goal, at: Vec3, now: f64) {
         self.cancel();
         self.target = None;
+        self.course = None;
         if at.distance(goal.at) <= goal.stop {
             self.notice = Some((t("You are there", "Vous y êtes").into(), now + 3.0));
             return;
         }
+        self.course = Some(Course::Point(goal.clone()));
         if goal.frame == Frame::Station
             && rules::in_hangar(at.to_array())
             && !rules::in_hangar(goal.at.to_array())
@@ -429,6 +444,7 @@ impl Autopilot {
             return;
         }
         self.target = None;
+        self.course = Some(Course::Point(goal.clone()));
         self.goal = Some(goal);
         self.phase = Phase::Walking;
         self.nearest = f32::INFINITY;
@@ -453,6 +469,16 @@ impl Autopilot {
                 }
             }
             None => self.cancel(),
+        }
+    }
+
+    /// While the ship flies itself out of the hangar, the trip waits: its way is found from
+    /// outside ([`Autopilot::depart`]).
+    pub fn hold(&mut self) {
+        if self.engaged() {
+            self.phase = Phase::Boarding;
+            self.legs.clear();
+            self.waypoints.clear();
         }
     }
 
@@ -489,6 +515,23 @@ impl Autopilot {
         Some(all.get(self.target? as usize)?.name(french()))
     }
 
+    /// Where it is going, by its name.
+    pub fn bound_for(&self, cosmos: &Cosmos) -> Option<String> {
+        if let Some(goal) = &self.goal {
+            return Some(goal.name.clone());
+        }
+        let to = self.then.map(|(to, _)| to).or(self.target)?;
+        Some(cosmos.nav.beacon(to)?.name(french()).into())
+    }
+
+    /// Where it would go from this frame, turned on again.
+    pub fn course_name(&self, cosmos: &Cosmos, frame: Frame) -> Option<String> {
+        match self.course.as_ref()? {
+            Course::Place(to) => Some(cosmos.nav.beacon(*to)?.name(french()).into()),
+            Course::Point(goal) => (goal.frame == frame).then(|| goal.name.clone()),
+        }
+    }
+
     /// Off to a beacon, from where the ship is.
     pub fn engage(&mut self, cosmos: &Cosmos, to: u32, frame: Frame, at: Vec3, now: f64) {
         self.cancel();
@@ -497,6 +540,7 @@ impl Autopilot {
         self.legs = cosmos.nav.route_down(frame, to);
         self.tries = 0;
         if self.legs.is_empty() {
+            self.course = None;
             self.notice = Some((t("You are there", "Vous y êtes").into(), now + 3.0));
             return;
         }
@@ -538,6 +582,9 @@ impl Autopilot {
     pub fn leg_done(&mut self, now: f64) {
         let done = (!self.legs.is_empty()).then(|| self.legs.remove(0));
         if self.legs.is_empty() {
+            if matches!((&self.course, self.target), (Some(Course::Place(a)), Some(b)) if *a == b) {
+                self.course = None;
+            }
             if matches!(done, Some(Leg::Land(_))) {
                 self.phase = Phase::StepOut;
                 return;
@@ -815,6 +862,7 @@ impl Autopilot {
                 let left = to.length() - if last { goal.stop } else { 0.0 };
                 if last && left < 2.0 && !self.chase.as_ref().is_some_and(|c| c.keep) {
                     self.cancel();
+                    self.course = None;
                     self.notice = Some((
                         format!("{} {}", t("Arrived:", "Arrivée :"), goal.name),
                         now + 4.0,
@@ -1013,6 +1061,7 @@ pub fn set_off(
         autopilot.leap = Some(Leap::Beacon(to));
         return true;
     }
+    autopilot.course = Some(Course::Place(to));
     let Some((ship, at)) = flown else {
         autopilot.engage_on_foot(cosmos, to, feet, now);
         return true;
@@ -1044,6 +1093,43 @@ pub fn set_off_after(
     match &mut autopilot.then {
         Some((_, stay)) => *stay = true,
         None => autopilot.stay_by(),
+    }
+}
+
+/// On again to where one last wanted to go. Whether there is such a place from here.
+pub fn resume(
+    autopilot: &mut Autopilot,
+    cosmos: &Cosmos,
+    passage: &Passage,
+    flown: Option<(&Ship, &Transform)>,
+    feet: Frame,
+    now: f64,
+) -> bool {
+    let frame = flown.map_or(feet, |(ship, _)| ship.frame);
+    match (autopilot.course.clone(), flown) {
+        (Some(Course::Place(to)), _) => set_off(autopilot, cosmos, passage, to, flown, feet, now),
+        (Some(Course::Point(goal)), _) if goal.frame != frame => false,
+        (Some(Course::Point(goal)), Some((_, at))) => {
+            autopilot.fly_to(goal, at.translation, now);
+            true
+        }
+        (Some(Course::Point(goal)), None) => {
+            autopilot.fly_to_on_foot(goal, now);
+            true
+        }
+        (None, _) => false,
+    }
+}
+
+/// What is said when it is turned off by the player.
+pub fn turned_off() -> &'static str {
+    if crate::touch::on() {
+        t("Autopilot off", "Pilote auto coupé")
+    } else {
+        t(
+            "Autopilot off  ·  P: on again",
+            "Pilote auto coupé  ·  P : repartir",
+        )
     }
 }
 
@@ -1097,8 +1183,7 @@ pub fn walk_to_ship(
         autopilot.notice = Some((why.into(), now + 4.0));
     };
     if stop {
-        let off = t("Autopilot off", "Pilote automatique coupé");
-        return give_up(&mut autopilot, off);
+        return give_up(&mut autopilot, turned_off());
     }
     let feet = body.translation;
     if footing.frame == Frame::Station && !mmo_protocol::deck::deck().on_grid(feet.x, feet.z) {
@@ -1398,6 +1483,53 @@ fn streaks(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turned_off_it_knows_where_to_go_until_one_is_there() {
+        let cosmos = Cosmos::default();
+        let mut autopilot = Autopilot::default();
+        let (from, at) = (Frame::Station, Vec3::new(0.0, 3_000.0, 0.0));
+        let to = nav::platform_beacon();
+        let name = cosmos.nav.beacon(to).unwrap().name(french());
+        let passage = Passage::default();
+        set_off(&mut autopilot, &cosmos, &passage, to, None, from, 1.0);
+        assert!(autopilot.on_foot());
+        autopilot.cancel();
+        assert_eq!(autopilot.course_name(&cosmos, from).as_deref(), Some(name));
+        assert!(resume(&mut autopilot, &cosmos, &passage, None, from, 2.0));
+        assert!(autopilot.engaged() && autopilot.target == Some(to));
+        // Held while the ship leaves the hangar, then on its way.
+        autopilot.engage(&cosmos, to, from, at, 3.0);
+        autopilot.hold();
+        assert!(autopilot.phase == Phase::Boarding && autopilot.legs.is_empty());
+        autopilot.depart(&cosmos, from, at, 4.0);
+        assert!(!autopilot.legs.is_empty());
+        // Up from a world on the way is not there yet; the last leg done is.
+        autopilot.legs = vec![Leg::Warp(to)];
+        autopilot.leg_done(5.0);
+        assert!(autopilot.course.is_none());
+        assert!(!resume(&mut autopilot, &cosmos, &passage, None, from, 6.0));
+    }
+
+    #[test]
+    fn a_point_is_gone_back_to_only_from_its_own_frame() {
+        let cosmos = Cosmos::default();
+        let mut autopilot = Autopilot::default();
+        let goal = Goal {
+            frame: Frame::Station,
+            at: Vec3::new(0.0, 0.0, 5_000.0),
+            stop: 100.0,
+            name: "rock".into(),
+        };
+        autopilot.fly_to(goal.clone(), Vec3::new(0.0, 0.0, 9_000.0), 1.0);
+        autopilot.cancel();
+        let named = |a: &Autopilot, frame| a.course_name(&cosmos, frame);
+        assert_eq!(named(&autopilot, Frame::Station).as_deref(), Some("rock"));
+        assert_eq!(named(&autopilot, Frame::Beacon(3)), None);
+        // Asked for from beside it: one is there.
+        autopilot.fly_to(goal, Vec3::new(0.0, 0.0, 5_050.0), 2.0);
+        assert!(autopilot.course.is_none() && !autopilot.engaged());
+    }
 
     #[test]
     fn a_passage_covers_the_view_while_the_ship_is_moved() {
