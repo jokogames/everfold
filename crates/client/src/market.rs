@@ -623,7 +623,10 @@ fn head(panel: &mut ChildSpawnerCommands, icons: &Icons, built: &Built, place: S
 /// What is sold and bought there, and for how much.
 fn goods(list: &mut ChildSpawnerCommands, built: &Built, now: f64) {
     let purse = &built.purse;
-    for good in GOODS {
+    // What one has comes first.
+    let mut all = GOODS;
+    all.sort_by_key(|good| purse.has(*good) == 0);
+    for good in all {
         let has = purse.has(good);
         let sells = built.amount.of(has);
         let buys = to_buy(built.amount, built.system, good, purse, now);

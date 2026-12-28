@@ -123,6 +123,11 @@ impl Tool {
         }
     }
 
+    /// How far from its middle a stroke changes anything, metres.
+    pub fn felt(self) -> f64 {
+        self.radius() * 1.2 + MARGIN
+    }
+
     /// From how far, metres from the eyes.
     pub fn reach(self) -> f32 {
         match self {
@@ -251,6 +256,7 @@ pub fn lodes_near(terrain: &Terrain, makeup: &Makeup, body: u32, dir: V3, reach:
 }
 
 /// The rock of a plot, before anyone dug it.
+#[derive(Clone)]
 pub struct Rock {
     pub plot: Plot,
     terrain: Terrain,
@@ -492,28 +498,49 @@ impl Dug {
                     continue;
                 }
             }
-            let index = self.strokes.len() as u32;
-            self.strokes.push((at, stroke.3));
-            let felt = stroke.3.radius() * 1.2 + MARGIN;
-            let lo = at.map(|v| (v - felt).floor() as i32);
-            let hi = at.map(|v| (v + felt).floor() as i32);
-            for x in lo[0]..=hi[0] {
-                for y in lo[1]..=hi[1] {
-                    for z in lo[2]..=hi[2] {
-                        self.bins.entry([x, y, z]).or_default().push(index);
-                    }
+            self.push(at, stroke.3);
+        }
+    }
+
+    fn push(&mut self, at: V3, tool: Tool) {
+        let index = self.strokes.len() as u32;
+        self.strokes.push((at, tool));
+        let felt = tool.felt();
+        let lo = at.map(|v| (v - felt).floor() as i32);
+        let hi = at.map(|v| (v + felt).floor() as i32);
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    self.bins.entry([x, y, z]).or_default().push(index);
                 }
             }
         }
     }
 
-    pub fn is_whole(&self) -> bool {
-        self.strokes.is_empty()
+    /// Only what is felt in a box of the plot's frame: little enough to be handed to a task.
+    pub fn part(&self, lo: V3, hi: V3) -> Dug {
+        let mut part = Dug {
+            rock: self.rock.clone(),
+            strokes: Vec::new(),
+            bins: HashMap::new(),
+            tops: HashMap::new(),
+        };
+        for (at, tool) in &self.strokes {
+            let felt = tool.felt();
+            if (0..3).all(|k| at[k] + felt > lo[k] && at[k] - felt < hi[k]) {
+                part.push(*at, *tool);
+            }
+        }
+        part
     }
 
-    /// The boxes, one metre a side, where something was dug: their lowest corners.
-    pub fn touched(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
-        self.bins.keys().copied()
+    /// Everything dug that is felt here: where in the plot's frame, and with what.
+    pub fn strokes(&self) -> &[(V3, Tool)] {
+        &self.strokes
+    }
+
+    pub fn is_whole(&self) -> bool {
+        self.strokes.is_empty()
     }
 
     /// How far a point is from what is dug (below zero, in it); far, when nothing is near.
@@ -527,7 +554,7 @@ impl Dug {
             let (middle, tool) = self.strokes[*k as usize];
             let off = orbit::length(orbit::sub(at, middle));
             let radius = tool.radius();
-            if off > radius * 1.2 + MARGIN {
+            if off > tool.felt() {
                 continue;
             }
             let radius = match tool {
@@ -600,7 +627,7 @@ impl Dug {
         if self.strokes.contains(&(middle, stroke.3)) {
             return None;
         }
-        let felt = stroke.3.radius() * 1.2 + MARGIN;
+        let felt = stroke.3.felt();
         let cells = (felt / LATTICE).ceil() as i32;
         let mut inside = Vec::new();
         for x in -cells..=cells {
@@ -688,6 +715,17 @@ mod tests {
             let rock = Rock::new(&terrain, &makeup, Plot::of(lode.frame).unwrap());
             assert_eq!(rock.lode(), Some(lode));
             assert!(rock.mounded());
+        }
+    }
+
+    /// For trying it: `cargo test -p mmo-protocol where_to_dig -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints where lodes are"]
+    fn where_to_dig() {
+        for name in ["Mercury", "Mars", "Io", "Europa", "Titan"] {
+            let (body, terrain, makeup) = world(name);
+            let lode = some_lode(body, &terrain, &makeup);
+            println!("{name}: {:?} {:?}", lode.frame, lode.minerals);
         }
     }
 

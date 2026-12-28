@@ -40,7 +40,7 @@ pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<Covered>().add_systems(
             Update,
             (stream_ground, place_chunks)
                 .chain()
@@ -50,12 +50,20 @@ impl Plugin for TerrainPlugin {
     }
 }
 
+/// The finest chunks of a world drawn otherwise, for they were dug (`dig.rs`): by face and place, and
+/// whether each would be on screen now.
+#[derive(Resource, Default)]
+pub struct Covered {
+    pub body: Option<Body>,
+    pub chunks: HashMap<(u8, u32, u32), bool>,
+}
+
 /// A body's ground: its shape, and the chunks built or being built.
 #[derive(Component)]
 pub struct Ground {
-    body: Body,
+    pub body: Body,
     pub terrain: Terrain,
-    material: Handle<StandardMaterial>,
+    pub material: Handle<StandardMaterial>,
     deepest: u8,
     chunks: HashMap<Node, Slot>,
     /// The chunks the quadtree held last time, split or not.
@@ -375,6 +383,25 @@ fn ground_color(terrain: &Terrain, dir: DVec3, elevation: f64, slope: f64) -> [f
     [c[0] * grain, c[1] * grain, c[2] * grain, 1.0]
 }
 
+/// The colour of a column of the finest blocks, as [`build_chunk`] gives it.
+pub fn block_color(terrain: &Terrain, face: u8, column: [i64; 2]) -> [f32; 4] {
+    let level = terrain.deepest();
+    let at = |i: i64, j: i64| terrain.column(level, face, column[0] + i, column[1] + j);
+    let (dir, _, ground) = at(0, 0);
+    let spacing =
+        terrain.radius * std::f64::consts::FRAC_PI_2 / (1u64 << level) as f64 / f64::from(CHUNK);
+    let across = (at(1, 0).2 - at(-1, 0).2) / (2.0 * spacing);
+    let up = (at(0, 1).2 - at(0, -1).2) / (2.0 * spacing);
+    let slope = 1.0 / (1.0 + across * across + up * up).sqrt();
+    let mut color = ground_color(terrain, dvec(dir), ground, slope);
+    let cell = IVec3::new(column[0] as i32, column[1] as i32, i32::from(face));
+    let shade = 0.93 + (crate::voxel::hash(cell, 7) % 1_000) as f32 * 0.00014;
+    for c in &mut color[..3] {
+        *c *= shade;
+    }
+    color
+}
+
 /// Smooth patches over the sphere, about -0.5 to 0.5, `scale` across a whole planet.
 fn patches(seed: u64, dir: DVec3, scale: f64) -> f64 {
     noise(seed, v3(dir * scale)) * 0.5 + noise(seed.wrapping_add(1), v3(dir * scale * 2.7)) * 0.25
@@ -499,6 +526,7 @@ fn stream_ground(
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     (origin, focus, graphics): (Res<Origin>, Res<Focus>, Res<Graphics>),
+    mut covered: ResMut<Covered>,
     places: Query<&WorldPos, Without<Ground>>,
     mut meshes: ResMut<Assets<Mesh>>,
     camera: Query<&GlobalTransform, With<MainCamera>>,
@@ -650,11 +678,20 @@ fn stream_ground(
             shown(root, &tree, &ground.chunks, &mut show);
         }
         let show: HashSet<Entity> = show.into_iter().collect();
-        for slot in ground.chunks.values() {
+        let dug = covered.body == Some(ground.body);
+        for (node, slot) in &ground.chunks {
             if let Slot::Ready(entity, _) = slot
                 && let Ok(mut v) = visibility.get_mut(*entity)
             {
-                let wanted = if show.contains(entity) {
+                let mut seen = show.contains(entity);
+                if dug
+                    && node.level == ground.deepest
+                    && let Some(cover) = covered.chunks.get_mut(&(node.face, node.x, node.y))
+                {
+                    *cover = seen;
+                    seen = false;
+                }
+                let wanted = if seen {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden

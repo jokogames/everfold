@@ -494,6 +494,9 @@ enum Does {
     Ground,
     /// With the trading post one flies by.
     Trade,
+    /// The ground's rock: a tool taken out, then used.
+    Tool,
+    Dig,
 }
 
 impl Does {
@@ -503,13 +506,14 @@ impl Does {
             Does::Act => KeyCode::KeyE,
             Does::Build | Does::PutAway => KeyCode::KeyB,
             Does::Down => KeyCode::KeyC,
-            Does::Laser | Does::Take => return Press::Mouse(MouseButton::Left),
+            Does::Laser | Does::Take | Does::Dig => return Press::Mouse(MouseButton::Left),
             Does::Place => return Press::Mouse(MouseButton::Right),
             Does::Stop => KeyCode::KeyX,
             Does::Pilot => crate::pilot::KEY,
             Does::Leave | Does::Ground => KeyCode::KeyF,
             Does::Wonder => KeyCode::KeyG,
             Does::Trade => KeyCode::KeyT,
+            Does::Tool => crate::dig::tool::KEY,
             Does::Undo => KeyCode::Backspace,
             Does::Materials => KeyCode::KeyI,
         })
@@ -535,6 +539,8 @@ impl Does {
             Does::PutAway => t("Done", "Fini"),
             Does::Ground => t("Ground", "Sol"),
             Does::Trade => t("Trade", "Troc"),
+            Does::Tool => t("Tool", "Outil"),
+            Does::Dig => t("Dig", "Creuser"),
         }
     }
 
@@ -556,6 +562,8 @@ impl Does {
             Does::PutAway => (52.0, 212.0, 38.0),
             Does::Ground => (58.0, 60.0, 142.0),
             Does::Trade => (54.0, 54.0, 222.0),
+            Does::Tool => (52.0, 54.0, 206.0),
+            Does::Dig => (70.0, 212.0, 46.0),
         };
         (wide, Vec2::new(x, y))
     }
@@ -564,13 +572,15 @@ impl Does {
         match self {
             Does::Jump | Does::Place | Does::Climb | Does::Pilot => ACCENT,
             Does::Act | Does::Ground | Does::Trade => GO,
-            Does::Laser | Does::Stop => WARM,
+            Does::Laser | Does::Stop | Does::Dig => WARM,
             _ => QUIET,
         }
     }
 }
 
-const ALL: [Does; 18] = [
+const ALL: [Does; 20] = [
+    Does::Tool,
+    Does::Dig,
     Does::Jump,
     Does::Act,
     Does::Build,
@@ -612,6 +622,9 @@ struct Now {
     ghost: bool,
     /// Something asks for T.
     trades: bool,
+    /// The ground here may be dug; a tool is in hand.
+    digs: bool,
+    tool: bool,
 }
 
 fn offered(does: Does, now: Now) -> bool {
@@ -622,6 +635,8 @@ fn offered(does: Does, now: Now) -> bool {
     match does {
         Does::Ground => false,
         Does::Trade => free && now.trades,
+        Does::Tool => now.digs,
+        Does::Dig => now.digs && now.tool,
         Does::Place | Does::Take | Does::Undo | Does::Materials | Does::PutAway => now.building,
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,
@@ -708,7 +723,7 @@ fn offer(
     compas: Res<Compas>,
     autopilot: Res<crate::travel::Autopilot>,
     contact: Res<crate::contact::Contact>,
-    ghost: Res<crate::ghost::Ghost>,
+    (ghost, kit): (Res<crate::ghost::Ghost>, Res<crate::dig::tool::Kit>),
     thumbs: Res<Thumbs>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
     asking: Query<(&ui::Asks, &InheritedVisibility)>,
@@ -729,6 +744,8 @@ fn offer(
         wonders: ship.is_some_and(|(s, _)| crate::sights::sight_of(s.frame).is_some()),
         ghost: ghost.on,
         trades: asked(KeyCode::KeyT),
+        digs: kit.can,
+        tool: kit.tool.is_some(),
     };
     for (pad, mut seen, mut color) in &mut pads {
         seen.set_if_neq(ui::shown(!busy && offered(pad.does, now)));

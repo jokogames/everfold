@@ -207,6 +207,7 @@ impl Plugin for CapturePlugin {
                 (platform, views).before(crate::space::Step::Physics),
                 build_house,
                 open_over,
+                dig,
                 capture,
             )
                 .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
@@ -226,6 +227,77 @@ impl Plugin for CapturePlugin {
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(Screen::Playing)),
         );
+    }
+}
+
+/// `dig:<pick|laser|look>[:<seconds>]`: by the nearest lode (a named player already on its world),
+/// digging into it for so long, the hole then looked at; or its mound only seen.
+fn dig(
+    time: Res<Time>,
+    mut wanted: ResMut<CaptureScenario>,
+    digs: Res<crate::dig::Digs>,
+    rig: Option<ResMut<CameraRig>>,
+    mut kit: ResMut<crate::dig::tool::Kit>,
+    mut players: Query<(&mut Player, &mut Transform)>,
+    mut began: Local<f64>,
+) {
+    use mmo_protocol::dig::Tool;
+    let Some(asked) = wanted.name.clone().filter(|n| n.starts_with("dig:")) else {
+        return;
+    };
+    let mut parts = asked.split(':').skip(1);
+    let what = parts.next().unwrap_or("look");
+    let long: f64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(9.0);
+    let (Some(mut rig), Some(site), Ok((mut player, mut at))) =
+        (rig, digs.site(), players.single_mut())
+    else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    let here = at.translation;
+    match wanted.step {
+        0 => {
+            let Some((lode, middle)) = digs
+                .lodes
+                .iter()
+                .filter_map(|l| Some((l, Vec3::from_array(site.seen_from_here(l.frame)?.0))))
+                .min_by(|a, b| a.1.distance(here).total_cmp(&b.1.distance(here)))
+            else {
+                return;
+            };
+            let off = if what == "look" { 6.5 } else { 1.2 };
+            let stand = middle + Vec3::Z * (lode.wide as f32 + off);
+            at.translation = stand.with_y(site.height(stand.x, stand.z));
+            player.velocity = Vec3::ZERO;
+            rig.distance = 0.0;
+            rig.yaw = 0.0;
+            rig.pitch = if what == "look" { -0.12 } else { -0.35 };
+            println!("dig: {:?}", lode.minerals);
+            kit.tool = match what {
+                "pick" => Some(Tool::Pick),
+                "laser" => Some(Tool::Laser),
+                _ => None,
+            };
+            *began = now + 5.0;
+            wanted.step = 1;
+        }
+        // Digging, the view going round over a hole as wide as one's shoulders, and on into it.
+        1 if now > *began => {
+            let t = (now - *began) as f32;
+            if f64::from(t) > long {
+                kit.alone = false;
+                rig.yaw = 0.0;
+                rig.pitch = -0.3;
+                wanted.step = 2;
+                println!("dig: done, at {here:?}");
+                return;
+            }
+            kit.alone = what != "look";
+            let round = t * 2.3;
+            rig.yaw = round.sin() * 0.3;
+            rig.pitch = -0.3 + (round * 0.73).cos() * 0.32;
+        }
+        _ => {}
     }
 }
 
@@ -579,6 +651,10 @@ fn after(scenario: &CaptureScenario) -> f64 {
         ) => 600.0,
         Some(s) if s.starts_with("trip") || s.starts_with("found") => 900.0,
         Some("ground") => 14.0,
+        Some(s) if s.starts_with("dig:") => {
+            let long = s.split(':').nth(2).and_then(|v| v.parse::<f64>().ok());
+            12.0 + long.unwrap_or(9.0)
+        }
         Some("drone" | "platform") => 240.0,
         Some(s) if s.starts_with("views:") => 900.0,
         Some("cave" | "cave-out") => 30.0,
