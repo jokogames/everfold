@@ -1818,6 +1818,10 @@ fn choose(
                 }
                 _ => {
                     autopilot.fly_to_on_foot(goal, now);
+                    if chase.is_some() {
+                        // (It moves: no place to come back to.)
+                        autopilot.course = None;
+                    }
                     autopilot.chase = chase;
                 }
             }
