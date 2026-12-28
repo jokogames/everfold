@@ -14,6 +14,7 @@ use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
+use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 
 use mmo_protocol::{milkyway, nav, stars};
 
@@ -48,8 +49,9 @@ impl Plugin for SkyPlugin {
             })
             .init_resource::<SkySeen>()
             .init_resource::<SkyStars>()
+            .init_resource::<SkyGlow>()
             .add_systems(Startup, (spawn_camera, spawn_glow))
-            .add_systems(Update, draw_stars)
+            .add_systems(Update, (draw_stars, (look_around, draw_faint).chain()))
             .add_systems(Update, drift_in_menu.run_if(in_state(Screen::Menu)))
             .add_systems(
                 Update,
@@ -152,6 +154,9 @@ pub struct GlowMaterial {
     light: Vec4,
     #[uniform(3)]
     rush: Vec4,
+    /// From the game's frame to the galaxy's axes.
+    #[uniform(4)]
+    axes: Mat4,
 }
 
 impl Material for GlowMaterial {
@@ -169,13 +174,150 @@ impl Material for GlowMaterial {
 }
 
 /// The glow of the galaxy seen from the Sun, worked out by `mmo-starmap` from the model of
-/// `mmo_protocol::milkyway`: the same from every system the game has, a few light years apart.
-const GLOW_MAP: &[u8] = include_bytes!("../assets/glow.bin");
-/// How bright the glow's brightest part (the galaxy's bulge) is drawn.
-const GLOW: f32 = 0.3;
+/// `mmo_protocol::milkyway` and its named clouds: the same from every system near the Sun.
+const GLOW_MAP: &[u8] = include_bytes!("../assets/sky.jpg");
+/// How bright the galaxy's middle is drawn.
+const GLOW: f32 = 0.42;
+/// Farther than this from the Sun, light years, the sky is another: its glow is worked out anew,
+/// in the background, from there.
+const ANOTHER_SKY: f64 = 40.0;
+/// The size of a map worked out so.
+const OWN_MAP: (usize, usize) = if cfg!(target_arch = "wasm32") {
+    (512, 128)
+} else {
+    (1024, 256)
+};
 
 #[derive(Component)]
 struct Glow;
+
+/// A map of the sky's glow: square roots of its colours, as [`milkyway::encode_map`] makes them,
+/// four bytes to a point.
+#[derive(Clone)]
+struct GlowMap {
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+}
+
+impl GlowMap {
+    /// The one the game ships, seen from the Sun.
+    fn shipped() -> Self {
+        use bevy::image::{CompressedImageFormats, ImageType};
+        let picture = Image::from_buffer(
+            GLOW_MAP,
+            ImageType::Extension("jpg"),
+            CompressedImageFormats::NONE,
+            // (Square roots of light, not a picture's colours: read as they are.)
+            false,
+            ImageSampler::Default,
+            RenderAssetUsages::MAIN_WORLD,
+        )
+        .expect("the shipped map is sound");
+        GlowMap {
+            width: picture.width() as usize,
+            height: picture.height() as usize,
+            rgba: picture.data.unwrap_or_default(),
+        }
+    }
+
+    fn from_light(light: &[[f32; 3]], width: usize) -> Self {
+        let rgba = milkyway::encode_map(light)
+            .chunks(3)
+            .flat_map(|c| [c[0], c[1], c[2], 255])
+            .collect();
+        GlowMap {
+            width,
+            height: light.len() / width,
+            rgba,
+        }
+    }
+
+    /// Each two by two points made one.
+    fn halved(&self) -> Self {
+        let (width, height) = (self.width / 2, self.height / 2);
+        let at = |x: usize, y: usize, c: usize| u32::from(self.rgba[(y * self.width + x) * 4 + c]);
+        let rgba = (0..height * width * 4)
+            .map(|i| {
+                let (x, y, c) = (i / 4 % width * 2, i / 4 / width * 2, i % 4);
+                ((at(x, y, c) + at(x + 1, y, c) + at(x, y + 1, c) + at(x + 1, y + 1, c) + 2) / 4)
+                    as u8
+            })
+            .collect();
+        GlowMap {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    /// How bright it is there, from 0 to 1 (green light).
+    fn light(&self, u: f64, v: f64) -> f32 {
+        let x = ((u * self.width as f64) as usize).min(self.width - 1);
+        let y = ((v * self.height as f64) as usize).min(self.height - 1);
+        let root = f32::from(self.rgba[(y * self.width + x) * 4 + 1]) / 255.0;
+        root * root * milkyway::MAP_MOST
+    }
+
+    fn image(self) -> Image {
+        let mut map = Image::new(
+            Extent3d {
+                width: self.width as u32,
+                height: self.height as u32,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            self.rgba,
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        );
+        // Round the sky the map wraps.
+        map.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            ..default()
+        });
+        map
+    }
+}
+
+/// A map being worked out for where one is, a few rows at a time where nothing runs beside the game.
+struct Making {
+    viewer: [f64; 3],
+    light: Vec<[f32; 3]>,
+    task: Option<Task<Vec<[f32; 3]>>>,
+}
+
+/// The map drawn now, and the one being made.
+#[derive(Resource, Default)]
+struct SkyGlow {
+    /// From where it is seen (light years from the Sun), and how finely it is drawn.
+    of: Option<([f64; 3], usize)>,
+    making: Option<Making>,
+    /// It changed: the faint stars are to be placed again.
+    faint: Option<GlowMap>,
+}
+
+/// From the game's frame to the galaxy's axes, as the shader wants it.
+fn galactic_axes() -> Mat4 {
+    let column = |g: [f64; 3]| {
+        let (l, b) = milkyway::galactic_coordinates(g);
+        let (l, b) = (l.to_radians(), b.to_radians());
+        Vec4::new(
+            (b.cos() * l.cos()) as f32,
+            (b.cos() * l.sin()) as f32,
+            b.sin() as f32,
+            0.0,
+        )
+    };
+    Mat4::from_cols(
+        column([1.0, 0.0, 0.0]),
+        column([0.0, 1.0, 0.0]),
+        column([0.0, 0.0, 1.0]),
+        Vec4::W,
+    )
+}
 
 /// The Milky Way's diffuse light, on a sphere behind the stars.
 fn spawn_glow(
@@ -185,48 +327,176 @@ fn spawn_glow(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GlowMaterial>>,
 ) {
-    let (w, h) = (milkyway::MAP_WIDTH as u32, milkyway::MAP_HEIGHT as u32);
-    let rgba: Vec<u8> = GLOW_MAP
-        .chunks(3)
-        .flat_map(|c| [c[0], c[1], c[2], 255])
-        .collect();
-    let mut map = Image::new(
-        Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        rgba,
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    // Round the sky the map wraps.
-    map.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::Repeat,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        ..default()
-    });
     // Seen from the inside: the sphere is turned inside out.
     let sphere = Sphere::new(GLOW_RADIUS)
         .mesh()
         .uv(64, 32)
         .with_inverted_winding()
         .expect("an indexed triangle list");
+    // (Black until `look_around` gives it its map.)
+    let dark = GlowMap {
+        width: 1,
+        height: 1,
+        rgba: vec![0, 0, 0, 255],
+    };
     commands.spawn((
         Sky,
         Glow,
         Mesh3d(meshes.add(sphere)),
         MeshMaterial3d(materials.add(GlowMaterial {
-            map: images.add(map),
+            map: images.add(dark.image()),
             light: Vec4::splat(GLOW * graphics.sky()),
+            rush: Vec4::ZERO,
+            axes: galactic_axes(),
+        })),
+        NoFrustumCulling,
+        bevy::light::NotShadowCaster,
+        Transform::default(),
+    ));
+}
+
+/// Gives the sky the glow of where one is: the shipped map near the Sun, elsewhere one worked out
+/// from the same model, clouds and all, without holding a frame.
+fn look_around(
+    cosmos: Res<crate::space::Cosmos>,
+    graphics: Res<crate::graphics::Graphics>,
+    mut sky: ResMut<SkyGlow>,
+    glows: Query<&MeshMaterial3d<GlowMaterial>, With<Glow>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<GlowMaterial>>,
+) {
+    let at = nav::catalog_position(cosmos.shown);
+    let near = at.iter().map(|c| c * c).sum::<f64>().sqrt() < ANOTHER_SKY;
+    let viewer = if near { [0.0; 3] } else { at };
+    let detail = graphics.sky_detail();
+    if sky.of == Some((viewer, detail)) {
+        sky.making = None;
+        return;
+    }
+    let (width, height) = OWN_MAP;
+    let map = if near {
+        sky.making = None;
+        let mut map = GlowMap::shipped();
+        for _ in detail..2 {
+            map = map.halved();
+        }
+        map
+    } else {
+        if sky.making.as_ref().is_none_or(|m| m.viewer != viewer) {
+            let task = (!cfg!(target_arch = "wasm32")).then(|| {
+                AsyncComputeTaskPool::get()
+                    .spawn(async move { milkyway::sky_map(viewer, width, height) })
+            });
+            sky.making = Some(Making {
+                viewer,
+                light: Vec::new(),
+                task,
+            });
+        }
+        let Some(making) = &mut sky.making else {
+            return;
+        };
+        match &mut making.task {
+            Some(task) => match block_on(future::poll_once(task)) {
+                Some(light) => making.light = light,
+                None => return,
+            },
+            None => {
+                let row = making.light.len() / width;
+                milkyway::sky_row(viewer, width, height, row, &mut making.light);
+            }
+        }
+        if making.light.len() < width * height {
+            return;
+        }
+        let map = GlowMap::from_light(&making.light, width);
+        sky.making = None;
+        map
+    };
+    sky.of = Some((viewer, detail));
+    for glow in &glows {
+        if let Some(mut material) = materials.get_mut(&glow.0) {
+            material.map = images.add(map.clone().image());
+        }
+    }
+    sky.faint = Some(map);
+}
+
+/// The stars too faint for the catalogue the game carries, as many as the settings ask for.
+#[derive(Component)]
+struct FaintStars;
+
+/// Places the faint stars again when the sky's glow has changed.
+fn draw_faint(
+    mut commands: Commands,
+    graphics: Res<crate::graphics::Graphics>,
+    mut sky: ResMut<SkyGlow>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StarsMaterial>>,
+    old: Query<Entity, With<FaintStars>>,
+) {
+    let Some(map) = sky.faint.take() else {
+        return;
+    };
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let count = graphics.faint_stars();
+    if count == 0 {
+        return;
+    }
+    let mut squares = Squares::default();
+    for star in milkyway::faint_stars(count, FAINTEST as f32, |u, v| map.light(u, v)) {
+        let color = stars::bv_color(f64::from(star.bv));
+        squares.add(DVec3::from_array(star.direction), color, star.magnitude);
+    }
+    commands.spawn((
+        Sky,
+        FaintStars,
+        Mesh3d(meshes.add(squares.mesh())),
+        MeshMaterial3d(materials.add(StarsMaterial {
+            light: Vec4::new(graphics.sky(), PIXEL_MAGNITUDE, 0.0, 0.0),
             rush: Vec4::ZERO,
         })),
         NoFrustumCulling,
         bevy::light::NotShadowCaster,
         Transform::default(),
     ));
+}
+
+/// The squares stars are drawn on: four corners each, all at the star's place on the sky, its
+/// colour and apparent magnitude in their colour.
+#[derive(Default)]
+struct Squares {
+    positions: Vec<[f32; 3]>,
+    corners: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    indices: Vec<u32>,
+}
+
+impl Squares {
+    fn add(&mut self, way: DVec3, c: [f32; 3], magnitude: f32) {
+        let at = (way * STARS_RADIUS).as_vec3().to_array();
+        let first = self.positions.len() as u32;
+        for corner in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+            self.positions.push(at);
+            self.corners.push(corner);
+            self.colors.push([c[0], c[1], c[2], magnitude]);
+        }
+        self.indices
+            .extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+
+    fn mesh(self) -> Mesh {
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.corners)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
 }
 
 /// The magnitude of a star drawn as one faint pixel at the default brightness: about what an eye
@@ -279,7 +549,7 @@ fn draw_stars(
     graphics: Res<crate::graphics::Graphics>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StarsMaterial>>,
-    old: Query<Entity, (With<Sky>, Without<Glow>)>,
+    old: Query<Entity, (With<Sky>, Without<Glow>, Without<FaintStars>)>,
 ) {
     if seen.0 == Some(cosmos.shown) {
         return;
@@ -321,10 +591,7 @@ fn draw_stars(
 /// four corners each, all at the star's place on the sky, its colour and apparent magnitude in
 /// their colour.
 fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Mesh {
-    let mut positions = Vec::new();
-    let mut corners = Vec::new();
-    let mut colors = Vec::new();
-    let mut indices = Vec::new();
+    let mut squares = Squares::default();
     for star in catalog.stars() {
         if left_out.contains(&star.id) {
             continue;
@@ -338,24 +605,9 @@ fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Me
         if way.length() < 1e-3 {
             continue;
         }
-        let at = (way.normalize() * STARS_RADIUS).as_vec3().to_array();
-        let c = star.color();
-        let first = positions.len() as u32;
-        for corner in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
-            positions.push(at);
-            corners.push(corner);
-            colors.push([c[0], c[1], c[2], magnitude as f32]);
-        }
-        indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        squares.add(way.normalize(), star.color(), magnitude as f32);
     }
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, corners)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices))
+    squares.mesh()
 }
 
 /// As bright as the player wants the sky, and as a ship near the speed of light sees it.
@@ -442,16 +694,38 @@ mod tests {
 
     #[test]
     fn the_glow_is_brightest_toward_the_galactic_centre() {
+        let map = GlowMap::shipped();
         let (w, h) = (milkyway::MAP_WIDTH, milkyway::MAP_HEIGHT);
-        assert_eq!(GLOW_MAP.len(), w * h * 3);
-        let brightest = (0..w * h)
-            .max_by_key(|i| {
-                GLOW_MAP[i * 3] as u32 + GLOW_MAP[i * 3 + 1] as u32 + GLOW_MAP[i * 3 + 2] as u32
+        assert_eq!((map.width, map.height, map.rgba.len()), (w, h, w * h * 4));
+        // (Made small, for no single nebula to count.)
+        let small = (0..6).fold(map, |m, _| m.halved());
+        let place = |i: usize| {
+            let u = ((i % small.width) as f64 + 0.5) / small.width as f64;
+            let v = ((i / small.width) as f64 + 0.5) / small.height as f64;
+            (u, v)
+        };
+        let brightest = (0..small.width * small.height)
+            .max_by(|a, b| {
+                let light = |i: &usize| small.light(place(*i).0, place(*i).1);
+                light(a).total_cmp(&light(b))
             })
             .unwrap();
-        let u = ((brightest % w) as f64 + 0.5) / w as f64;
-        let v = ((brightest / w) as f64 + 0.5) / h as f64;
+        let (u, v) = place(brightest);
         let (l, b) = milkyway::galactic_coordinates(milkyway::sky_map_direction(u, v));
         assert!((l < 20.0 || l > 340.0) && b.abs() < 10.0, "l {l} b {b}");
+    }
+
+    #[test]
+    fn the_shader_knows_the_galaxys_axes() {
+        let axes = galactic_axes();
+        for (u, v) in [(0.5, 0.5), (0.2, 0.3), (0.9, 0.7)] {
+            let d = DVec3::from_array(milkyway::sky_map_direction(u, v)).as_vec3();
+            let g = (axes * d.extend(0.0)).truncate();
+            // As `glow.wgsl` reads it.
+            let crowd = milkyway::MAP_CROWD as f32;
+            let back = 0.5 - 0.5 * g.z * (1.0 + crowd) / (g.z.abs() + crowd);
+            let round = (g.y.atan2(g.x) / std::f32::consts::TAU + 0.5).fract();
+            assert!((round - u as f32).abs() < 1e-4 && (back - v as f32).abs() < 1e-4);
+        }
     }
 }

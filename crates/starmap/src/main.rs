@@ -13,6 +13,8 @@
 //! carries (`bright.bin`, `names.tsv`, `planets.tsv`, copied to `crates/protocol/stars/`, and `glow.bin`,
 //! the sky's diffuse glow from the Sun, copied to `crates/client/assets/`).
 
+mod view;
+
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -38,6 +40,11 @@ const EXTRA_IDS: u32 = 10_000_000;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [what, photo, out, map @ ..] = args.as_slice()
+        && what == "view"
+    {
+        return view::view(photo, out, map.first().map(String::as_str));
+    }
     let [athyg, planets, out] = args.as_slice() else {
         bail!("usage: mmo-starmap <athyg_40.csv.gz> <pscomppars.csv> <out folder>");
     };

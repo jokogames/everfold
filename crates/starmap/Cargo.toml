@@ -9,3 +9,5 @@ publish = false
 anyhow.workspace = true
 mmo-protocol.workspace = true
 flate2 = "1.1.11"
+# The map of the sky as a picture, and views of it beside a photograph (`view`).
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }

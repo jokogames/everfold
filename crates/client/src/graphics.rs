@@ -252,6 +252,9 @@ settings! {
     Stars World true 2 None, ("Milky Way", "Voie lactée"),
         ("How bright the sky is.", "L'éclat du ciel."),
         [("Very faint", "Très faible"), ("Faint", "Faible"), ("Normal", "Normal"), ("Bright", "Vif"), ("Very bright", "Très vif")];
+    SkyDetail World true 2 Some([0, 1, 2, 3]), ("Sky detail", "Détail du ciel"),
+        ("How fine the Milky Way is, and how many faint stars it has.", "La finesse de la Voie lactée, et combien d'étoiles faibles elle a."),
+        [("Low", "Bas"), ("Medium", "Moyen"), ("High", "Haut"), ("Ultra", "Ultra")];
     Belts World true 1 Some([0, 1, 1, 1]), ("Asteroid belts", "Ceintures d'astéroïdes"),
         ("Their clouds of points, seen from afar.", "Leurs nuages de points, vus de loin."),
         [("Off", "Masquées"), ("On", "Affichées")];
@@ -429,6 +432,16 @@ impl Graphics {
             Param::SoundVolume
         };
         self.pick(param, &[0.0, 0.25, 0.5, 0.75, 1.0, 1.5])
+    }
+
+    /// How fine the map of the sky is: 2 whole, 1 and 0 halved once and twice.
+    pub fn sky_detail(&self) -> usize {
+        self.get(Param::SkyDetail).min(2)
+    }
+
+    /// Stars too faint for the catalogue drawn all round the sky.
+    pub fn faint_stars(&self) -> usize {
+        self.pick(Param::SkyDetail, &[12_000, 40_000, 100_000, 200_000])
     }
 
     pub fn sky(&self) -> f32 {
