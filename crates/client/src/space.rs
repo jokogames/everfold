@@ -307,11 +307,11 @@ pub fn distance_text(metres: f64) -> String {
     } else {
         let ly = metres / mmo_protocol::nav::LIGHT_YEAR;
         let far = if ly < 100.0 {
-            format!("{ly:.2}")
+            decimal(format!("{ly:.2}"))
         } else {
-            format!("{ly:.0}")
+            thousands(ly.round() as u64)
         };
-        format!("{} {}", decimal(far), crate::lang::t("ly", "al"))
+        format!("{} {}", far, crate::lang::t("ly", "al"))
     }
 }
 

@@ -4,6 +4,7 @@
 //! The wire format of v0.1 is one JSON object per line over TCP: easy to read in a log, easy to
 //! change while the game takes shape. It will move to a binary encoding once the messages settle.
 
+pub mod andromeda;
 pub mod caves;
 pub mod city;
 pub mod computer;
@@ -34,6 +35,7 @@ pub mod stars;
 pub mod starter;
 pub mod terrain;
 pub mod town;
+pub mod universe;
 
 use serde::{Deserialize, Serialize};
 
@@ -132,6 +134,7 @@ pub enum ClientMessage {
     /// spaceport, at speed; everyone is told with [`ServerMessage::ShipWarped`].
     Warp {
         ship: u64,
+        #[serde(with = "crate::universe::wire::beacon")]
         to: u32,
     },
     /// Through the portal the ship the player pilots is in: out of its twin
@@ -143,6 +146,7 @@ pub enum ClientMessage {
     /// beacon `to` of another system ([`ServerMessage::ShipPlaced`]).
     Leap {
         ship: u64,
+        #[serde(with = "crate::universe::wire::beacon")]
         to: u32,
     },
     /// Out of ultra-boost at once, wherever the ship the player pilots is on its way
@@ -155,6 +159,7 @@ pub enum ClientMessage {
     /// `base`: beside which of that world's bases; none for the last one started there, if any.
     Land {
         ship: u64,
+        #[serde(with = "crate::universe::wire::beacon")]
         body: u32,
         #[serde(default)]
         base: Option<u64>,
@@ -174,6 +179,7 @@ pub enum ClientMessage {
     },
     /// A place (a beacon) kept in the player's bookmarks, or no longer.
     Bookmark {
+        #[serde(with = "crate::universe::wire::beacon")]
         beacon: u32,
         kept: bool,
     },
@@ -444,7 +450,7 @@ pub struct Welcome {
     #[serde(default)]
     pub ore: u64,
     /// The places they keep in their bookmarks, by their beacons.
-    #[serde(default)]
+    #[serde(default, with = "universe::wire::beacons")]
     pub bookmarks: Vec<u32>,
     /// The station's logic: its links, parent to child, and what of it is on.
     #[serde(default)]

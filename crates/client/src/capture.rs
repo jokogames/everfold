@@ -1044,6 +1044,12 @@ pub fn views(
                 let at = cosmos.nav.beacons.iter().position(|b| b.en == named);
                 at.map(|i| i as u32)
             });
+            // `andromeda0` and on: its places the navigation proposes.
+            let id = id.or_else(|| {
+                let k: usize = host.strip_prefix("andromeda")?.parse().ok()?;
+                let landfall = mmo_protocol::universe::landfalls().get(k)?;
+                cosmos.nav.star_beacon(landfall.system)
+            });
             let frame = if host == "town" {
                 Some(mmo_protocol::town::placed().frame)
             } else {

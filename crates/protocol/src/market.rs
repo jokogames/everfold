@@ -13,6 +13,7 @@ use crate::nav::{Frame, Nav, PROXIMA, SOL, Site};
 use crate::powers;
 use crate::procgen::Rng;
 use crate::rules::{self, distance};
+use crate::universe::stable_system;
 
 /// The money's name (English, French), for more than one.
 pub const PHOTONS: (&str, &str) = ("photons", "photons");
@@ -93,7 +94,7 @@ const TIDE: f64 = 5_400.0;
 /// Whether a system has a trading post: the three great ones, and one other in four.
 pub fn has_market(system: usize) -> bool {
     is_great(system)
-        || Rng::new(system as u64 ^ 0x6d61_726b_6574)
+        || Rng::new(stable_system(system) ^ 0x6d61_726b_6574)
             .next_u64()
             .is_multiple_of(4)
 }
@@ -105,7 +106,7 @@ pub fn is_great(system: usize) -> bool {
 
 /// What a post gives for one, photons, at that time (universe clock).
 pub fn price(system: usize, good: Good, t: f64) -> f64 {
-    let mut rng = Rng::new((system as u64) << 8 ^ good as u64 ^ 0x0070_7269_6365);
+    let mut rng = Rng::new(stable_system(system) << 8 ^ good as u64 ^ 0x0070_7269_6365);
     let here = rng.range64(0.7, 1.4);
     let phase = rng.range64(0.0, std::f64::consts::TAU);
     let tide = 1.0 + 0.14 * (t / TIDE * std::f64::consts::TAU + phase).sin();

@@ -1450,6 +1450,10 @@ fn about_body(
                 open.lines
                     .push((t("Goes with", "Va avec"), system.companions[0].name.clone()));
             }
+            if let Some(address) = mmo_protocol::universe::address(beacon.system) {
+                open.lines
+                    .push((t("In", "Dans"), address.galaxy.name(french()).to_string()));
+            }
         }
         Anchor::Companion(i) => {
             let companion = &system.companions[i];
