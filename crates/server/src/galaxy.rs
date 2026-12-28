@@ -15,6 +15,7 @@ use mmo_protocol::procgen::galaxy_info;
 use mmo_protocol::rules::{self, distance};
 use mmo_protocol::shipyard::{self, Design};
 use mmo_protocol::sights::SIGHTS;
+use mmo_protocol::small::{self, Divided};
 use mmo_protocol::sol::sol;
 use mmo_protocol::{
     GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Mode, Place, ServerMessage, Ship, ShipPlace,
@@ -24,11 +25,15 @@ use mmo_protocol::{city, deck, laser};
 use serde::{Deserialize, Serialize};
 
 use crate::files;
+use crate::properties::Properties;
 
+mod carving;
 mod lives;
 mod platform;
 mod tractor;
 mod trade;
+
+pub use carving::Carving;
 
 /// The save file's format. A file of another format is set aside, not read: the galaxy starts
 /// over (v0.4.0 left the probe behind for people aboard Everlasting Encounter).
@@ -42,15 +47,13 @@ const MAX_QUESTS: usize = 256;
 const FIRST_BOOKMARK: &str = "Proxima b";
 
 /// How far from the station's origin a voxel may be changed (in its voxels: 2 km), how many
-/// paints there are at most, and how many changed voxels are kept.
+/// paints there are at most.
 const MAX_EDIT_REACH: i32 = 8_000;
 const MAX_PAINT: u8 = logic::LAST;
-const MAX_EDITS: usize = 1_000_000;
 
-/// Ships in the galaxy at most, ships a player may have started, and voxels a ship may have.
+/// Ships in the galaxy at most, and ships a player may have started.
 const MAX_SHIPS: usize = 1_000;
 const MAX_SHIPS_EACH: usize = 16;
-const MAX_SHIP_VOXELS: usize = 1_000_000;
 /// Bases one may have, and how far from where they stand they may start one, metres.
 const MAX_BASES_EACH: usize = 10;
 const FOUND_REACH: f32 = 700.0;
@@ -82,6 +85,8 @@ struct ShipRecord {
     base: bool,
     /// Grown of the seed: a base, and not among those one may have.
     tree: bool,
+    /// Its divided cells: `voxels` has [`small::SPLIT`] there.
+    small: Divided,
 }
 
 impl ShipRecord {
@@ -210,6 +215,9 @@ struct Saved {
     /// The station's changed voxels.
     #[serde(default)]
     station_edits: Vec<VoxelEdit>,
+    /// Its divided cells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    station_small: small::Packed,
     /// The plan Special's platform was built from: only what was changed of it is kept.
     #[serde(default)]
     platform: u32,
@@ -257,6 +265,9 @@ struct SavedShip {
     base: bool,
     #[serde(default)]
     tree: bool,
+    /// Its divided cells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    small: small::Packed,
     #[serde(default)]
     links: Vec<([i32; 3], [i32; 3])>,
     #[serde(default)]
@@ -270,6 +281,9 @@ pub struct Galaxy {
     players: BTreeMap<String, PlayerRecord>,
     /// The station's changed voxels: what each is now, by where it is.
     station_edits: BTreeMap<[i32; 3], u8>,
+    /// Its divided cells: `station_edits` has [`small::SPLIT`] there.
+    station_small: Divided,
+    pub(crate) properties: Properties,
     /// Who is aboard now, by connection.
     present: BTreeMap<u64, Presence>,
     next_presence: u64,
@@ -299,7 +313,7 @@ pub struct Galaxy {
     /// When the traders of the station next look at the auctions.
     trading: f64,
     /// What those kept for trying the game changed of the station: what was there before.
-    borrowed: HashMap<String, BTreeMap<[i32; 3], Option<u8>>>,
+    borrowed: HashMap<String, BTreeMap<[i32; 3], carving::Was>>,
     /// What there is to tell a player alone.
     told: HashMap<String, Vec<ServerMessage>>,
     dirty: bool,
@@ -322,6 +336,7 @@ fn now() -> f64 {
 impl Galaxy {
     pub fn load_or_create(data: &Path, id: &str, seed: u64) -> Result<Self> {
         let path = data.join(format!("{id}.json"));
+        let properties = Properties::load_or_create(data)?;
         if let Some(text) = files::read(&path)? {
             match serde_json::from_str::<Saved>(&text) {
                 Ok(mut saved) if saved.format == FORMAT => {
@@ -338,6 +353,7 @@ impl Galaxy {
                             aside.display()
                         );
                         saved.station_edits.clear();
+                        saved.station_small.clear();
                         for record in saved.players.values_mut() {
                             record.place = None;
                         }
@@ -394,6 +410,8 @@ impl Galaxy {
                             .into_iter()
                             .map(|e| (e.at, e.voxel))
                             .collect(),
+                        station_small: Divided::new(&saved.station_small),
+                        properties,
                         present: BTreeMap::new(),
                         next_presence: 1,
                         ships: saved
@@ -416,6 +434,7 @@ impl Galaxy {
                                     hold: ship.hold as f32,
                                     base: ship.base,
                                     tree: ship.tree,
+                                    small: Divided::new(&ship.small),
                                 };
                                 (id, record)
                             })
@@ -441,6 +460,7 @@ impl Galaxy {
                         told: HashMap::new(),
                         dirty: replanned || renamed || forgotten,
                     };
+                    galaxy.agree();
                     galaxy.ready_platform(built);
                     return Ok(galaxy);
                 }
@@ -461,6 +481,8 @@ impl Galaxy {
             epoch: now(),
             players: BTreeMap::new(),
             station_edits: BTreeMap::new(),
+            station_small: Divided::default(),
+            properties,
             present: BTreeMap::new(),
             next_presence: 1,
             ships: BTreeMap::new(),
@@ -601,6 +623,8 @@ impl Galaxy {
             quests_done: record.quests_done.clone(),
             players: self.players.len() as u64,
             station_edits: self.edits(),
+            station_small: self.station_small.packed(),
+            grain: self.properties.grain,
             ships: self
                 .ships
                 .keys()
@@ -663,6 +687,7 @@ impl Galaxy {
                 hold: 0.0,
                 base: false,
                 tree: false,
+                small: Divided::default(),
             },
         );
         self.draw(id, any_design(id));
@@ -914,6 +939,23 @@ impl Galaxy {
         self.homes.remove(&id).map(|_| id)
     }
 
+    /// What is read as divided and is not, or the other way round, made one again.
+    fn agree(&mut self) {
+        fn agree(voxels: &mut BTreeMap<[i32; 3], u8>, small: &mut Divided) {
+            voxels.retain(|at, v| *v != small::SPLIT || small.get(*at).is_some());
+            let lost: Vec<_> = (small.cells())
+                .filter(|at| voxels.get(at) != Some(&small::SPLIT))
+                .collect();
+            for at in lost {
+                small.whole(at);
+            }
+        }
+        agree(&mut self.station_edits, &mut self.station_small);
+        for ship in self.ships.values_mut() {
+            agree(&mut ship.voxels, &mut ship.small);
+        }
+    }
+
     fn edits(&self) -> Vec<VoxelEdit> {
         self.station_edits
             .iter()
@@ -932,11 +974,12 @@ impl Galaxy {
         }
         edit.voxel = logic::unlit(edit.voxel);
         let sane = edit.at.iter().all(|c| c.abs() <= MAX_EDIT_REACH) && edit.voxel <= MAX_PAINT;
-        let room =
-            self.station_edits.len() < MAX_EDITS || self.station_edits.contains_key(&edit.at);
+        let room = self.station_edits.len() < self.properties.station_voxels
+            || self.station_edits.contains_key(&edit.at);
         if !(sane && room) {
             return false;
         }
+        self.station_small.whole(edit.at);
         self.station_edits.insert(edit.at, edit.voxel);
         self.circuits
             .entry(None)
@@ -1100,6 +1143,7 @@ impl Galaxy {
             owner: record.owner.clone(),
             place: record.place,
             voxels,
+            small: record.small.packed(),
             pilot: self.pilots.get(&id).cloned(),
             starter: record.starter,
             design: record.design,
@@ -1148,6 +1192,7 @@ impl Galaxy {
                 hold: 0.0,
                 base: false,
                 tree: false,
+                small: Divided::default(),
             },
         );
         self.dirty = true;
@@ -1237,6 +1282,7 @@ impl Galaxy {
                 hold: 0.0,
                 base: true,
                 tree: false,
+                small: Divided::default(),
             },
         );
         self.dirty = true;
@@ -1272,11 +1318,13 @@ impl Galaxy {
             MAX_SHIP_REACH
         };
         let sane = edit.at.iter().all(|c| c.abs() <= reach) && edit.voxel <= MAX_PAINT;
-        let room = ship.voxels.len() < MAX_SHIP_VOXELS || ship.voxels.contains_key(&edit.at);
+        let room =
+            ship.voxels.len() < self.properties.ship_voxels || ship.voxels.contains_key(&edit.at);
         if !(sane && room) {
             return ShipEdit::Refused;
         }
         self.hulls.remove(&id);
+        ship.small.whole(edit.at);
         if edit.voxel == 0 {
             ship.voxels.remove(&edit.at);
         } else {
@@ -1860,6 +1908,7 @@ impl Galaxy {
     pub fn save(&mut self) -> Result<()> {
         // (Those kept for trying the game are not: they are made anew.)
         let lasts = |owner: &str| tester(owner).is_none();
+        let lasting = self.lasting_edits();
         let saved = Saved {
             format: FORMAT,
             id: self.info.id.clone(),
@@ -1873,7 +1922,8 @@ impl Galaxy {
                 .filter(|(name, _)| lasts(name))
                 .map(|(name, record)| (name.clone(), record.clone()))
                 .collect(),
-            station_edits: self.lasting_edits(),
+            station_edits: lasting.0,
+            station_small: lasting.1,
             lots: self
                 .lots
                 .iter()
@@ -1909,6 +1959,7 @@ impl Galaxy {
                         hold: ship.hold as u32,
                         base: ship.base,
                         tree: ship.tree,
+                        small: ship.small.packed(),
                         links,
                         latched: self
                             .circuits

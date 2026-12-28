@@ -5,7 +5,7 @@ use mmo_protocol::{
     ClientMessage, PROTOCOL_VERSION, ServerMessage, Welcome, is_valid_name, sol::STATION_NAME,
 };
 
-use crate::galaxy::{Galaxy, ShipEdit};
+use crate::galaxy::{Carving, Galaxy, ShipEdit};
 
 /// Whom a piece of news is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +124,7 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
         ServerMessage::Walked { .. }
             | ServerMessage::ShipMoved { .. }
             | ServerMessage::Edited { .. }
+            | ServerMessage::Carved { .. }
     )
 }
 
@@ -216,6 +217,16 @@ fn does(
                 told.push((To::Everyone, ServerMessage::ShipRemoved { ship }));
             }
             _ => {}
+        },
+        ClientMessage::Carve { edit } => match (galaxy.carve_as(name, edit), edit.ship) {
+            (Carving::Taken, _) => told.push((To::Others, ServerMessage::Carved { edit })),
+            (Carving::Refused(still), _) => {
+                told.extend(still.into_iter().map(|message| (To::Them, message)));
+            }
+            (Carving::Removed, Some(ship)) => {
+                told.push((To::Everyone, ServerMessage::ShipRemoved { ship }));
+            }
+            (Carving::Removed, None) => {}
         },
         ClientMessage::NewShip { place, drone } => {
             let id = if drone {

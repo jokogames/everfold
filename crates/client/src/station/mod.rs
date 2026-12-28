@@ -108,6 +108,7 @@ pub fn spawn_station(
             insides.set(IVec3::from_array(edit.at), edit.voxel);
         }
     }
+    insides.divide_all(&session.welcome.station_small);
 
     // The force field across the spaceport's mouth.
     let port = &rooms()[HANGAR];

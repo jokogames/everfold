@@ -427,6 +427,7 @@ fn spawn_ship(
             grid.set(IVec3::from_array(at), voxel);
         }
     }
+    grid.divide_all(&ship.small);
     let spawned = commands.spawn((
         InGame,
         Ship {

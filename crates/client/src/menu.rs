@@ -517,7 +517,15 @@ fn receive(
                     world
                         .resource_mut::<crate::compas::RemoteEdits>()
                         .0
-                        .push(edit);
+                        .push(edit.into());
+                });
+            }
+            NetEvent::Message(ServerMessage::Carved { edit }) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::compas::RemoteEdits>()
+                        .0
+                        .push(edit.into());
                 });
             }
             NetEvent::Message(

@@ -7,8 +7,10 @@ use std::path::Path;
 use anyhow::Result;
 use mmo_protocol::logic::Kind;
 use mmo_protocol::nav::Frame;
+use mmo_protocol::small::{Packed, SPLIT};
 use mmo_protocol::{ClientMessage, Mode, ServerMessage, Tester, VoxelEdit, modes, tester};
 
+use super::carving::Was;
 use super::platform::{is_toy, is_toys};
 use super::{Galaxy, Saved, ShipEdit};
 
@@ -107,18 +109,18 @@ impl Galaxy {
 
     /// What a voxel costs a player there, in ore: nothing to who does not play survival, nor for a
     /// block only turned.
-    fn costs(&self, name: &str, ship: Option<u64>, at: [i32; 3], voxel: u8) -> u64 {
+    pub(super) fn costs(&self, name: &str, ship: Option<u64>, at: [i32; 3], voxel: u8) -> u64 {
         let free =
             self.mode(name) != Mode::Survival || self.players.get(name).is_none_or(|r| r.bot);
         let same = Kind::of(voxel).is_some() && Kind::of(voxel) == Kind::of(self.voxel(ship, at));
         if free || same { 0 } else { modes::cost(voxel) }
     }
 
-    fn may_pay(&self, name: &str, ore: u64) -> bool {
+    pub(super) fn may_pay(&self, name: &str, ore: u64) -> bool {
         ore == 0 || self.players.get(name).is_some_and(|r| r.ore >= ore)
     }
 
-    fn pay(&mut self, name: &str, ore: u64) {
+    pub(super) fn pay(&mut self, name: &str, ore: u64) {
         if let Some(record) = self.players.get_mut(name) {
             record.ore = record.ore.saturating_sub(ore);
         }
@@ -128,25 +130,32 @@ impl Galaxy {
     /// they cannot, or it was refused.
     pub fn edit_as(&mut self, name: &str, edit: VoxelEdit) -> Result<(), Option<VoxelEdit>> {
         let ore = self.costs(name, None, edit.at, edit.voxel);
-        let before = self.station_edits.get(&edit.at).copied();
+        let before = self.was(edit.at);
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
             // (Of what was never changed, the server knows nothing; but one places in the air.)
-            let voxel = before.unwrap_or(0);
+            let voxel = before.map_or(0, |(voxel, _)| voxel);
+            // (Divided: only the game that asked has it wrong, until it comes back.)
+            let voxel = if voxel == SPLIT { 0 } else { voxel };
             return Err(Some(VoxelEdit { voxel, ..edit }));
         }
         if !self.edit(edit) {
             return Err(None);
         }
         self.pay(name, ore);
+        self.borrow(name, edit.at, before);
+        Ok(())
+    }
+
+    /// Notes what a cell of the station was before someone kept for trying the game changed it.
+    pub(super) fn borrow(&mut self, name: &str, at: [i32; 3], before: Was) {
         if tester(name).is_some() {
             self.borrowed
                 .entry(name.to_string())
                 .or_default()
-                .entry(edit.at)
+                .entry(at)
                 .or_insert(before);
         }
-        Ok(())
     }
 
     /// The same for a ship's or a base's.
@@ -159,6 +168,7 @@ impl Galaxy {
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
             let voxel = self.voxel(edit.ship, edit.at);
+            let voxel = if voxel == SPLIT { 0 } else { voxel };
             return Err(Some(VoxelEdit { voxel, ..edit }));
         }
         let outcome = self.edit_ship(edit);
@@ -199,22 +209,30 @@ impl Galaxy {
     }
 
     /// The station's changes that stay: those of who is kept for trying the game undone.
-    pub(super) fn lasting_edits(&self) -> Vec<VoxelEdit> {
+    pub(super) fn lasting_edits(&self) -> (Vec<VoxelEdit>, Packed) {
         let mut edits: BTreeMap<[i32; 3], u8> = self.station_edits.clone();
+        let mut small = self.station_small.clone();
         for (at, before) in self.borrowed.values().flatten() {
+            small.whole(*at);
             match before {
-                Some(voxel) => edits.insert(*at, *voxel),
+                Some((voxel, node)) => {
+                    if let Some(node) = node {
+                        small.put(*at, node.clone());
+                    }
+                    edits.insert(*at, *voxel)
+                }
                 None => edits.remove(at),
             };
         }
-        edits
+        let edits = edits
             .into_iter()
             .map(|(at, voxel)| VoxelEdit {
                 at,
                 voxel,
                 ship: None,
             })
-            .collect()
+            .collect();
+        (edits, small.packed())
     }
 
     /// A player kept for trying the game is gone, and all that was theirs: what that changed, to
@@ -249,30 +267,9 @@ impl Galaxy {
             told.push(ServerMessage::ShipRemoved { ship: id });
         }
         for (at, before) in self.borrowed.remove(name).unwrap_or_default() {
-            match before {
-                Some(voxel) => {
-                    self.edit(VoxelEdit {
-                        at,
-                        voxel,
-                        ship: None,
-                    });
-                }
-                None => {
-                    self.station_edits.remove(&at);
-                    if let Some(circuit) = self.circuits.get_mut(&None) {
-                        circuit.set(at, 0);
-                    }
-                }
-            }
             // (What the station had there at first, its plan alone knows: the others see it as it
             // was when they next come.)
-            told.push(ServerMessage::Edited {
-                edit: VoxelEdit {
-                    at,
-                    voxel: before.unwrap_or(0),
-                    ship: None,
-                },
-            });
+            told.extend(self.put_back(at, before));
         }
         self.lots.retain(|l| l.seller != name);
         self.players.remove(name);

@@ -1694,6 +1694,13 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec!["I"], t("All the materials", "Toutes les matières")),
             (
+                vec!["R"],
+                t(
+                    "Smaller or larger voxels",
+                    "Voxels plus petits ou plus gros",
+                ),
+            ),
+            (
                 vec![t("Middle click", "Clic milieu")],
                 t("Take the material aimed at", "Prendre la matière visée"),
             ),

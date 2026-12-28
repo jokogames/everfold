@@ -4,4 +4,5 @@
 pub mod aboard;
 mod files;
 pub mod galaxy;
+pub mod properties;
 pub mod solo;
