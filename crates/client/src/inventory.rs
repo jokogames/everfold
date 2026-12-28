@@ -2,7 +2,7 @@
 //! of all of them.
 //!
 //! In build mode the belt is always there. 1 to 9 take one of its materials in hand, and so does
-//! the wheel, going along it. I (or Tab) opens the catalogue over the view: every material, by
+//! the wheel with Shift, going along it (alone, it draws the view nearer). I (or Tab) opens the catalogue over the view: every material, by
 //! family, with a search. A click on one puts it in the slot in hand; with the mouse over one, 1
 //! to 9 put it in that slot; or it is dragged onto the slot wanted. The middle button, on a voxel
 //! of the world, takes its material: from the belt if it is there, else into the slot in hand.
@@ -392,10 +392,12 @@ fn keys(
         }
         belt.at = i;
     }
-    if !belt.open {
+    if !belt.open && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+        // (With Shift, a browser turns the wheel's way aside.)
+        let way = scroll.delta.y + scroll.delta.x;
         let lines = match scroll.unit {
-            MouseScrollUnit::Line => scroll.delta.y,
-            MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+            MouseScrollUnit::Line => way,
+            MouseScrollUnit::Pixel => way / 40.0,
         };
         if lines.abs() > 0.01 {
             let step = -lines.signum() as i32;

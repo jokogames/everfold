@@ -37,6 +37,7 @@ mod net;
 mod others;
 mod pause;
 mod phone;
+mod pilot;
 mod places;
 mod player;
 mod powers;
@@ -281,7 +282,7 @@ pub fn main() {
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(ServerAddress(server))
         .insert_resource(menu::AutoConnect(auto_connect))
-        .add_systems(Startup, use_full_font)
+        .add_systems(Startup, (use_full_font, version))
         .init_state::<Screen>()
         .add_plugins((
             sky::SkyPlugin,
@@ -313,7 +314,7 @@ pub fn main() {
             entry::EntryPlugin,
             (logic::LogicPlugin, laser::LaserPlugin),
         ))
-        .add_plugins(travel::TravelPlugin)
+        .add_plugins((travel::TravelPlugin, pilot::PilotPlugin))
         .add_plugins(sound::SoundPlugin { silent })
         .add_plugins((
             ui::UiPlugin,
@@ -355,6 +356,26 @@ fn end_session(mut commands: Commands, entities: Query<Entity, With<InGame>>) {
         commands.entity(entity).despawn();
     }
     commands.remove_resource::<Session>();
+}
+
+/// The version, faint in the bottom left corner of every screen.
+fn version(mut commands: Commands) {
+    commands.spawn((
+        Pickable::IGNORE,
+        GlobalZIndex(2),
+        ui::floating(
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            10.5,
+            500,
+            ui::SOFT.with_alpha(0.6),
+        ),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(13.0),
+            bottom: Val::Px(4.0),
+            ..default()
+        },
+    ));
 }
 
 /// The font every text uses: Saira, in all its weights, which has the accents and signs French

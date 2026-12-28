@@ -612,7 +612,8 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Start,
             row_gap: Val::Px(6.0),
-            ..at(Val::Px(12.0), Val::Auto, Val::Auto, Val::Px(12.0))
+            // (Over the version.)
+            ..at(Val::Px(12.0), Val::Auto, Val::Auto, Val::Px(23.0))
         },
     ));
     help.with_children(|side| {
@@ -657,7 +658,7 @@ fn spawn_help(commands: &mut Commands, _icons: &Icons) {
             bottom: if crate::touch::on() {
                 Val::Auto
             } else {
-                Val::Px(132.0)
+                Val::Px(143.0)
             },
             top: if crate::touch::on() {
                 Val::Px(60.0)
@@ -1100,7 +1101,7 @@ fn quest_button(
     for children in &keys {
         for child in children.iter() {
             if let Ok(mut text) = texts.get_mut(child) {
-                set_text(&mut text, if going { "X" } else { "G" });
+                set_text(&mut text, if going { crate::pilot::CAP } else { "G" });
             }
         }
     }
@@ -1254,6 +1255,7 @@ pub fn shut(opens: Opens) -> impl Bundle {
 
 fn click_cards(
     journal: Option<ResMut<Journal>>,
+    mut autopilot: ResMut<Autopilot>,
     clicked: Query<(&Interaction, &Card), Changed<Interaction>>,
 ) {
     let Some(mut journal) = journal else {
@@ -1262,6 +1264,10 @@ fn click_cards(
     for (interaction, card) in &clicked {
         if *interaction == Interaction::Pressed {
             journal.toggle(card.0);
+            if journal.followed == Some(card.0) && !autopilot.engaged() {
+                // The autopilot's key goes where it leads.
+                autopilot.course = None;
+            }
         }
     }
 }
@@ -1617,11 +1623,21 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 ),
             ),
             (
-                vec!["V", t("Wheel", "Molette")],
+                vec![t("Wheel", "Molette")],
+                t(
+                    "View nearer (first person), farther",
+                    "Rapprocher (1re personne), éloigner la vue",
+                ),
+            ),
+            (
+                vec!["V"],
                 t("First or third person", "Première ou troisième personne"),
             ),
+            (
+                vec!["P"],
+                t("Autopilot: go, stop", "Pilote auto : partir, couper"),
+            ),
             (vec!["B"], t("Build", "Construire")),
-            (vec!["X"], t("Stop the autopilot", "Arrêter le pilote auto")),
             (vec!["M"], t("Music, sound", "Musique, son")),
             (vec!["O"], t("Settings", "Paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),
@@ -1642,6 +1658,10 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 vec![t("Click", "Clic")],
                 t("Mining laser", "Laser de minage"),
             ),
+            (
+                vec!["P"],
+                t("Autopilot: go, stop", "Pilote auto : partir, couper"),
+            ),
             (vec!["X"], t("Stop", "Arrêt")),
             (
                 vec!["Alt"],
@@ -1653,6 +1673,10 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                     "Mouse free: head there, infos",
                     "Souris libre : y aller, infos",
                 ),
+            ),
+            (
+                vec![t("Wheel", "Molette")],
+                t("View nearer, farther", "Rapprocher, éloigner la vue"),
             ),
             (vec!["F"], t("Leave the controls", "Quitter les commandes")),
             (vec!["M"], t("Music, sound", "Musique, son")),
@@ -1686,7 +1710,11 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec![t("Right click", "Clic droit")], t("Place", "Poser")),
             (
-                vec!["1–9", t("Wheel", "Molette")],
+                vec![t("Wheel", "Molette")],
+                t("Nearer, farther", "Se rapprocher, s'éloigner"),
+            ),
+            (
+                vec!["1–9", t("Shift", "Maj"), t("Wheel", "Molette")],
                 t(
                     "Material in hand, on the belt",
                     "Matière en main, sur la barre",

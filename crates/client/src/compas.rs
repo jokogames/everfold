@@ -13,6 +13,7 @@
 //! ([`crate::brush`]).
 
 use crate::lang::t;
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use mmo_protocol::small::{Small, SmallEdit};
 use mmo_protocol::{ClientMessage, MAX_BASE_REACH, VoxelEdit};
@@ -270,16 +271,25 @@ fn resize(keys: Res<ButtonInput<KeyCode>>, mut compas: ResMut<Compas>) {
     }
 }
 
-/// Flying: ZQSD along the view, Space up, Ctrl or C down, Shift faster.
+/// How far a notch of the wheel takes the Compas along its look, and how fast it gets there.
+const NOTCH: f32 = 1.4;
+const GLIDE: f32 = 11.0;
+
+/// Flying: ZQSD along the view, Space up, Ctrl or C down, Shift faster; the wheel nearer to what
+/// is looked at, and farther (with Shift it goes along the belt: `inventory.rs`).
+#[allow(clippy::too_many_arguments)]
 fn fly(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    (scroll, mouse): (Res<AccumulatedMouseScroll>, Res<crate::player::Mouse>),
+    mut left: Local<f32>,
     rig: Res<CameraRig>,
     mut compas: ResMut<Compas>,
     underfoot: Res<Underfoot>,
     players: Query<&Transform, With<Player>>,
 ) {
     if !compas.active {
+        *left = 0.0;
         return;
     }
     let look = look_of(&rig);
@@ -302,12 +312,17 @@ fn fly(
     if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::KeyC]) {
         wish -= Vec3::Y;
     }
-    let speed = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-        FAST
-    } else {
-        SPEED
-    } * if compas.grain > 0 { FINELY } else { 1.0 };
-    let mut at = compas.at + wish.normalize_or_zero() * speed * time.delta_secs().min(0.05);
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let finely = if compas.grain > 0 { FINELY } else { 1.0 };
+    let speed = finely * if shift { FAST } else { SPEED };
+    if !shift && !mouse.open {
+        *left += crate::player::notches(&scroll) * NOTCH * finely;
+    }
+    let glides = *left * (1.0 - (-GLIDE * time.delta_secs()).exp());
+    *left -= glides;
+    let mut at = compas.at
+        + wish.normalize_or_zero() * speed * time.delta_secs().min(0.05)
+        + look * Vec3::NEG_Z * glides;
     if let Ok(body) = players.single() {
         let from = body.translation + Vec3::Y * HIP;
         let off = at - from;

@@ -17,7 +17,7 @@ use crate::net::Connection;
 use crate::player::{Footing, Player};
 use crate::ship::{Helm, Helmed, Ship};
 use crate::space::{Cosmos, Origin, distance_text};
-use crate::travel::{Autopilot, Passage, set_off};
+use crate::travel::{Autopilot, Course, Passage, set_off};
 use crate::typing::{Field, field, matches};
 use crate::ui::{self, ACCENT, BRIGHT, GO, Icon, Icons, SOFT, WARM};
 use crate::{InGame, Screen, Session};
@@ -32,6 +32,7 @@ impl Plugin for PlacesPlugin {
                 Update,
                 (show_panel, fill, bookmark, pick, refresh, scroll)
                     .chain()
+                    .after(crate::pilot::HearsKey)
                     .run_if(in_state(Screen::Playing)),
             );
     }
@@ -300,7 +301,7 @@ fn spawn_panel(
                                 Pickable::IGNORE,
                                 ui::label("", 15.0, 700, BRIGHT)
                             ),
-                            ui::key(t("Enter", "Entrée")),
+                            ui::key(crate::pilot::CAP),
                         ],
                     ));
                     buttons.spawn((
@@ -892,6 +893,13 @@ fn bookmark(
     }
 }
 
+/// Whether the autopilot's key goes to the place picked in the open list (and not already gone to).
+pub fn picks(panel: &NavPanel, autopilot: &Autopilot) -> bool {
+    panel.open
+        && panel.picked.is_some()
+        && !(autopilot.engaged() && autopilot.target == panel.picked)
+}
+
 /// The tabs; a row picks its place, a system looks into it, a right click goes there; the buttons
 /// (or Enter, or X) start the autopilot and stop it.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -929,11 +937,14 @@ fn pick(
         panel.browsed = None;
     }
     let right = buttons.just_pressed(MouseButton::Right);
-    let mut go =
-        engage.iter().any(|i| *i == Interaction::Pressed) || keys.just_pressed(KeyCode::Enter);
+    let mut go = engage.iter().any(|i| *i == Interaction::Pressed)
+        || keys.just_pressed(KeyCode::Enter)
+        || keys.just_pressed(crate::pilot::KEY) && picks(&panel, &autopilot);
+    let mut picked = None;
     for (interaction, row) in &rows {
         if interaction.is_changed() && *interaction == Interaction::Pressed {
             panel.picked = Some(row.0);
+            picked = panel.picked;
         }
         if right && *interaction != Interaction::None {
             panel.picked = Some(row.0);
@@ -946,6 +957,7 @@ fn pick(
         let star = star_of(&cosmos.nav, system.0);
         if interaction.is_changed() && *interaction == Interaction::Pressed {
             panel.picked = star;
+            picked = star;
             panel.view = View::Stars;
             panel.browsed = Some(system.0);
         }
@@ -955,6 +967,11 @@ fn pick(
             autopilot.spot = None;
             go = true;
         }
+    }
+    if let Some(to) = picked.filter(|_| !autopilot.engaged() && autopilot.then.is_none()) {
+        // The autopilot's key goes there from now on, the list open or not.
+        autopilot.beside(None);
+        autopilot.course = Some(Course::Place(to));
     }
     let Some(mut helm) = helm else {
         return;

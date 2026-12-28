@@ -15,7 +15,7 @@ use mmo_protocol::quests::{self, Kind, Quest};
 use mmo_protocol::sights::{self, SIGHTS};
 use mmo_protocol::{ClientMessage, ServerMessage, market, rules};
 
-use crate::lang::t;
+use crate::lang::{french, t};
 use crate::net::Connection;
 use crate::player::{Footing, Player};
 use crate::ship::{Helm, Helmed, Ship};
@@ -89,6 +89,16 @@ impl Journal {
         } else {
             Some(id)
         };
+    }
+
+    /// The name of where the autopilot would take one for what is followed, from this frame, the
+    /// hold full or not.
+    pub fn heads_for(&self, nav: &Nav, frame: Frame, full: bool) -> Option<String> {
+        let quest = self.followed.filter(|q| leads(q))?;
+        Some(match toward(quest, nav, self, frame, full)? {
+            Toward::Place(to) => nav.beacon(to)?.name(french()).into(),
+            Toward::Point(goal) => goal.name,
+        })
     }
 
     /// The quests left aside, or taken up again.
