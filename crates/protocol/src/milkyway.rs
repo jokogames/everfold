@@ -66,9 +66,9 @@ pub fn emission(p: [f64; 3]) -> [f64; 3] {
     let z = p[2].abs();
     // The thin disc (scale length 2.6 kpc, height 300 pc) and the thick one (2 kpc, 900 pc), with
     // a hole in the middle where the bar has swept it.
-    let hole = 1.0 - (-(r / 9_000.0).powi(2)).exp() * 0.8;
+    let hole = 1.0 - (-(r / 9_000.0).powi(2)).exp() * 0.6;
     let thin = (-r / 8_500.0 - z / 1_000.0).exp() * hole;
-    let thick = 0.03 * (-r / 6_500.0 - z / 3_000.0).exp() * hole;
+    let thick = 0.05 * (-r / 6_500.0 - z / 3_000.0).exp() * hole;
     let arms = arm_strength(p[0], p[1], r);
     // The bar, some 3 kpc long and tilted 27° from the Sun's line, and the bulge round it.
     let (c, s) = (27f64.to_radians().cos(), 27f64.to_radians().sin());
@@ -114,7 +114,7 @@ pub fn dust(p: [f64; 3], finest: f64) -> f64 {
     // Little of it within the bar, which has swept its surroundings.
     let swept = 1.0 - 0.75 * (-(r / 7_500.0).powi(4)).exp();
     let arms = 0.4 + 0.6 * arm_strength(p[0], p[1], r) / 3.5;
-    (-layer).exp() * swept * arms * wisps(p, 1_100.0, finest, 1.0) * 0.5
+    (-layer).exp() * swept * arms * wisps(p, 560.0, finest, 1.0) * 0.62
 }
 
 /// How gas gathers: a number about 1 on average, near 0 in the gaps, up to ten and more in the
@@ -184,7 +184,16 @@ fn fractal(p: [f64; 3], size: f64, octaves: u32) -> f64 {
 /// What a named cloud adds at a point: how opaque it is there for each light year, and the light
 /// it gives (blue, green, red; as [`emission`]).
 pub fn cloud(n: &Nebula, p: [f64; 3], finest: f64) -> (f64, [f64; 3]) {
-    let depth = n.depth(p);
+    // Its edge is torn, its middle line winds: seen through two noises, a wide one and a finer.
+    let r = n.radius;
+    let q = [0, 1, 2].map(|k| {
+        let shift = k as f64 * 97.3 * r;
+        let at = |s: f64| [p[0] + shift, p[1] - shift * 0.7, p[2] + shift * s];
+        let wide = noise(at(0.3), r * 1.9) - 0.5;
+        let fine = noise(at(0.9), r * 0.55) - 0.5;
+        p[k] + r * (wide * 1.9 + fine * 0.8)
+    });
+    let depth = n.depth(q);
     if depth <= 0.0 {
         return (0.0, [0.0; 3]);
     }
@@ -194,10 +203,10 @@ pub fn cloud(n: &Nebula, p: [f64; 3], finest: f64) -> (f64, [f64; 3]) {
     };
     // Each has its own lumps: threads for the dark ones, softer veils for those that shine.
     let dark = n.glow == Glow::Dark;
-    let lumps = wisps(p, n.radius * 1.3, finest, if dark { 0.85 } else { 0.6 });
+    let lumps = wisps(p, r * 2.0, finest, if dark { 1.0 } else { 0.7 });
     // Through its middle, that makes its whole opacity and its whole light.
     let through = 1.0 / (1.35 * n.radius);
-    let opaque = n.dust * through * inside * lumps;
+    let opaque = n.dust * if dark { 0.6 } else { 1.0 } * through * inside * lumps;
     let shine = n.light * BRIGHTEST * through * inside * inside * lumps.min(4.0);
     let color = match n.glow {
         Glow::Dark => [0.0; 3],
@@ -227,7 +236,7 @@ pub fn glow(viewer: [f64; 3], direction: [f64; 3], fine: f64) -> [f64; 3] {
         emission,
         |p, finest| {
             // (Hardly any dust round the Sun: supernovae have blown it away.)
-            let bubble = ((far(p) - 300.0) / 900.0).clamp(0.0, 1.0);
+            let bubble = ((far(p) - 150.0) / 500.0).clamp(0.0, 1.0);
             if bubble > 0.0 {
                 dust(p, finest) * bubble * DUST_OPACITY
             } else {
@@ -252,7 +261,7 @@ pub fn look(
     // The named clouds the look goes through, from where to where.
     let mut through: Vec<(f64, f64, &Nebula)> = Vec::new();
     for n in clouds {
-        let (m, reach) = (n.middle(), n.reach());
+        let (m, reach) = (n.middle(), n.reach() + n.radius * TORN);
         let to = [0, 1, 2].map(|k| m[k] - start[k]);
         let along: f64 = (0..3).map(|k| to[k] * way[k]).sum();
         let aside = to.iter().map(|c| c * c).sum::<f64>() - along * along;
@@ -267,7 +276,7 @@ pub fn look(
     let mut depth: f64 = 0.0;
     let mut s = 0.0;
     while s < 90_000.0 {
-        let mut step = (s * 0.05).clamp(30.0, 1_500.0);
+        let mut step = f64::clamp(s * 0.05, 30.0, 1_500.0);
         for (from, to, n) in &through {
             if s >= *from && s < *to {
                 step = step.min(n.radius / 5.0);
@@ -312,11 +321,14 @@ pub fn look(
     light
 }
 
+/// How far beyond its own edge a named cloud's shreds go, in its radii.
+const TORN: f64 = 0.7;
+
 /// How much more dust dims blue, green and red than green.
 const REDDENING: [f64; 3] = [1.34, 1.0, 0.74];
 
 /// How bright the bar and bulge are, against the disc at the centre.
-const BAR: f64 = 12.0;
+const BAR: f64 = 7.0;
 
 /// How bright the brightest of the galaxy's middle looks from the Sun, in [`glow`]'s units.
 pub const BRIGHTEST: f64 = 9_000.0;
@@ -419,7 +431,7 @@ pub fn faint_stars(count: usize, from: f32, seen: impl Fn(f64, f64) -> f32) -> V
         let (u, v) = (next(), (1.0 - t) * 0.5);
         let light = f64::from(seen(u, v));
         let (keep, rank, hue) = (next(), next(), (next() + next() + next()) / 3.0);
-        if keep > 0.10 + 1.5 * light.sqrt() {
+        if keep > 0.07 + 1.7 * light.powf(0.7) {
             continue;
         }
         all.push(Faint {

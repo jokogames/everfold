@@ -123,7 +123,12 @@ fn main() -> Result<()> {
 /// The light of the uncatalogued galaxy and its clouds, seen from the Sun, as a picture.
 fn sky(out: &Path) -> Result<()> {
     let (width, height) = (milkyway::MAP_WIDTH, milkyway::MAP_HEIGHT);
-    let map = milkyway::sky_map([0.0; 3], width, height);
+    let mut map = vec![[0.0; 3]; width * height];
+    view::by_rows(&mut map, width, |y, row| {
+        let mut made = Vec::with_capacity(width);
+        milkyway::sky_row([0.0; 3], width, height, y, &mut made);
+        row.copy_from_slice(&made);
+    });
     let picture = image::RgbImage::from_raw(width as u32, height as u32, milkyway::encode_map(&map))
         .context("a map of its size")?;
     let mut file = std::io::BufWriter::new(std::fs::File::create(out)?);

@@ -16,7 +16,7 @@ const MIDDLE: (f64, f64) = (539.0, 240.0);
 const LEANS: f64 = 16.4;
 
 /// As in the client's `sky.rs`.
-const GLOW: f32 = 0.42;
+const GLOW: f32 = 0.55;
 const AIR: f32 = 0.0;
 
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -59,14 +59,33 @@ fn srgb(x: f32) -> u8 {
     (s * 255.0).round() as u8
 }
 
+/// Each row worked out, on two threads.
+pub fn by_rows(all: &mut [[f32; 3]], width: usize, work: impl Fn(usize, &mut [[f32; 3]]) + Sync) {
+    let rows = std::sync::Mutex::new(all.chunks_mut(width).enumerate());
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                loop {
+                    let next = rows.lock().ok().and_then(|mut rows| rows.next());
+                    let Some((y, row)) = next else {
+                        return;
+                    };
+                    work(y, row);
+                }
+            });
+        }
+    });
+}
+
 pub fn view(photo: &str, out: &str, map: Option<&str>) -> Result<()> {
     let (w, h) = SIZE;
     let photo = image::open(photo)?.to_rgb8();
     let photo = imageops::resize(&photo, w, h, imageops::FilterType::Triangle);
     let [right, up, forward] = camera();
     let map = map.map(image::open).transpose()?.map(|m| m.to_rgb8());
+    let map = &map;
     let light_at = |d: [f64; 3], fine: f64| -> [f32; 3] {
-        let Some(map) = &map else {
+        let Some(map) = map else {
             let [b, g, r] = mw::glow([0.0; 3], mw::galactic_direction_to_game(d), fine);
             return [r, g, b].map(|x| (x / mw::BRIGHTEST) as f32);
         };
@@ -77,17 +96,17 @@ pub fn view(photo: &str, out: &str, map: Option<&str>) -> Result<()> {
         p.0.map(|b| (f32::from(b) / 255.0).powi(2) * mw::MAP_MOST)
     };
     // Every other pixel, each way: a quick look.
-    let half = if map.is_some() { 1 } else { 2 };
+    let half = if map.is_some() { 1 } else { 3 };
     let (hw, hh) = (w / half, h / half);
     let mut light = vec![[0f32; 3]; (hw * hh) as usize];
-    for y in 0..hh {
-        for x in 0..hw {
+    by_rows(&mut light, hw as usize, |y, row| {
+        for (x, light) in (0..hw).zip(row) {
             let a = (f64::from(x) + 0.5) * f64::from(half) - f64::from(w) / 2.0;
-            let b = f64::from(h) / 2.0 - (f64::from(y) + 0.5) * f64::from(half);
+            let b = f64::from(h) / 2.0 - (y as f64 + 0.5) * f64::from(half);
             let d = unit([0, 1, 2].map(|k| right[k] * a + up[k] * b + forward[k] * FOCAL));
-            light[(y * hw + x) as usize] = light_at(d, f64::from(half) / FOCAL);
+            *light = light_at(d, f64::from(half) / FOCAL);
         }
-    }
+    });
     let mut lit = vec![[0f32; 3]; (w * h) as usize];
     for (i, p) in lit.iter_mut().enumerate() {
         let (x, y) = (i as u32 % w / half, i as u32 / w / half);
@@ -122,8 +141,9 @@ pub fn view(photo: &str, out: &str, map: Option<&str>) -> Result<()> {
         let x = (dot(right) / z * FOCAL + f64::from(w) / 2.0) as f32;
         let y = (f64::from(h) / 2.0 - dot(up) / z * FOCAL) as f32;
         let flux = 10f32.powf(-0.4 * (m - 6.5));
-        let radius = (1.6 * flux.powf(0.2)).clamp(1.6, 9.0);
-        let peak = (flux * 2.6 / (radius * radius)).min(40.0);
+        let radius = (1.25 * flux.powf(0.17)).clamp(1.25, 7.0);
+        let color = color.map(|c| c.powf(1.6));
+        let peak = (flux * 2.0 / (radius * radius)).min(40.0);
         let r = radius.ceil() as i32;
         for py in (y as i32 - r).max(0)..=(y as i32 + r).min(h as i32 - 1) {
             for px in (x as i32 - r).max(0)..=(x as i32 + r).min(w as i32 - 1) {
@@ -158,12 +178,13 @@ pub fn view(photo: &str, out: &str, map: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-const FAINT: usize = 120_000;
+const FAINT: usize = 100_000;
+const SATURATION: f32 = 0.55;
 
 /// The glow's colour on screen, as `glow.wgsl`.
 fn shade(c: [f32; 3]) -> [f32; 3] {
     let grey = c[0] * 0.3 + c[1] * 0.5 + c[2] * 0.2;
-    c.map(|x| (grey + (x - grey) * 0.8) * GLOW + AIR)
+    c.map(|x| (grey + (x - grey) * SATURATION) * GLOW + AIR)
 }
 
 fn galactic(d: [f64; 3]) -> [f64; 3] {

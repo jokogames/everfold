@@ -177,7 +177,7 @@ impl Material for GlowMaterial {
 /// `mmo_protocol::milkyway` and its named clouds: the same from every system near the Sun.
 const GLOW_MAP: &[u8] = include_bytes!("../assets/sky.jpg");
 /// How bright the galaxy's middle is drawn.
-const GLOW: f32 = 0.42;
+const GLOW: f32 = 0.55;
 /// Farther than this from the Sun, light years, the sky is another: its glow is worked out anew,
 /// in the background, from there.
 const ANOTHER_SKY: f64 = 40.0;

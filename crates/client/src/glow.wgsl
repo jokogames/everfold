@@ -47,6 +47,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let grey = dot(c, vec3<f32>(0.3, 0.5, 0.2));
     // (A fine grain, for the darkest shades not to be seen as steps.)
     let grain = (fract(52.98 * fract(dot(in.position.xy, vec2(0.0671, 0.00584)))) - 0.5) / 700.0;
-    let lit = mix(vec3<f32>(grey), c, 0.8) * shifted * light.x;
+    let lit = mix(vec3<f32>(grey), c, 0.55) * shifted * light.x;
     return vec4<f32>(max(lit + grain * sqrt(max(lit, vec3<f32>(0.0))), vec3<f32>(0.0)), 1.0);
 }
