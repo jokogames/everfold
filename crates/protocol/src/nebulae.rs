@@ -213,7 +213,9 @@ pub fn nebulae() -> &'static [Nebula] {
                 fr,
                 glow,
                 ends: ends.map(|(l, b)| place(l, b, pc)),
-                radius: pc * degrees.to_radians().tan() * LY_PER_PARSEC,
+                radius: pc * degrees.to_radians().tan() * LY_PER_PARSEC
+                    // (Round the dense part that has a name, thinner veils.)
+                    * if glow == Dark { 1.15 } else { 1.0 },
                 dust,
                 light,
             })

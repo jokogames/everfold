@@ -110,7 +110,13 @@ pub fn view(photo: &str, out: &str, map: Option<&str>) -> Result<()> {
     let mut lit = vec![[0f32; 3]; (w * h) as usize];
     for (i, p) in lit.iter_mut().enumerate() {
         let (x, y) = (i as u32 % w / half, i as u32 / w / half);
-        *p = shade(light[(y.min(hh - 1) * hw + x.min(hw - 1)) as usize]);
+        // (Smoothed between the pixels worked out, as the map is.)
+        let c = shade(light[(y.min(hh - 1) * hw + x.min(hw - 1)) as usize]);
+        let a = f64::from(i as u32 % w) + 0.5 - f64::from(w) / 2.0;
+        let b = f64::from(h) / 2.0 - f64::from(i as u32 / w) - 0.5;
+        let d = unit([0, 1, 2].map(|k| right[k] * a + up[k] * b + forward[k] * FOCAL));
+        let k = speckle(d);
+        *p = c.map(|c| c * k);
     }
     // The stars, as `stars.wgsl` draws them.
     let catalog = stars::Catalog::parse(stars::BRIGHT).map_err(|e| anyhow::anyhow!("{e:?}"))?;
@@ -180,6 +186,31 @@ pub fn view(photo: &str, out: &str, map: Option<&str>) -> Result<()> {
 
 const FAINT: usize = 100_000;
 const SATURATION: f32 = 0.55;
+
+/// As in `glow.wgsl`.
+fn speckle(d: [f64; 3]) -> f32 {
+    let hash = |p: [f32; 3]| {
+        let q = p.map(|c| (c * 0.1031).rem_euclid(1.0));
+        let dot = q[0] * (q[2] + 31.32) + q[1] * (q[1] + 31.32) + q[2] * (q[0] + 31.32);
+        let q = q.map(|c| c + dot);
+        ((q[0] + q[1]) * q[2]).rem_euclid(1.0)
+    };
+    let p = d.map(|c| c as f32 * 760.0 + 900.0);
+    let i = p.map(f32::floor);
+    let mut n = 0.0;
+    for corner in 0..8 {
+        let on = [0, 1, 2].map(|k| (corner >> k & 1) as f32);
+        let share: f32 = (0..3)
+            .map(|k| {
+                let f = p[k] - i[k];
+                let u = f * f * (3.0 - 2.0 * f);
+                if on[k] > 0.5 { u } else { 1.0 - u }
+            })
+            .product();
+        n += share * hash([0, 1, 2].map(|k| i[k] + on[k]));
+    }
+    0.86 + 1.5 * n.powi(4)
+}
 
 /// The glow's colour on screen, as `glow.wgsl`.
 fn shade(c: [f32; 3]) -> [f32; 3] {

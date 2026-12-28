@@ -68,7 +68,7 @@ pub fn emission(p: [f64; 3]) -> [f64; 3] {
     // a hole in the middle where the bar has swept it.
     let hole = 1.0 - (-(r / 9_000.0).powi(2)).exp() * 0.6;
     let thin = (-r / 8_500.0 - z / 1_000.0).exp() * hole;
-    let thick = 0.05 * (-r / 6_500.0 - z / 3_000.0).exp() * hole;
+    let thick = 0.085 * (-r / 6_500.0 - z / 3_000.0).exp() * hole;
     let arms = arm_strength(p[0], p[1], r);
     // The bar, some 3 kpc long and tilted 27° from the Sun's line, and the bulge round it.
     let (c, s) = (27f64.to_radians().cos(), 27f64.to_radians().sin());
@@ -107,14 +107,16 @@ pub fn dust(p: [f64; 3], finest: f64) -> f64 {
     // The layer is not flat: it waves up and down by some hundred light years.
     let wave = (noise([p[0], p[1], 0.0], 3_800.0) - 0.5) * 260.0;
     let z = (p[2] - wave).abs();
-    let layer = z / 330.0 + (r - SUN_FROM_CENTRE).max(-15_000.0) / 11_000.0;
+    // Here and there it is blown high above the plane, in tall wisps.
+    let high = 190.0 + 620.0 * noise(p, 900.0).powi(3);
+    let layer = z / high + (r - SUN_FROM_CENTRE).max(-15_000.0) / 11_000.0;
     if layer > 7.0 {
         return 0.0;
     }
     // Little of it within the bar, which has swept its surroundings.
-    let swept = 1.0 - 0.75 * (-(r / 7_500.0).powi(4)).exp();
+    let swept = 1.0 - 0.88 * (-(r / 9_000.0).powi(4)).exp();
     let arms = 0.4 + 0.6 * arm_strength(p[0], p[1], r) / 3.5;
-    (-layer).exp() * swept * arms * wisps(p, 560.0, finest, 1.0) * 0.62
+    (-layer).exp() * swept * arms * wisps(p, 560.0, finest, 1.15) * 0.5
 }
 
 /// How gas gathers: a number about 1 on average, near 0 in the gaps, up to ten and more in the
@@ -137,12 +139,12 @@ pub fn wisps(p: [f64; 3], size: f64, finest: f64, contrast: f64) -> f64 {
         // The large lumps are round, the finer ones are threads (sharp where the noise is 0).
         let threads = 1.0 - 3.1 * n.abs();
         let share = (octave as f64 / 3.0).min(0.75);
-        sum += (n * 1.7 * (1.0 - share) + threads * 0.55 * share) * weight;
-        weight *= 0.62;
+        sum += (n * 1.7 * (1.0 - share) + threads * 0.85 * share) * weight;
+        weight *= 0.78;
         width *= 0.47;
         octave += 1;
     }
-    (sum * 1.9 * contrast - 0.75 * contrast * contrast).exp()
+    (sum * 1.7 * contrast - 0.7 * contrast * contrast).exp()
 }
 
 /// Smooth noise from 0 to 1 at a point, its features about `size` wide: the same everywhere and
@@ -203,11 +205,11 @@ pub fn cloud(n: &Nebula, p: [f64; 3], finest: f64) -> (f64, [f64; 3]) {
     };
     // Each has its own lumps: threads for the dark ones, softer veils for those that shine.
     let dark = n.glow == Glow::Dark;
-    let lumps = wisps(p, r * 2.0, finest, if dark { 1.0 } else { 0.7 });
+    let lumps = wisps(p, r * 2.0, finest, if dark { 1.0 } else { 0.75 });
     // Through its middle, that makes its whole opacity and its whole light.
     let through = 1.0 / (1.35 * n.radius);
-    let opaque = n.dust * if dark { 0.6 } else { 1.0 } * through * inside * lumps;
-    let shine = n.light * BRIGHTEST * through * inside * inside * lumps.min(4.0);
+    let opaque = n.dust * if dark { 0.3 } else { 0.8 } * through * inside * lumps;
+    let shine = 1.6 * n.light * BRIGHTEST * through * inside * inside * lumps.min(4.0);
     let color = match n.glow {
         Glow::Dark => [0.0; 3],
         // Hydrogen's red (and its blue), oxygen's teal by the stars.
@@ -328,7 +330,7 @@ const TORN: f64 = 0.7;
 const REDDENING: [f64; 3] = [1.34, 1.0, 0.74];
 
 /// How bright the bar and bulge are, against the disc at the centre.
-const BAR: f64 = 7.0;
+const BAR: f64 = 8.5;
 
 /// How bright the brightest of the galaxy's middle looks from the Sun, in [`glow`]'s units.
 pub const BRIGHTEST: f64 = 9_000.0;

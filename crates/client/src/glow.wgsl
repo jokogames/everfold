@@ -26,6 +26,26 @@ const PI: f32 = 3.14159265;
 const CROWD: f32 = 1.5;
 const MOST: f32 = 2.0;
 
+// The stars too many and too faint to be told apart: not quite an even light.
+fn hash(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q += dot(q, q.zyx + 31.32);
+    return fract((q.x + q.y) * q.z);
+}
+
+fn speckle(d: vec3<f32>) -> f32 {
+    let p = d * 760.0 + 900.0;
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), u.x);
+    let b = mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), u.x);
+    let c = mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), u.x);
+    let e = mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), u.x);
+    let n = mix(mix(a, b, u.y), mix(c, e, u.y), u.z);
+    return 0.86 + 1.5 * n * n * n * n;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var d = normalize(in.world_position.xyz - view.world_position);
@@ -47,6 +67,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let grey = dot(c, vec3<f32>(0.3, 0.5, 0.2));
     // (A fine grain, for the darkest shades not to be seen as steps.)
     let grain = (fract(52.98 * fract(dot(in.position.xy, vec2(0.0671, 0.00584)))) - 0.5) / 700.0;
-    let lit = mix(vec3<f32>(grey), c, 0.55) * shifted * light.x;
+    let lit = mix(vec3<f32>(grey), c, 0.55) * speckle(g) * shifted * light.x;
     return vec4<f32>(max(lit + grain * sqrt(max(lit, vec3<f32>(0.0))), vec3<f32>(0.0)), 1.0);
 }
