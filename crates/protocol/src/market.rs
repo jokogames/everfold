@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::caves;
+use crate::minerals::{MINERALS, Mineral};
 use crate::nav::{Frame, Nav, PROXIMA, SOL, Site};
 use crate::powers;
 use crate::procgen::Rng;
@@ -26,15 +27,46 @@ pub enum Good {
     Titanium,
     Cobalt,
     Gold,
+    // What is dug (`minerals`), after the others: saves and prices know goods by their order.
+    Ice,
+    Salt,
+    Sulfur,
+    Gypsum,
+    Graphite,
+    Tholin,
+    Phosphate,
+    Galena,
+    Nickel,
+    Opal,
+    Peridot,
+    Thorium,
+    Platinum,
+    Iridium,
+    Diamond,
 }
 
-pub const GOODS: [Good; 6] = [
+pub const GOODS: [Good; 21] = [
     Good::Ore,
     Good::Iron,
     Good::Copper,
     Good::Titanium,
     Good::Cobalt,
     Good::Gold,
+    Good::Ice,
+    Good::Salt,
+    Good::Sulfur,
+    Good::Gypsum,
+    Good::Graphite,
+    Good::Tholin,
+    Good::Phosphate,
+    Good::Galena,
+    Good::Nickel,
+    Good::Opal,
+    Good::Peridot,
+    Good::Thorium,
+    Good::Platinum,
+    Good::Iridium,
+    Good::Diamond,
 ];
 
 impl Good {
@@ -48,20 +80,20 @@ impl Good {
         }
     }
 
-    pub fn mineral(self) -> Option<caves::Ore> {
-        caves::ORES.into_iter().find(|o| Good::of(*o) == self)
+    pub fn mineral(self) -> Option<Mineral> {
+        MINERALS.into_iter().find(|m| m.good() == self)
     }
 
     pub fn name(self, french: bool) -> &'static str {
         match self.mineral() {
-            Some(ore) => ore.name(french),
+            Some(mineral) => mineral.name(french),
             None if french => "Minerai brut",
             None => "Raw ore",
         }
     }
 
     pub fn color(self) -> [f32; 3] {
-        self.mineral().map_or([0.55, 0.45, 0.4], |o| o.color())
+        self.mineral().map_or([0.55, 0.45, 0.4], |m| m.look().color)
     }
 
     /// What one is worth on the whole, photons.
@@ -73,6 +105,21 @@ impl Good {
             Good::Titanium => 24.0,
             Good::Cobalt => 38.0,
             Good::Gold => 70.0,
+            Good::Ice => 5.0,
+            Good::Salt => 9.0,
+            Good::Sulfur => 10.0,
+            Good::Gypsum => 12.0,
+            Good::Graphite => 13.0,
+            Good::Tholin => 18.0,
+            Good::Phosphate => 34.0,
+            Good::Galena => 22.0,
+            Good::Nickel => 26.0,
+            Good::Opal => 85.0,
+            Good::Peridot => 95.0,
+            Good::Thorium => 80.0,
+            Good::Platinum => 130.0,
+            Good::Iridium => 170.0,
+            Good::Diamond => 260.0,
         }
     }
 
