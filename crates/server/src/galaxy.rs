@@ -609,9 +609,9 @@ impl Galaxy {
                 self.dirty = true;
             }
         }
-        let landed = self.players[name]
-            .place
-            .is_some_and(|p| p.frame != Frame::Station || (p.drift.is_some() && ship == Some(p.frame)));
+        let landed = self.players[name].place.is_some_and(|p| {
+            p.frame != Frame::Station || (p.drift.is_some() && ship == Some(p.frame))
+        });
         let out = starter.and_then(|id| self.unstow(id, landed || helm == Some(id)));
         let record = &self.players[name];
         let welcome = Welcome {
@@ -1831,6 +1831,14 @@ impl Galaxy {
         let floats = place.drift.is_some();
         let stands = place.frame.has_deck() || matches!(place.frame, Frame::Ground { .. });
         let now = self.time();
+        // From a deck, one flies up to one's ship, left outside it.
+        let outside = floats
+            && place.frame.has_deck()
+            && self.ships.values().any(|s| {
+                let at = &s.place;
+                let home = at.frame == Frame::Station && rules::in_hangar(at.position);
+                s.owner == name && !s.base && at.frame == place.frame && !home
+            });
         let Some(here) = self.present.get_mut(&presence) else {
             return false;
         };
@@ -1842,7 +1850,11 @@ impl Galaxy {
             false => (rules::MAX_WALK_SPEED, rules::WALK_SLACK),
         };
         let fast = !rules::within_speed(d, dt, speed, slack + here.leeway);
-        let held = if floats { here.afloat } else { stands };
+        let held = if floats {
+            here.afloat || outside
+        } else {
+            stands
+        };
         if !place.is_sane() || !held || fast || here.name != name || here.frame != place.frame {
             return false;
         }
@@ -2466,7 +2478,10 @@ mod tests {
             let made = galaxy.ship(ship.id).unwrap().place;
             let here = &galaxy.present[&alpha];
             assert_eq!(here.frame, made.frame);
-            assert!(!shipyard::lost(here.frame, here.from, false, &made), "{from:?}");
+            assert!(
+                !shipyard::lost(here.frame, here.from, false, &made),
+                "{from:?}"
+            );
             // Asked again, it stays where it waits.
             assert_eq!(galaxy.rebuild(alpha, "Alpha", design), None);
         }

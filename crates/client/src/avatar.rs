@@ -84,7 +84,8 @@ pub fn wear(
             Visibility::Hidden
         });
         if on && part.flame {
-            let flicker = 0.88 + 0.12 * (time.elapsed_secs() * 47.0 + entity.index_u32() as f32).sin();
+            let flicker =
+                0.88 + 0.12 * (time.elapsed_secs() * 47.0 + entity.index_u32() as f32).sin();
             let long = (0.25 + 0.75 * suited.thrust) * flicker;
             at.scale = Vec3::new(0.7 + 0.3 * suited.thrust, long, 0.7 + 0.3 * suited.thrust);
         }
@@ -372,8 +373,7 @@ fn thrusters(meshes: &mut Assets<Mesh>, l: &Look) -> (Vec<Thing>, Vec<Thing>) {
         (
             meshes.add(Capsule3d::new(0.03, 0.27)),
             l.dark.clone(),
-            at(0.0, 0.2, 0.19)
-                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            at(0.0, 0.2, 0.19).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
         ),
         (
             meshes.add(Capsule3d::new(0.045, 0.07)),
@@ -385,8 +385,7 @@ fn thrusters(meshes: &mut Assets<Mesh>, l: &Look) -> (Vec<Thing>, Vec<Thing>) {
         (
             meshes.add(Capsule3d::new(0.008, 0.075)),
             l.accent.clone(),
-            at(0.0, 0.37, -0.142)
-                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+            at(0.0, 0.37, -0.142).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
         ),
     ];
     let mut flames = Vec::new();
@@ -404,11 +403,15 @@ fn thrusters(meshes: &mut Assets<Mesh>, l: &Look) -> (Vec<Thing>, Vec<Thing>) {
         put(meshes.add(Capsule3d::new(0.068, 0.22)), &l.white, 0.0);
         put(meshes.add(Torus::new(0.06, 0.078)), &l.dark, 0.06);
         put(meshes.add(Torus::new(0.062, 0.073)), &l.accent, -0.07);
-        put(meshes.add(ConicalFrustum {
-            radius_top: 0.032,
-            radius_bottom: 0.055,
-            height: 0.07,
-        }), &l.metal, -0.2);
+        put(
+            meshes.add(ConicalFrustum {
+                radius_top: 0.032,
+                radius_bottom: 0.055,
+                height: 0.07,
+            }),
+            &l.metal,
+            -0.2,
+        );
         // Hung by its top, so that it grows downward; point down.
         flames.push((
             meshes.add(

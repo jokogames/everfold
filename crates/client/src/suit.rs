@@ -79,6 +79,28 @@ pub enum Offer {
     Returning(f32),
 }
 
+impl Offer {
+    /// What the prompt of E says of it.
+    pub fn line(self) -> String {
+        let far = |far: f32| distance_text(f64::from(far));
+        match self {
+            Offer::Nothing => String::new(),
+            Offer::Board => t("Get aboard", "Monter à bord").into(),
+            Offer::Return(m) => {
+                format!(
+                    "{}  ·  {}",
+                    t("Back to the ship", "Revenir au vaisseau"),
+                    far(m)
+                )
+            }
+            Offer::Returning(m) => {
+                let on = t("On the way back", "Retour au vaisseau");
+                format!("{on}  ·  {}  ·  {}", far(m), t("Stop", "Arrêter"))
+            }
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Suit {
     /// Floating.
@@ -94,6 +116,8 @@ pub struct Suit {
     /// How far the ship's hull is, if it is there.
     pub away: Option<f32>,
     pub offer: Offer,
+    /// The ship that E goes back to, while it offers to.
+    pub goal: Option<Entity>,
     /// Since when: the key that let one out does not bring one back in.
     begun: f64,
     /// Asked to step out, the ship not yet at rest.
@@ -413,12 +437,8 @@ pub fn step_out(
     helm.ship = None;
     helm.velocity = Vec3::ZERO;
     helm.said = Some((
-        t(
-            "In your suit: E brings you back to the ship",
-            "En combinaison : E vous ramène au vaisseau",
-        )
-        .into(),
-        now + 4.0,
+        t("Out in your suit", "Vous voilà dehors, en combinaison").into(),
+        now + 2.0,
     ));
 }
 
@@ -509,6 +529,7 @@ pub fn float(
             suit.end();
         }
         suit.offer = Offer::Nothing;
+        suit.goal = None;
         if rig.tilt != Quat::IDENTITY {
             rig.tilt = Quat::IDENTITY;
         }
@@ -528,7 +549,8 @@ pub fn float(
         name,
         |(_, there)| there.translation,
     );
-    let wants = keys.just_pressed(KeyCode::KeyE);
+    // (A switch or a lift at hand has E first.)
+    let wants = keys.just_pressed(KeyCode::KeyE) && !activator.0 && lift.near.is_none();
 
     if !suit.on {
         // On one's feet again, the horizon comes level.
@@ -545,7 +567,7 @@ pub fn float(
             || lift.near.is_some()
             || helm.asked.is_some()
             || !frame.has_deck()
-            || autopilot.engaged();
+            || (autopilot.engaged() && !autopilot.on_foot());
         let feet = at.translation;
         let away = ship.filter(|_| !busy).and_then(|(s, (_, there))| {
             let out = out_of_reach(frame, feet, there.translation);
@@ -553,7 +575,8 @@ pub fn float(
                 .then(|| from_hull(s, there, feet))
         });
         suit.offer = away.map_or(Offer::Nothing, Offer::Return);
-        if away.is_some() && wants {
+        suit.goal = ship.filter(|_| away.is_some()).map(|(_, (e, _))| e);
+        if away.is_some() && (wants || autopilot.on_foot()) {
             at.translation += Vec3::Y * MIDDLE;
             suit.float(
                 rig.tilt * Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch),
@@ -619,7 +642,7 @@ pub fn float(
         .map(|(_, s, there, _)| (from_hull(s, there, at.translation), s.id))
         .filter(|(far, _)| *far < rules::SUIT_BOARD)
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    let mut ask = |helm: &mut Helm, id: u64| {
+    let ask = |helm: &mut Helm, id: u64| {
         if let Some(connection) = &connection {
             // Where one is first, for the server to know the hull is near.
             connection.send(ClientMessage::Moved {
@@ -740,10 +763,7 @@ pub fn float(
         // Led back, one looks where one goes.
         let top = suit.look * Vec3::Y;
         let ahead = Transform::default().looking_to(way, top).rotation;
-        suit.look = suit
-            .look
-            .slerp(ahead, 1.0 - (-1.8 * dt).exp())
-            .normalize();
+        suit.look = suit.look.slerp(ahead, 1.0 - (-1.8 * dt).exp()).normalize();
     }
     suit.look = levelled(suit.look, up, 1.0 - (-LEVEL_LAG * dt).exp());
     suit.body = suit
@@ -814,6 +834,7 @@ pub fn float(
     player.grounded = false;
     (rig.yaw, rig.pitch, rig.tilt) = (0.0, 0.0, suit.look);
     suit.away = hull;
+    suit.goal = ship.map(|(_, (e, _))| e);
     suit.offer = match (suit.back, beside, hull) {
         (Some(_), _, Some(far)) => Offer::Returning(far),
         (_, Some(_), _) => Offer::Board,
@@ -980,8 +1001,12 @@ mod tests {
     #[test]
     fn one_steps_out_beside_the_hull_and_sees_the_ship() {
         let grid = hull();
-        let at = Transform::from_xyz(40.0, -3.0, 7.0)
-            .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.7, 0.4, 2.0));
+        let at = Transform::from_xyz(40.0, -3.0, 7.0).with_rotation(Quat::from_euler(
+            EulerRot::YXZ,
+            0.7,
+            0.4,
+            2.0,
+        ));
         let around = around(&grid, &at);
         let (spot, look) = beside(&around, &at, 10.0);
         assert!(!around.hits(spot, at.rotation));

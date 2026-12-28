@@ -60,6 +60,7 @@ impl Plugin for PlayerPlugin {
                 (
                     grab_cursor,
                     look.run_if(not(crate::ship::piloting)),
+                    draw_back.run_if(crate::ship::piloting),
                     find_ground,
                     walk.run_if(
                         not(crate::compas::building)
@@ -95,6 +96,11 @@ impl Plugin for PlayerPlugin {
 const BEHIND: f32 = 4.5;
 const FARTHEST: f32 = 12.0;
 const NEAREST: f32 = 1.5;
+/// At a ship's controls: how near and how far the view is drawn, against its usual place.
+const SHIP_NEAREST: f32 = 0.55;
+const SHIP_FARTHEST: f32 = 9.0;
+/// How fast the view gets where the wheel sends it, a second.
+const ZOOM: f32 = 11.0;
 
 /// The dot in the middle of the view, in first person.
 #[derive(Component)]
@@ -186,6 +192,8 @@ pub struct CameraRig {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
+    /// At a ship's controls, how far behind it: 1 is the usual.
+    pub away: f32,
     /// How the view is turned on top of that, for who only looks on: come from another frame, its
     /// horizon is not level yet.
     pub tilt: Quat,
@@ -285,6 +293,7 @@ fn spawn_player(
         yaw: place.heading,
         pitch: if graphics.first_person() { 0.0 } else { -0.25 },
         distance: if graphics.first_person() { 0.0 } else { BEHIND },
+        away: 1.0,
         tilt: Quat::IDENTITY,
     });
     commands.spawn((
@@ -460,8 +469,6 @@ fn look(
     buttons: Res<ButtonInput<MouseButton>>,
     mouse: Res<Mouse>,
     compas: Option<Res<crate::compas::Compas>>,
-    settings: Res<crate::settings::Settings>,
-    places: Res<crate::travel::NavPanel>,
     keys: Res<ButtonInput<KeyCode>>,
     (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
     mut graphics: ResMut<Graphics>,
@@ -494,14 +501,11 @@ fn look(
         rig.distance = if graphics.first_person() { 0.0 } else { BEHIND };
         rig.pitch = rig.pitch.clamp(-1.3, 0.9);
     }
-    // In build mode the wheel goes along the belt; over a panel it goes through its rows.
-    if building || settings.open || places.open {
+    // In build mode the wheel moves the Compas itself; over a panel it goes through its rows.
+    if building || mouse.open {
         return;
     }
-    let lines = match scroll.unit {
-        MouseScrollUnit::Line => scroll.delta.y,
-        MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
-    };
+    let lines = notches(&scroll);
     if lines == 0.0 {
         return;
     }
@@ -519,6 +523,27 @@ fn look(
     } else {
         rig.distance = next.min(FARTHEST);
     }
+}
+
+/// How many notches the wheel turned, away from the player above zero.
+pub fn notches(scroll: &AccumulatedMouseScroll) -> f32 {
+    match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+    }
+}
+
+/// At a ship's controls, the wheel draws the view nearer and farther too.
+fn draw_back(scroll: Res<AccumulatedMouseScroll>, mouse: Res<Mouse>, mut rig: ResMut<CameraRig>) {
+    let lines = notches(&scroll);
+    if lines != 0.0 && !mouse.open {
+        rig.away = drawn(rig.away, lines);
+    }
+}
+
+/// So many notches nearer, or farther below zero.
+fn drawn(away: f32, lines: f32) -> f32 {
+    (away * (-0.13 * lines).exp()).clamp(SHIP_NEAREST, SHIP_FARTHEST)
 }
 
 pub fn keys_direction(keys: &ButtonInput<KeyCode>) -> Vec2 {
@@ -997,6 +1022,8 @@ fn animate(
 pub fn follow_camera(
     (time, graphics): (Res<Time>, Res<Graphics>),
     (mut flown, mut gait, mut aloof): (Local<Option<Quat>>, Local<(f32, f32)>, Local<f32>),
+    // Where the wheel sends the view, reached smoothly: behind a ship, behind the player.
+    (mut away, mut behind): (Local<Option<f32>>, Local<f32>),
     (rig, compas, helm, travel, suit, ghost): (
         Option<Res<CameraRig>>,
         Option<Res<crate::compas::Compas>>,
@@ -1058,7 +1085,27 @@ pub fn follow_camera(
         let view = flown.map_or(turned, |v| v.slerp(turned, k)).normalize();
         *flown = Some(view);
         let at = at.with_rotation((frame.rotation.inverse() * view).normalize());
-        let mut view = pilot_view(&at, ship.extent);
+        let near = pilot_view(&at, ship.extent);
+        let wished = away.unwrap_or(rig.away);
+        let wished = wished + (rig.away - wished) * (1.0 - (-ZOOM * time.delta_secs()).exp());
+        *away = Some(wished);
+        let from = |k: f32| at.translation + (near.translation - at.translation) * k;
+        // Drawn far back, not through what is behind the ship: the hangar's walls, the ground.
+        let clear = |at: Vec3| match ship.frame {
+            _ if ship.warp.is_some() => true,
+            Frame::Station if mmo_protocol::rules::in_hangar(near.translation.to_array()) => {
+                mmo_protocol::rules::in_hangar((at + Vec3::Y).to_array())
+            }
+            Frame::Ground { .. } => {
+                (underfoot.0.as_ref()).is_none_or(|site| at.y > site.height(at.x, at.z) + 0.6)
+            }
+            _ => true,
+        };
+        let mut k = wished.min(1.0);
+        while k < wished && clear(from(k + 0.1)) {
+            k += 0.1;
+        }
+        let mut view = near.with_translation(from(k.min(wished)));
         // Going round a sight, it draws back over the ship, out of what there is to see.
         let wanted = f32::from(u8::from(travel.phase == crate::travel::Phase::Contemplate));
         *aloof += (wanted - *aloof) * (0.6 * time.delta_secs()).min(1.0);
@@ -1096,6 +1143,7 @@ pub fn follow_camera(
         return;
     }
     if rig.first_person() {
+        *behind = 0.0;
         // From the eyes, swaying a little with the steps.
         let speed = body.velocity.xz().length();
         let dt = time.delta_secs();
@@ -1120,7 +1168,9 @@ pub fn follow_camera(
     let back = look * Vec3::Z;
     // (From the player outward: never to the far side of a wall.)
     let mut distance = 0.6;
-    while distance < rig.distance {
+    *behind += (rig.distance - *behind) * (1.0 - (-ZOOM * time.delta_secs()).exp());
+    let wished = *behind;
+    while distance < wished {
         let at = target + back * (distance + 0.25);
         // In a room, under its ceiling, above its floor: not inside a wall, a roof, the deck or
         // something standing on it.
@@ -1179,7 +1229,7 @@ pub fn follow_camera(
         }
         distance += 0.25;
     }
-    let distance = distance.min(rig.distance.max(0.6));
+    let distance = distance.min(wished.max(0.6));
     let local = Transform::from_translation(target + back * distance).with_rotation(look);
     camera.translation = frame.translation + frame.rotation * local.translation;
     camera.rotation = frame.rotation * local.rotation;
@@ -1227,6 +1277,15 @@ fn report(
 mod tests {
     use super::*;
     use crate::voxel::Finish;
+
+    #[test]
+    fn the_wheel_draws_the_view_back_and_in_again() {
+        let back = drawn(1.0, -3.0);
+        assert!(back > 1.3);
+        assert!((drawn(back, 3.0) - 1.0).abs() < 1e-5);
+        assert_eq!(drawn(1.0, -500.0), SHIP_FARTHEST);
+        assert_eq!(drawn(1.0, 500.0), SHIP_NEAREST);
+    }
 
     /// A station floor under y = 0, and a ship: a slab of 2 by 2 metres, its top 1 m up.
     fn scene() -> (Grid, Grid, Transform) {

@@ -1235,6 +1235,11 @@ pub fn fly(
 
     // Launching: the ship flies itself out of the hangar, its nose turning to the mouth.
     if let Some(&next) = helm.launch.first() {
+        if stop && autopilot.engaged() {
+            autopilot.cancel();
+            helm.said = Some((crate::travel::turned_off().into(), now + 2.5));
+        }
+        autopilot.hold();
         let rising = helm.launch.len() == 3;
         let top = if rising { RISE } else { LAUNCH_SPEED };
         let to = next - at.translation;
@@ -1266,10 +1271,7 @@ pub fn fly(
             }
         } else if stop {
             autopilot.cancel();
-            helm.said = Some((
-                t("Autopilot off", "Pilote automatique coupé").into(),
-                now + 2.5,
-            ));
+            helm.said = Some((crate::travel::turned_off().into(), now + 2.5));
         } else {
             let velocity = helm.velocity;
             autopilot.steer(
@@ -1389,10 +1391,7 @@ pub fn fly(
     if autopilot.engaged() {
         if stop || (input.0.is_none() && wish != Vec3::ZERO) {
             autopilot.cancel();
-            helm.said = Some((
-                t("Autopilot off", "Pilote automatique coupé").into(),
-                now + 2.5,
-            ));
+            helm.said = Some((crate::travel::turned_off().into(), now + 2.5));
         } else if let Some((w, r, f)) = autopilot.steer(
             &cosmos,
             frame,

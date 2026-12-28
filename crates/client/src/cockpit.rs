@@ -26,7 +26,8 @@ impl Plugin for CockpitPlugin {
         app.add_systems(OnEnter(Screen::Playing), spawn)
             .add_systems(
                 Update,
-                (instruments, voyage, prompt).run_if(in_state(Screen::Playing)),
+                (instruments, voyage.before(crate::pilot::Shows), prompt)
+                    .run_if(in_state(Screen::Playing)),
             );
     }
 }
@@ -37,11 +38,12 @@ struct Cockpit;
 struct BoostGauge;
 #[derive(Component)]
 struct HoldGauge;
+/// Where the autopilot is taking one, at the top of the screen.
 #[derive(Component)]
-struct VoyagePanel;
+pub struct VoyagePanel;
 #[derive(Component)]
 struct VoyageGauge;
-/// "X: stop", while it can be.
+/// The key that turns the autopilot off, while it can be.
 #[derive(Component)]
 struct StopHint;
 #[derive(Component)]
@@ -186,7 +188,7 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                 card.spawn((
                     line(JustifyContent::SpaceBetween),
                     children![
-                        (Says::Doing, kicker("", ACCENT)),
+                        (Says::Doing, kicker("", GO)),
                         (Says::Arrival, label("", 13.0, 600, SOFT)),
                     ],
                 ));
@@ -211,7 +213,10 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                     card.spawn((
                         StopHint,
                         line(JustifyContent::FlexEnd),
-                        children![key("X"), label(t("Stop", "Arrêter"), 13.0, 500, SOFT)],
+                        children![
+                            key(crate::pilot::CAP),
+                            label(t("Autopilot off", "Couper le pilote auto"), 13.0, 500, SOFT)
+                        ],
                     ));
                 }
             });
@@ -514,9 +519,10 @@ fn prompt(
     players: Query<(&Transform, &Footing), With<Player>>,
     ships: Query<(&Ship, &Transform), Without<Player>>,
     flown: Query<&Ship, With<Helmed>>,
-    (context, lift): (
+    (context, lift, suit): (
         Res<crate::context::Context>,
         Res<crate::station::lift::Lift>,
+        Res<crate::suit::Suit>,
     ),
     mut panels: Query<&mut Visibility, (With<PromptPanel>, Without<PromptKey>)>,
     mut caps: Query<(&mut Visibility, &mut Node), With<PromptKey>>,
@@ -553,7 +559,11 @@ fn prompt(
             usable = true;
             line = t("Lift: the whole station", "Ascenseur : toute la station").into();
         }
+    } else if suit.offer != crate::suit::Offer::Nothing && !activator.0 {
+        usable = true;
+        line = suit.offer.line();
     } else if helm.ship.is_none()
+        && !suit.on
         && !building
         && !activator.0
         && let Ok((body, footing)) = players.single()

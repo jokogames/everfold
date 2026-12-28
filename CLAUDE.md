@@ -264,6 +264,10 @@ The project will be renamed (probably "Big Rip").
   a pause. Code reached from `solo` must stay free of files, threads, `tokio::time` and `std` clocks,
   and never hold a frame long. CI's "Build web (solo)" makes `mmo-web-solo.zip`
   (`deploy/web-solo.sh`), which `deploy/itch.sh` sends to itch.io's `web` channel.
+- 2026-12-28: One gets out of one's ship anywhere in space, in a futurist astronaut's suit
+  (protocol 27). F at the controls: the ship comes to rest, one floats beside it; nobody is ever
+  lost: E takes the controls beside the hull, and from anywhere else has the suit fly back and board
+  by itself.
 
 ## Status
 
@@ -452,5 +456,13 @@ where the posts, the counters and the rocks are, the auctions. On the server `ga
 and `ghost.rs` (the spectator: a place in 64 bits in a frame of its own; nothing of it is sent).
 Captures: `--show market:<0 or 1>` with a trading post within reach, `views:` lines with
 `ghost:<beacon>` for `--name Observer`.
+
+Then (protocol 27, 2026-12-28): the spacewalk. `suit.rs` (client) is all of it: stepping out, the
+view turned every way, the thrusters, what stops a body, the way back round obstacles, landing on
+one's feet in the hangar or on the platform. While one floats, `Place::drift` is how the body lies
+and the position is that of its middle, not of its feet. The rules (`rules::SUIT_*`) are the
+server's too (`Presence::afloat`); one who floats must have a ship of theirs in the same frame.
+`avatar.rs`: `Gait::Floating`, and `Suited` on a body puts the helmet and the thrusters on (`wear`).
+Captures `suit` (before the hangar) and `suit-saturn`, a picture at each step.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

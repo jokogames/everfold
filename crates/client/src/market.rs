@@ -246,7 +246,7 @@ fn reach(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     cosmos: Res<Cosmos>,
-    ghost: Res<Ghost>,
+    (ghost, suit): (Res<Ghost>, Res<crate::suit::Suit>),
     helm: Res<Helm>,
     compas: Option<Res<crate::compas::Compas>>,
     typing: Res<crate::typing::Typing>,
@@ -255,7 +255,7 @@ fn reach(
     walkers: Query<(&Footing, &Transform), With<Player>>,
 ) {
     let flying = helm.ship.is_some();
-    let place = if ghost.on || compas.is_some_and(|c| c.active) {
+    let place = if ghost.on || suit.on || compas.is_some_and(|c| c.active) {
         None
     } else if flying {
         flown

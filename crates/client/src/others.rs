@@ -243,10 +243,7 @@ fn glide(
         &Footing,
         &Children,
     )>,
-    mut models: Query<
-        (&mut Transform, &mut Gait, &mut Suited),
-        (With<OtherModel>, Without<Other>),
-    >,
+    mut models: Query<(&mut Transform, &mut Gait, &mut Suited), (With<OtherModel>, Without<Other>)>,
 ) {
     let dt = time.delta_secs().min(0.1);
     if dt <= 0.0 {
