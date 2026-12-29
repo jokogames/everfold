@@ -2008,7 +2008,9 @@ fn marker(
     turn.rotation = Rot2::radians(angle);
     let straight = eye.translation().distance(world);
     let walks = on_foot && suit.goal.is_none();
-    let far = trail.left.filter(|_| walks).unwrap_or(straight);
+    // (Afloat, to the hull, as the panel below says.)
+    let hull = suit.away.filter(|_| suit.on);
+    let far = trail.left.filter(|_| walks).or(hull).unwrap_or(straight);
     set_text_in(&mut texts.p0(), name);
     set_text_in(&mut texts.p1(), &distance_text(f64::from(far)));
 }

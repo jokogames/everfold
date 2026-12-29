@@ -33,7 +33,7 @@ use crate::ship::{Helm, INSIDES, Obstacles, Ship, keep_out, obstacles, place_in}
 use crate::space::{Cosmos, distance_text, speed_parts};
 use crate::station::{Insides, Station};
 use crate::travel::{Autopilot, Passage, Phase};
-use crate::ui::{self, ACCENT, BRIGHT, GO, Icon, Icons, SOFT, floating, icon, kicker, label};
+use crate::ui::{self, ACCENT, BRIGHT, GO, Icon, Icons, SOFT, icon, kicker, label};
 use crate::voxel::{Grid, Solid, VoxelBody};
 use crate::{InGame, Screen, Session, way};
 
@@ -871,7 +871,6 @@ enum Reads {
     Speed,
     Unit,
     Away,
-    State,
 }
 
 fn spawn_panel(mut commands: Commands, icons: Res<Icons>) {
@@ -893,7 +892,6 @@ fn spawn_panel(mut commands: Commands, icons: Res<Icons>) {
             },
         ))
         .with_children(|bottom| {
-            bottom.spawn((Reads::State, floating("", 15.0, 600, BRIGHT)));
             bottom
                 .spawn((
                     Node {
@@ -959,10 +957,6 @@ fn read(
             Reads::Away => suit
                 .away
                 .map_or_else(|| "–".into(), |far| distance_text(f64::from(far))),
-            Reads::State if suit.back.is_some() => {
-                t("Back to the ship", "Retour au vaisseau").into()
-            }
-            Reads::State => String::new(),
         };
         ui::set_text(&mut text, said);
     }
