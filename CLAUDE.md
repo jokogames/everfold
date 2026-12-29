@@ -223,8 +223,10 @@ The project will be renamed (probably "Big Rip").
   (`crates/client/assets/sky.jpg`); far from the Sun it is worked out anew. `mmo-starmap view` sets
   it beside the photograph: compare after any change. Those clouds are systems one goes to, after
   the rare objects; round their beacon hang banks of gas (`gas.rs`, drawn by the client's `gas.wgsl`:
-  one sum, written twice), taken in by holding the laser's button, into the ship's hold and then
-  the goods one sells.
+  one sum, written twice; its noise comes from one lattice of bytes, `gas::lattice`, a 3D texture
+  for the shader), taken in by holding the laser's button, into the ship's hold and then
+  the goods one sells (protocol 31). `gas::Clear` says how much starlight
+  comes through; `graphics.rs` sets the number of steps, few on phones.
 - 2026-12-23: Everlasting Encounter is immense and all of it can be visited
   (`mmo_protocol::city`): each tower, the Nave, the turning rings, the sister stations have their
   storeys, their halls (made again from their place when one comes near: `station/halls.rs`,
