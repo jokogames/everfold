@@ -216,7 +216,7 @@ pub struct PlayerRecord {
     #[serde(default)]
     pub helm: Option<u64>,
     /// The places they keep, by their beacons; none until they first come.
-    #[serde(default)]
+    #[serde(default, with = "mmo_protocol::universe::wire::maybe_beacons")]
     pub bookmarks: Option<Vec<u32>>,
     /// Survival or creative; and whether they are out of it, looking on, while they are here.
     #[serde(default)]

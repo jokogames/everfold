@@ -28,6 +28,7 @@
 //!   once the autopilot is off.
 //!   `trip:<beacon>` goes to another place (`trip:0` home, from a world's ground), by its number
 //!   or a part of its English name.
+//!   `trip:andromeda0` and on: the places of Andromeda the navigation proposes.
 //! - `platform` (`--name Special`): Special's platform: a picture (`<file>-<step>.png`) from where
 //!   one arrives, from over it, and at each experiment, its activators turned.
 //! - `views:<file>`: one picture (`<file>-<name>.png`) from each view a file lists (see `views`).
@@ -988,6 +989,13 @@ fn spacewalk(
     }
 }
 
+/// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons.
+fn landfall(cosmos: &crate::space::Cosmos, name: &str) -> Option<u32> {
+    let k: usize = name.strip_prefix("andromeda")?.parse().ok()?;
+    let landfall = mmo_protocol::universe::landfalls().get(k)?;
+    cosmos.nav.star_beacon(landfall.system)
+}
+
 /// The whole trip to the first bookmark, the autopilot alone at work.
 #[allow(clippy::too_many_arguments)]
 fn trip(
@@ -1017,7 +1025,7 @@ fn trip(
         to.parse().ok().or_else(|| {
             let named = |b: &mmo_protocol::nav::Beacon| b.name(false).contains(to);
             let at = cosmos.nav.beacons.iter().position(named);
-            at.map(|id| id as u32)
+            at.map(|id| id as u32).or_else(|| landfall(&cosmos, to))
         })
     });
     if scenario.step >= 8 {
@@ -1331,7 +1339,8 @@ fn platform(
 /// `views:<file>`: from one view to the next, as the file says, a line each: a name, `walk`,
 /// `fly` (the Compas) or `ghost:<beacon>` (a spectator, from that beacon, by its number or its
 /// English name, `_` for a space; `ghost:town`, from the middle of the party city), x, y, z, yaw,
-/// pitch, and how long to wait before its picture, seconds. `mode:<0 to 2>` asks for that mode, its
+/// pitch, and how long to wait before its picture, seconds. (`gaze:<beacon>` is the same, but looks
+/// along x, y, z whatever turns there, its yaw and pitch meaning nothing.) `mode:<0 to 2>` asks for that mode, its
 /// numbers but the last meaning nothing.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn views(
@@ -1348,6 +1357,7 @@ pub fn views(
     ),
     connection: Option<Res<crate::net::Connection>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    camera: Query<&GlobalTransform, With<crate::sky::MainCamera>>,
     mut frames: Local<u32>,
     mut at: Local<(usize, f64, bool)>,
     mut list: Local<Option<Vec<(String, String, [f32; 6])>>>,
@@ -1385,6 +1395,17 @@ pub fn views(
         }
         return;
     };
+    if at.2
+        && how.starts_with("gaze:")
+        && let Ok(camera) = camera.single()
+    {
+        // What the view hangs in may turn: found from how the camera was last.
+        let look = rig.tilt * Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch);
+        let hangs = camera.rotation() * look.inverse();
+        let way = hangs.inverse() * Vec3::new(*x, *y, *z).normalize_or(Vec3::X);
+        rig.tilt = Quat::IDENTITY;
+        (rig.yaw, rig.pitch) = ((-way.x).atan2(-way.z), way.y.asin());
+    }
     // Another way of playing asked for, and nothing else.
     if let Some(mode) = how.strip_prefix("mode:")
         && !at.2
@@ -1403,12 +1424,14 @@ pub fn views(
         if compas.active {
             compas.active = false;
         }
-        if let Some(host) = how.strip_prefix("ghost:") {
+        let host = how.strip_prefix("ghost:");
+        if let Some(host) = host.or_else(|| how.strip_prefix("gaze:")) {
             let named = host.replace('_', " ");
             let id = host.parse().ok().or_else(|| {
                 let at = cosmos.nav.beacons.iter().position(|b| b.en == named);
                 at.map(|i| i as u32)
             });
+            let id = id.or_else(|| landfall(&cosmos, host));
             let frame = if host == "town" {
                 Some(mmo_protocol::town::placed().frame)
             } else {
