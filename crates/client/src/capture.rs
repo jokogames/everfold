@@ -1703,7 +1703,7 @@ fn scenario(
             }
             wanted.step = 1;
         }
-        (Some("gates"), 0) if elapsed > 1.0 => {
+        (Some(name @ ("gates" | "gates-or" | "gates-switch")), 0) if elapsed > 1.0 => {
             // A board of small gates, line after line: a switch, and what it goes through.
             use mmo_protocol::logic::{Kind, Spot};
             use mmo_protocol::small::{Small, SmallEdit};
@@ -1713,6 +1713,11 @@ fn scenario(
                 transform.translation = Vec3::new(9.0, 0.0, -36.0);
                 compas.fly_out(Vec3::new(5.5, 1.55, -45.0));
                 compas.set_grain(2);
+                match name {
+                    "gates-or" => compas.picked = Some(Kind::Or.paint()),
+                    "gates-switch" => compas.picked = Some(Kind::Activator.paint()),
+                    _ => {}
+                }
                 rig.yaw = 0.0;
                 rig.pitch = -0.1;
                 let spot = |x: u16, y: u16| Spot {

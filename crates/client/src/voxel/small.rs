@@ -195,10 +195,11 @@ impl Grid {
         let full = |v: Voxel| v != AIR && self.finish(v) != Finish::Screen;
         let mut planes: BTreeMap<Plane, BTreeMap<(u16, u16), ()>> = BTreeMap::new();
         for (small, paint) in node.leaves() {
-            if paint == AIR {
+            let finish = self.finish(paint);
+            // (Active blocks are drawn apart: `small_devices`.)
+            if paint == AIR || finish == Finish::Screen {
                 continue;
             }
-            let finish = self.finish(paint);
             let glass = finish == Finish::Glass;
             let at = IVec3::from_array(small.at.map(i32::from));
             let is = |p: IVec3| self.part(cell, small.grain, p).all(&opaque);
@@ -431,6 +432,12 @@ mod tests {
         grid.carve(IVec3::ZERO, small([1, 1, 1]), lit);
         assert_eq!(screens(&grid), 24);
         assert_eq!(grid.at_spot(spot([1, 1, 1])), lit);
+        // The whole region drawn again has the same screens, and nothing else among them.
+        let all = grid.region_meshes(IVec3::ZERO);
+        let (_, mesh) = all.iter().find(|(f, _)| *f == Finish::Screen).unwrap();
+        assert_eq!(mesh.indices().unwrap().len() / 6, 24);
+        let uvs = mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap();
+        assert_eq!(uvs.len(), mesh.count_vertices());
     }
 
     #[test]
