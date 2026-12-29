@@ -231,6 +231,7 @@ mod tests {
             position: [5.0, 0.0, -78.0],
             heading: 1.0,
             frame: Frame::Station,
+            drift: None,
         };
         solo.say(ClientMessage::Moved { place });
         // Told to others only, and there is nobody.

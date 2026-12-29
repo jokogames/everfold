@@ -109,6 +109,7 @@ impl Plugin for ShipPlugin {
                     fly,
                     glide,
                     warp_along,
+                    (crate::suit::step_out, crate::suit::float).chain(),
                     place_in_frames,
                     lasers,
                     place_beam,
@@ -138,7 +139,7 @@ pub struct Ship {
     nose: Option<Quat>,
     /// Some of its voxels (all of a small ship), tested against the station's in flight, and
     /// fewer, against the rest.
-    probes: Vec<Vec3>,
+    pub probes: Vec<Vec3>,
     coarse: Vec<Vec3>,
     /// How far its farthest voxel is from its core, metres.
     pub extent: f32,
@@ -167,6 +168,8 @@ pub struct Ship {
 impl Ship {
     /// Whether it is this player's own ship, waiting for them at the station, at Special's
     /// platform or where it landed.
+    ///
+    /// (Who floats beside theirs finds it by [`crate::suit::mine`].)
     pub fn waits_for(&self, name: &str) -> bool {
         let down = self.frame.has_deck() || matches!(self.frame, Frame::Ground { .. });
         self.starter && self.owner == name && down && self.warp.is_none()
@@ -302,7 +305,7 @@ pub struct Helm {
     /// Asked to stop where it is, out of ultra-boost too (as X does).
     pub stop: bool,
     /// Stopped by X, not yet at rest: it brakes gently.
-    easing: bool,
+    pub easing: bool,
     /// When it was last asked to stop to go elsewhere.
     turned: f64,
 }
@@ -432,6 +435,7 @@ fn spawn_ship(
             grid.set(IVec3::from_array(at), voxel);
         }
     }
+    grid.divide_all(&ship.small);
     let spawned = commands.spawn((
         InGame,
         Ship {
@@ -822,7 +826,7 @@ fn take_or_leave(
     mut helm: ResMut<Helm>,
     mut rig: ResMut<crate::player::CameraRig>,
     compas: Option<Res<crate::compas::Compas>>,
-    mut autopilot: ResMut<Autopilot>,
+    (mut autopilot, mut suit): (ResMut<Autopilot>, ResMut<crate::suit::Suit>),
     cosmos: Res<Cosmos>,
     mut players: Query<(&mut Player, &mut Transform, &mut Visibility, &mut Footing)>,
     ships: Boarded,
@@ -838,7 +842,8 @@ fn take_or_leave(
     let pressed = keys.just_pressed(KeyCode::KeyF)
         || ((helm.ship.is_none() && !activator.0 || landed) && keys.just_pressed(KeyCode::KeyE))
         || (landed && autopilot.phase == Phase::StepOut);
-    if !pressed || compas.is_some_and(|c| c.active) {
+    // (Out in their suit, they get back aboard by its thrusters: `suit.rs`.)
+    if !pressed || compas.is_some_and(|c| c.active) || suit.on {
         return;
     }
     let (Ok((mut player, mut body, mut seen, mut footing)), Ok(insides)) =
@@ -878,15 +883,19 @@ fn take_or_leave(
             autopilot.landed(now);
             return;
         }
-        if !ship.frame.has_deck() || ship.warp.is_some() {
+        if ship.warp.is_some() {
             helm.said = Some((
                 t(
-                    "Nowhere to step off out here: back to the station first",
-                    "Nulle part où descendre ici : revenez d'abord à la station",
+                    "One does not step out in ultra-boost: X stops it",
+                    "On ne sort pas en ultra-boost : X pour s'arrêter",
                 )
                 .into(),
                 now + 3.0,
             ));
+            return;
+        }
+        if !ship.frame.has_deck() {
+            suit.leave(&mut helm, now);
             return;
         }
         // On the ship's top, straight over its core: the first place the body fits.
@@ -902,10 +911,11 @@ fn take_or_leave(
                     !in_ships(*p, &others)
                 }
             });
+        // (Higher over the deck than any roof of it, one is out in space.)
         let over = |p: &Vec3| {
             p.y > -2.0
                 && if aboard {
-                    deck.on_deck(p.x, p.z, 0.35)
+                    p.y < rules::HANGAR_HEIGHT + 5.0 && deck.on_deck(p.x, p.z, 0.35)
                 } else {
                     mmo_protocol::platform::is_over(p.to_array())
                 }
@@ -928,16 +938,7 @@ fn take_or_leave(
                 rig.pitch = -0.25;
                 *seen = Visibility::Inherited;
             }
-            None => {
-                helm.said = Some((
-                    t(
-                        "Bring the ship back over the deck to step off",
-                        "Ramenez le vaisseau au-dessus du pont pour en descendre",
-                    )
-                    .into(),
-                    now + 3.0,
-                ));
-            }
+            None => suit.leave(&mut helm, now),
         }
         return;
     }
@@ -1003,20 +1004,21 @@ fn beside_landed(site: &Site, ship: &Transform, ships: &Boarded) -> Vec3 {
 
 /// What a ship flies among, in the frame it is in: spheres (the asteroid, planets, moons, the
 /// belts' rocks) and a portal's rings (their radius and their tube's).
-struct Obstacles {
-    spheres: Vec<(Vec3, f32)>,
+#[derive(Default)]
+pub struct Obstacles {
+    pub spheres: Vec<(Vec3, f32)>,
     /// The portal's: where, turned how (in its xy plane).
     rings: Vec<(Transform, f32, f32)>,
 }
 
 /// The box the station's deck and its rooms fill, in its frame.
-const INSIDES: (Vec3, Vec3) = (
+pub const INSIDES: (Vec3, Vec3) = (
     Vec3::new(-125.0, -12.0, -225.0),
     Vec3::new(140.0, 45.0, 95.0),
 );
 
 /// The obstacles of a frame at `now`.
-fn obstacles(cosmos: &Cosmos, frame: Frame, now: f64) -> Obstacles {
+pub fn obstacles(cosmos: &Cosmos, frame: Frame, now: f64) -> Obstacles {
     let mut spheres = Vec::new();
     let mut rings = Vec::new();
     match frame {
@@ -1070,7 +1072,12 @@ fn obstacles(cosmos: &Cosmos, frame: Frame, now: f64) -> Obstacles {
 
 /// A ship's middle kept out of the obstacles, `clear` metres off them, sliding along: where it
 /// ends, its speed losing what went into them.
-fn keep_out(obstacles: &Obstacles, clear: f32, mut position: Vec3, velocity: &mut Vec3) -> Vec3 {
+pub fn keep_out(
+    obstacles: &Obstacles,
+    clear: f32,
+    mut position: Vec3,
+    velocity: &mut Vec3,
+) -> Vec3 {
     for &(center, radius) in &obstacles.spheres {
         let off = position - center;
         let room = radius + clear;
@@ -1581,7 +1588,7 @@ pub fn fly(
 }
 
 /// Where the ship is, told to the server a few times a second while it moves.
-fn report(
+pub fn report(
     helm: &mut Helm,
     connection: &Option<Res<Connection>>,
     ship: u64,

@@ -6,6 +6,7 @@ mod astro;
 mod atmosphere;
 mod avatar;
 mod blocks;
+mod brush;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod caves;
@@ -51,6 +52,7 @@ mod sky;
 mod sound;
 mod space;
 mod station;
+mod suit;
 mod system;
 mod terrain;
 mod tips;
@@ -342,6 +344,7 @@ pub fn main() {
                 powers::PowersPlugin,
                 ghost::GhostPlugin,
                 market::MarketPlugin,
+                suit::SuitPlugin,
                 givers::GiversPlugin,
                 tips::TipsPlugin,
             ),

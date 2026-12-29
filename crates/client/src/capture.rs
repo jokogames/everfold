@@ -8,7 +8,9 @@
 //! - `sky`: the view tilted up, at the night sky over the deck.
 //! - `journal`: the journal open; `places`: the navigation open, on foot.
 //! - `build`: build mode, the Compas over the promenade, a small column of gold set before it.
-//! - `logic`: the same, before a row of logic voxels linked together and a door, its activator
+//! - `small`: build mode at the finest, before two globes of the same size: in cells, and in voxels
+//!   four times smaller.
+//! - `logic`: build mode, before a row of logic voxels linked together and a door, its activator
 //!   turned on (all taken away again on the server just before the picture).
 //!   `logic-near`: close by, a second row over it left unlinked, the lasers firing up.
 //! - `laser`: a ship in the hangar before a pulling laser (`laser-push`: a pushing one); how far
@@ -40,7 +42,7 @@
 //!
 //! `MMO_EVERY=<seconds>` in the environment, with any of them: a picture (`<file>-<n>.png`) every
 //! so often too, and with `MMO_PRESS=<seconds>:<key>,...`, keys pressed at those moments (F9 for a
-//! right click in the middle of the view).
+//! right click in the middle of the view; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -89,7 +91,7 @@ fn destination(scenario: &str) -> &str {
     match scenario {
         s if s.starts_with("cloud:") => &s[6..],
         "warp" | "portal" | "stop" | "stopped" => "Jupiter's portal",
-        "saturn" => "Saturn",
+        "saturn" | "suit-saturn" => "Saturn",
         "leap" => "Sirius",
         _ => "Proxima Centauri",
     }
@@ -204,6 +206,7 @@ impl Plugin for CapturePlugin {
             (
                 scenario,
                 trip,
+                spacewalk,
                 drone,
                 (platform, views).before(crate::space::Step::Physics),
                 build_house,
@@ -358,6 +361,7 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
@@ -476,6 +480,20 @@ fn series(
                         stroke(KeyCode::KeyA, Key::Character(letter.into()), Some(letter));
                     }
                 }
+            }
+            // What one builds with.
+            "PUT" | "TAKE" => {
+                let button = if key == "PUT" {
+                    MouseButton::Right
+                } else {
+                    MouseButton::Left
+                };
+                buttons.release(button);
+                buttons.press(button);
+            }
+            "BACK" => {
+                keys.release(KeyCode::Backspace);
+                keys.press(KeyCode::Backspace);
             }
             "GO" => context.pick(false),
             "FOLLOW" => context.pick(true),
@@ -686,10 +704,10 @@ fn open_over(
 fn after(scenario: &CaptureScenario) -> f64 {
     match scenario.name.as_deref() {
         Some("board") => 30.0,
-        Some("launch" | "mine") => 120.0,
+        Some("launch" | "mine" | "suit") => 120.0,
         Some(
             "warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap" | "return" | "panel"
-            | "tunnel" | "stop" | "stopped",
+            | "tunnel" | "stop" | "stopped" | "suit-saturn",
         ) => 600.0,
         Some(s) if s.starts_with("trip") || s.starts_with("found") => 900.0,
         Some("ground") => 14.0,
@@ -740,6 +758,114 @@ fn capture(
                 exit.write(AppExit::Success);
             },
         );
+}
+
+/// Out of the ship and back, a picture at each step: `suit` just out of the hangar, `suit-saturn`
+/// over its rings. With `MMO_PILOT` set, the autopilot brings the player back: off to Saturn, asked
+/// for while afloat.
+#[allow(clippy::too_many_arguments)]
+fn spacewalk(
+    mut commands: Commands,
+    time: Res<Time>,
+    wanted: Res<Capture>,
+    mut scenario: ResMut<CaptureScenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut rig: ResMut<crate::player::CameraRig>,
+    mut suit: ResMut<crate::suit::Suit>,
+    mut helm: Option<ResMut<crate::ship::Helm>>,
+    (cosmos, mut travel): (Res<crate::space::Cosmos>, ResMut<crate::travel::Autopilot>),
+    players: Query<&Transform, With<Player>>,
+    // Since when it lasts, and how many of its steps are done.
+    mut walk: Local<(f64, usize)>,
+) {
+    let ready = matches!(
+        (scenario.name.as_deref(), scenario.step),
+        (Some("suit"), 2) | (Some("suit-saturn"), 4)
+    );
+    let (Some(helm), true) = (helm.as_mut(), ready) else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    let t = now - walk.0;
+    if walk.0 == 0.0 {
+        if helm.ship.is_some() && helm.launching() == 0 {
+            println!("suit: asked to step out");
+            keys.release(KeyCode::KeyF);
+            keys.press(KeyCode::KeyF);
+            *walk = (now, 0);
+        }
+        return;
+    }
+    if walk.1 == 0 {
+        if suit.on {
+            println!("suit: out after {t:.1} s");
+            *walk = (now, 1);
+        } else if t > 30.0 {
+            println!("suit: still aboard after 30 s");
+            scenario.step = 9;
+        }
+        return;
+    }
+    // (Seen from ahead: the body alone is turned.)
+    if (6.0..8.0).contains(&t) {
+        suit.body = suit.look * Quat::from_rotation_y(2.7);
+    }
+    let steps = [
+        (1.5, "out"),
+        (2.0, "OUT"),
+        (5.0, "behind"),
+        (7.8, "front"),
+        (9.0, "PUSH"),
+        (10.5, "thrust"),
+        (13.0, "REST"),
+        (15.0, "away"),
+        (15.5, "BACK"),
+        (17.0, "back"),
+    ];
+    if let Some((at, step)) = steps.get(walk.1 - 1) {
+        if t < *at {
+            return;
+        }
+        walk.1 += 1;
+        println!(
+            "suit: {step} at {t:.1} s, {:.1} m/s, {:?} from the ship, at {:?}",
+            suit.velocity.length(),
+            suit.away,
+            players.single().map(|at| at.translation)
+        );
+        match *step {
+            "OUT" => rig.distance = 3.4,
+            "PUSH" => keys.press(KeyCode::KeyS),
+            "REST" => keys.release(KeyCode::KeyS),
+            "BACK" if std::env::var("MMO_PILOT").is_ok() => {
+                let named = |b: &mmo_protocol::nav::Beacon| b.name(false) == "Saturn";
+                if let Some(to) = cosmos.nav.beacons.iter().position(named) {
+                    let from = mmo_protocol::nav::Frame::Station;
+                    travel.engage_on_foot(&cosmos, to as u32, from, now);
+                }
+            }
+            "BACK" => {
+                keys.release(KeyCode::KeyE);
+                keys.press(KeyCode::KeyE);
+            }
+            step => {
+                if let Some(path) = &wanted.0 {
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(path.replace(".png", &format!("-{step}.png"))));
+                }
+            }
+        }
+    } else if helm.ship.is_some() || t > 60.0 {
+        // (With the autopilot, a while longer: it must fly on.)
+        if travel.engaged() && t < 40.0 {
+            return;
+        }
+        let aboard = helm.ship.is_some();
+        println!("suit: aboard again: {aboard}, after {:.1} s", t - 15.5);
+        println!("suit: autopilot: {:?}", travel.doing());
+        scenario.step = 9;
+    }
 }
 
 /// The whole trip to the first bookmark, the autopilot alone at work.
@@ -1586,6 +1712,69 @@ fn scenario(
             }
             wanted.step = 1;
         }
+        (Some("small"), 0) if elapsed > 1.0 => {
+            // Two globes of the same size, in cells and in voxels four times smaller; the second
+            // told to the server, piece by piece, as a player would set it.
+            use mmo_protocol::small::{Node, SPLIT, Small, SmallEdit};
+            if let (Some(mut compas), Ok(mut body), Some(connection)) =
+                (compas, insides.single_mut(), &pilot.connection)
+            {
+                transform.translation = Vec3::new(6.0, 0.0, -36.0);
+                compas.fly_out(Vec3::new(5.9, 1.9, -42.6));
+                compas.set_grain(2);
+                rig.yaw = 0.0;
+                rig.pitch = -0.22;
+                let radius = 3.4;
+                let mut told = 0;
+                for i in 0..512 {
+                    let from = IVec3::new(i % 8, i / 8 % 8, i / 64);
+                    let inside = |p: Vec3| (p - 4.0).length() < radius;
+                    if inside(from.as_vec3() + 0.5) {
+                        body.set(IVec3::new(12, 0, -186) + from, 7);
+                    }
+                    let cell = IVec3::new(21, 0, -186) + from;
+                    let mut node = Node::Full(0);
+                    for k in 0..64u16 {
+                        let small = Small {
+                            grain: 2,
+                            at: [k % 4, k / 4 % 4, k / 16],
+                        };
+                        let (corner, side) = small.corner();
+                        let at = from.as_vec3() + Vec3::from_array(corner) + side / 2.0;
+                        if inside(at) {
+                            node.set(small, if at.y > 4.0 { 7 } else { 25 });
+                        }
+                    }
+                    for (small, voxel) in node.leaves().into_iter().filter(|(_, v)| *v != 0) {
+                        told += 1;
+                        let at = cell.to_array();
+                        connection.send(if small == Small::WHOLE {
+                            body.set(cell, voxel);
+                            mmo_protocol::ClientMessage::Edit {
+                                edit: mmo_protocol::VoxelEdit {
+                                    at,
+                                    voxel,
+                                    ship: None,
+                                },
+                            }
+                        } else {
+                            body.carve(cell, small, voxel);
+                            mmo_protocol::ClientMessage::Carve {
+                                edit: SmallEdit {
+                                    at,
+                                    small,
+                                    voxel,
+                                    ship: None,
+                                },
+                            }
+                        });
+                    }
+                }
+                let divided = body.grid.voxels().filter(|(_, v)| *v == SPLIT).count();
+                println!("small: {told} pieces told, {divided} cells divided");
+            }
+            wanted.step = 1;
+        }
         (Some(name @ ("laser" | "laser-push")), 0) if elapsed > 1.0 => {
             if let (Some(mut compas), Ok(mut body), Some(connection)) =
                 (compas, insides.single_mut(), &pilot.connection)
@@ -1814,8 +2003,9 @@ fn scenario(
         }
         (
             Some(
-                "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima" | "proxima-end"
-                | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped",
+                "suit" | "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima"
+                | "proxima-end" | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped"
+                | "suit-saturn",
             ),
             0,
         ) if elapsed > 1.0 => {
@@ -1839,8 +2029,9 @@ fn scenario(
         }
         (
             Some(
-                "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima" | "proxima-end"
-                | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped",
+                "suit" | "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima"
+                | "proxima-end" | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped"
+                | "suit-saturn",
             ),
             1,
         ) => {
@@ -1876,7 +2067,7 @@ fn scenario(
         (
             Some(
                 name @ ("warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap"
-                | "return" | "panel" | "tunnel" | "stop" | "stopped"),
+                | "return" | "panel" | "tunnel" | "stop" | "stopped" | "suit-saturn"),
             ),
             2,
         ) => {
@@ -1920,7 +2111,7 @@ fn scenario(
         (
             Some(
                 name @ ("warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap"
-                | "return" | "panel" | "tunnel" | "stop" | "stopped"),
+                | "return" | "panel" | "tunnel" | "stop" | "stopped" | "suit-saturn"),
             ),
             3,
         ) => {

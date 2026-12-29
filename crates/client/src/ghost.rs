@@ -217,7 +217,7 @@ fn seen_from(nav: &Nav, host: Frame, place: DVec3, now: f64) -> DVec3 {
 
 /// A look, as a yaw and a pitch, and what must still be turned for the view to be `wanted`: it is
 /// then brought level little by little.
-fn level(wanted: Quat) -> (f32, f32, Quat) {
+pub fn level(wanted: Quat) -> (f32, f32, Quat) {
     let ahead = wanted * Vec3::NEG_Z;
     let pitch = ahead.y.clamp(-1.0, 1.0).asin().clamp(-1.55, 1.55);
     let yaw = if ahead.xz().length_squared() > 1.0e-6 {
