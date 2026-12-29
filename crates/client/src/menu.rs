@@ -581,6 +581,18 @@ fn receive(
                     world.resource_mut::<crate::dig::DigNews>().0.push(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::Suit { .. }
+                | ServerMessage::Burst { .. }
+                | ServerMessage::Cracks { .. }
+                | ServerMessage::Fainted { .. }
+                | ServerMessage::Caches { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    let mut news = world.resource_mut::<crate::dig::descent::PerilNews>();
+                    news.0.push(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Gathered { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world

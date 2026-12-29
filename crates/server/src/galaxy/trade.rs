@@ -26,7 +26,7 @@ impl Galaxy {
     }
 
     /// Something for a player alone, told with what is next sent to them.
-    fn tell(&mut self, name: &str, message: ServerMessage) {
+    pub(super) fn tell(&mut self, name: &str, message: ServerMessage) {
         if self.present.values().any(|p| p.name == name && !p.bot) {
             let told = self.told.entry(name.to_string()).or_default();
             if told.len() < 64 {

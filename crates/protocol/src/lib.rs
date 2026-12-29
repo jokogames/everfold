@@ -23,6 +23,7 @@ pub mod moons;
 pub mod nav;
 pub mod orbit;
 pub mod packed;
+pub mod perils;
 pub mod platform;
 pub mod powers;
 pub mod procgen;
@@ -43,7 +44,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 29;
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -232,6 +233,9 @@ pub enum ClientMessage {
     Holes {
         tile: dig::Tile,
     },
+    /// Told every [`perils::BREATH`] by who may be under the ground of a world, or whose suit is
+    /// worn (answered by [`ServerMessage::Suit`]).
+    Breathe,
 }
 
 /// A voxel of Everlasting Encounter changed: where (in voxels of its insides' grid, a quarter of a
@@ -466,6 +470,25 @@ pub enum ServerMessage {
         tile: dig::Tile,
         plots: Vec<(dig::Plot, Vec<dig::Stroke>)>,
     },
+    /// What is left of the player's suit, 0 to 1, what wears it, and what just hit it (sent to them
+    /// alone, as all that is under the ground).
+    Suit {
+        left: f32,
+        by: Option<perils::Peril>,
+        hit: Option<perils::Peril>,
+    },
+    /// A pocket of gas opened, in a plot's frame: how wide it is.
+    Burst {
+        plot: dig::Plot,
+        at: [f32; 3],
+        wide: f32,
+    },
+    /// Rock cracks overhead: it falls in [`perils::CRACKS`].
+    Cracks { plot: dig::Plot, at: [f32; 3] },
+    /// Their suit gone, the player was brought back up there.
+    Fainted { place: Place },
+    /// All they left at the bottom of the worlds.
+    Caches { caches: Vec<perils::Cache> },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -525,6 +548,9 @@ pub struct Welcome {
     /// Whether they left the quests aside.
     #[serde(default)]
     pub quests_ignored: bool,
+    /// What they left at the bottom of the worlds, to be fetched.
+    #[serde(default)]
+    pub caches: Vec<perils::Cache>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

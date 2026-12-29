@@ -1968,9 +1968,13 @@ fn marker(
     journal: Option<Res<Journal>>,
     (session, ghost, suit): (Res<Session>, Res<Ghost>, Res<crate::suit::Suit>),
     (deck, talk): (Res<crate::station::Deck>, Res<crate::givers::Talk>),
+    (digs, descent, roots): (
+        Res<crate::dig::Digs>,
+        Res<crate::dig::descent::Descent>,
+        Query<&GlobalTransform, With<crate::system::SystemThing>>,
+    ),
     icons: Res<Icons>,
-    toasts: Res<Toasts>,
-    trail: Res<Trail>,
+    (toasts, trail): (Res<Toasts>, Res<Trail>),
     helm: Option<Res<Helm>>,
     windows: Query<&Window>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
@@ -1999,12 +2003,22 @@ fn marker(
             let at = deck.givers[mmo_protocol::givers::THREAD_GIVER].at;
             station.transform_point(Vec3::new(at[0], 1.9, at[1]))
         });
+    // What one left at the bottom of the world one walks on.
+    let left = digs
+        .root()
+        .filter(|_| on_foot && !suit.on && suit.goal.is_none())
+        .and_then(|root| roots.get(root).ok())
+        .zip(camera.single().ok())
+        .and_then(|(root, (_, eye))| {
+            crate::dig::descent::nearest(&digs, &descent, root, eye.translation())
+        });
     let target = match followed {
         _ if ghost.on || talk.open => None,
         _ if suit.on || suit.goal.is_some() => suit
             .goal
             .and_then(|ship| ships.get(ship).ok())
             .map(|(_, at)| (at.translation(), t("My ship", "Mon vaisseau"))),
+        _ if left.is_some() => left.map(|at| (at, t("My haul", "Mon butin"))),
         None if thread.is_some() && talk.near.is_some() => None,
         None if thread.is_some() => thread.map(|at| (at, t("Main thread", "Trame principale"))),
         Some(_) if on_foot => ships

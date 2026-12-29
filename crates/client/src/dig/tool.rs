@@ -77,7 +77,7 @@ impl Kit {
     }
 }
 
-fn start(
+pub(super) fn start(
     mut commands: Commands,
     mut kit: ResMut<Kit>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -99,6 +99,9 @@ fn start(
     let white = paint([0.2, 0.215, 0.24], 0.1, 0.5, 0.0);
     let dark = paint([0.04, 0.045, 0.06], 0.3, 0.5, 0.0);
     let hot = paint([1.0, 0.42, 0.12], 0.0, 0.5, 6.0);
+    let case = paint([0.62, 0.3, 0.07], 0.1, 0.6, 0.0);
+    let lamp = paint([1.0, 0.72, 0.3], 0.0, 0.5, 8.0);
+    let band = dark.clone();
     let mut cube = |x: f32, y: f32, z: f32| meshes.add(Cuboid::new(x, y, z));
     let part = |mesh: Handle<Mesh>, paint: &Handle<StandardMaterial>, at: Transform| {
         (
@@ -157,6 +160,9 @@ fn start(
                 });
         });
     commands.insert_resource(Bits {
+        case,
+        band,
+        lamp,
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         beam: meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(10)),
         dust: MINERALS_AND_ROCK.map(|m| {
@@ -219,10 +225,14 @@ const MINERALS_AND_ROCK: [Option<Mineral>; 21] = {
 
 /// What is thrown about when one digs.
 #[derive(Resource)]
-struct Bits {
-    cube: Handle<Mesh>,
+pub(super) struct Bits {
+    pub cube: Handle<Mesh>,
     beam: Handle<Mesh>,
-    dust: [Handle<StandardMaterial>; 21],
+    pub dust: [Handle<StandardMaterial>; 21],
+    /// Of the case with what one left at the bottom.
+    pub case: Handle<StandardMaterial>,
+    pub band: Handle<StandardMaterial>,
+    pub lamp: Handle<StandardMaterial>,
     light: Handle<StandardMaterial>,
 }
 
@@ -236,7 +246,7 @@ const LAMP: f32 = 260_000.0;
 #[derive(Component)]
 struct Of(Tool);
 #[derive(Component)]
-struct Panel;
+pub(super) struct Panel;
 #[derive(Component)]
 struct Says;
 #[derive(Component)]
@@ -246,10 +256,10 @@ struct Beam;
 
 /// A bit of rock flying, and until when.
 #[derive(Component)]
-struct Bit {
-    speed: Vec3,
-    left: f32,
-    big: f32,
+pub(super) struct Bit {
+    pub speed: Vec3,
+    pub left: f32,
+    pub big: f32,
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -488,6 +488,14 @@ air, no caves. A ship flies low over a small one (`ship::obstacles`), carried ro
 one part in twenty is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
 `bore:<seconds>`, a named player already at the controls by one of them.
 
+Then (protocol 30, 2026-12-29): the risk of going down. `mmo_protocol::perils`: how deep each world is
+bearable, what heat, cold, thorium's rays, gas and falling rock take of a suit. Pockets of gas are part
+of the rock (`Rock::pocket`, a hollow the first stroke opens; the client stains the rock round it).
+The server (`galaxy/perils.rs`) decides: a game says `Breathe` twice a second while its player is under
+the ground, and hears `Suit`; what is dug since the open air is a haul, left at the bottom
+(`PlayerRecord::caches`) when the suit gives out, until its owner stands by it. Survival only. On the
+client `dig/descent.rs` is all of it, `hud::marker` leads to what was left.
+
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before

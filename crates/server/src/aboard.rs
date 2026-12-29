@@ -127,6 +127,8 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
             | ServerMessage::Carved { .. }
             | ServerMessage::Dug { .. }
             | ServerMessage::Holes { .. }
+            | ServerMessage::Burst { .. }
+            | ServerMessage::Cracks { .. }
     )
 }
 
@@ -142,6 +144,7 @@ pub fn tick(galaxy: &mut Galaxy) -> Vec<ServerMessage> {
             .map(|(ship, place)| ServerMessage::ShipPlaced { ship, place }),
     );
     told.extend(galaxy.tick_moves());
+    told.extend(galaxy.tick_perils());
     told
 }
 
@@ -363,12 +366,22 @@ fn does(
             }
         }
         ClientMessage::Dig { plot, stroke } => {
+            if galaxy.holds_breath(name) {
+                let others = galaxy.breathe(presence, name);
+                told.extend(others.into_iter().map(|m| (To::Others, m)));
+            }
             if let Some(got) = galaxy.dig(presence, name, plot, stroke) {
                 told.push((To::Everyone, ServerMessage::Dug { plot, stroke }));
                 if !got.is_empty() {
                     told.push((To::Them, ServerMessage::Haul { got }));
                 }
             }
+            let loose = galaxy.take_news();
+            told.extend(loose.into_iter().map(|m| (To::Everyone, m)));
+        }
+        ClientMessage::Breathe => {
+            let others = galaxy.breathe(presence, name);
+            told.extend(others.into_iter().map(|m| (To::Others, m)));
         }
         ClientMessage::Holes { tile } => {
             let plots = galaxy.holes(tile);

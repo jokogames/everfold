@@ -30,6 +30,7 @@ use crate::properties::Properties;
 mod carving;
 mod lives;
 mod mining;
+mod perils;
 mod platform;
 mod tractor;
 mod trade;
@@ -205,6 +206,9 @@ pub struct PlayerRecord {
     pub goods: BTreeMap<Good, u64>,
     #[serde(default)]
     pub quests_ignored: bool,
+    /// What they left at the bottom of the worlds.
+    #[serde(default)]
+    pub caches: Vec<mmo_protocol::perils::Cache>,
 }
 
 fn first_photons() -> u64 {
@@ -319,6 +323,7 @@ pub struct Galaxy {
     gathered: HashMap<Frame, BTreeSet<[i32; 3]>>,
     /// What is dug of the ground of the worlds.
     mining: mining::Mining,
+    perils: perils::Perils,
     /// How fast lasers move the ships nobody flies ([`tractor`]).
     drifts: BTreeMap<u64, laser::V3>,
     /// How fast gyroscopes turn them, about their own axes.
@@ -468,6 +473,7 @@ impl Galaxy {
                             .map(|(cave, cells)| (cave, cells.into_iter().collect()))
                             .collect(),
                         mining: mining::Mining::load(saved.dug),
+                        perils: perils::Perils::default(),
                         drifts: BTreeMap::new(),
                         spins: BTreeMap::new(),
                         hulls: HashMap::new(),
@@ -512,6 +518,7 @@ impl Galaxy {
             circuits: BTreeMap::new(),
             gathered: HashMap::new(),
             mining: mining::Mining::default(),
+            perils: perils::Perils::default(),
             drifts: BTreeMap::new(),
             spins: BTreeMap::new(),
             hulls: HashMap::new(),
@@ -571,6 +578,7 @@ impl Galaxy {
                 photons: first_photons(),
                 goods: BTreeMap::new(),
                 quests_ignored: false,
+                caches: Vec::new(),
             };
             self.players.insert(name.to_string(), record);
             self.dirty = true;
@@ -681,6 +689,7 @@ impl Galaxy {
             mode: self.mode(name),
             purse: self.purse(name),
             quests_ignored: record.quests_ignored,
+            caches: record.caches.clone(),
         };
         (welcome, out, told)
     }

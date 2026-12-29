@@ -286,6 +286,64 @@ pub fn strike(seed: u32) -> Clip {
     tape.done(0.5)
 }
 
+/// Gas out of a pocket: a thump, then a long breath.
+pub fn burst() -> Clip {
+    let mut tape = Tape::new(2.0);
+    tape.add(0.0, 0.7, 0.0, |t| {
+        sine(64.0 - 30.0 * t, t) * struck(t, 0.004, 8.0)
+    });
+    tape.noise(91, 0.8, true, |t| {
+        (3_400.0 - 1_400.0 * t.min(2.0), struck(t, 0.012, 2.4) * 0.8)
+    });
+    tape.done(0.7)
+}
+
+/// Rock overhead about to give way: dry cracks, one after the other.
+pub fn crack() -> Clip {
+    let mut tape = Tape::new(1.3);
+    tape.noise(92, 0.5, true, |t| {
+        let cracks: f32 = [0.0, 0.11, 0.17, 0.42, 0.55, 0.61, 0.9]
+            .into_iter()
+            .map(|at| {
+                if t < at {
+                    0.0
+                } else {
+                    struck(t - at, 0.001, 55.0)
+                }
+            })
+            .sum();
+        (2_100.0, cracks + struck(t, 0.2, 2.0) * 0.12)
+    });
+    tape.add(0.0, 1.2, 0.0, |t| {
+        sine(47.0 + 6.0 * t, t) * struck(t, 0.15, 2.2) * 0.5
+    });
+    tape.done(0.6)
+}
+
+/// Rock that comes down.
+pub fn fall() -> Clip {
+    let mut tape = Tape::new(1.4);
+    for (k, at) in [0.0, 0.09, 0.2, 0.34].into_iter().enumerate() {
+        let quiet = 1.0 / (1.0 + k as f32 * 0.6);
+        tape.add(at, 0.7, k as f32 * 0.3 - 0.4, |t| {
+            sine(78.0 - 34.0 * t - 7.0 * k as f32, t) * struck(t, 0.003, 9.0) * quiet
+        });
+    }
+    tape.noise(93, 0.9, true, |t| (900.0, struck(t, 0.004, 5.0) * 0.6));
+    tape.done(0.75)
+}
+
+/// The suit hit, or about to give out: two short notes.
+pub fn alarm() -> Clip {
+    let mut tape = Tape::new(0.7);
+    for (at, hertz) in [(0.0, 740.0), (0.2, 587.0)] {
+        tape.add(at, 0.4, 0.0, |t| {
+            (sine(hertz, t) + sine(hertz * 2.0, t) * 0.3) * struck(t, 0.006, 11.0)
+        });
+    }
+    tape.done(0.5)
+}
+
 /// Feet back on the ground after a jump.
 pub fn landing() -> Clip {
     let mut tape = Tape::new(0.4);

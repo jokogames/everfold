@@ -30,6 +30,7 @@ use crate::terrain::{Covered, Ground};
 use crate::{InGame, Screen, Session};
 
 pub mod bore;
+pub mod descent;
 mod mesh;
 pub mod tool;
 
@@ -40,18 +41,22 @@ pub struct DigPlugin;
 impl Plugin for DigPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ore.wgsl");
-        app.add_plugins((MaterialPlugin::<OreMaterial>::default(), tool::ToolPlugin))
-            .init_resource::<Digs>()
-            .init_resource::<DigNews>()
-            .init_resource::<bore::Bore>()
-            .add_systems(OnExit(Screen::Playing), forget)
-            .add_systems(
-                Update,
-                (hear, settle, shape, bore::bore)
-                    .chain()
-                    .in_set(Step::Late)
-                    .run_if(in_state(Screen::Playing)),
-            );
+        app.add_plugins((
+            MaterialPlugin::<OreMaterial>::default(),
+            tool::ToolPlugin,
+            descent::DescentPlugin,
+        ))
+        .init_resource::<Digs>()
+        .init_resource::<DigNews>()
+        .init_resource::<bore::Bore>()
+        .add_systems(OnExit(Screen::Playing), forget)
+        .add_systems(
+            Update,
+            (hear, settle, shape, bore::bore)
+                .chain()
+                .in_set(Step::Late)
+                .run_if(in_state(Screen::Playing)),
+        );
     }
 }
 

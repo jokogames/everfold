@@ -131,15 +131,21 @@ impl Skin {
 
     /// The pieces of the plot a stroke is felt in.
     pub fn felt(&self, rock: &Rock, at: V3, tool: Tool) -> Vec<Piece> {
-        let felt = tool.felt() + LATTICE;
+        let mut balls = vec![(at, tool.felt() + LATTICE)];
+        // (A pocket of gas it opens is seen whole.)
+        for (at, _, wide) in rock.pockets_near(at, tool.felt()) {
+            balls.push((at, wide + 2.0 * LATTICE));
+        }
         let mut found: Vec<Piece> = Vec::new();
-        for k in 0..8 {
-            let sign = |bit: i32| if k & bit == 0 { -felt } else { felt };
-            let p = rock.locate(orbit::add(at, [sign(1), sign(2), sign(4)]));
-            if let Some([a, b]) = self.patch(p.column) {
-                let piece = [a, b, (p.height / LAYER).floor() as i32];
-                if !found.contains(&piece) {
-                    found.push(piece);
+        for (at, felt) in balls {
+            for k in 0..8 {
+                let sign = |bit: i32| if k & bit == 0 { -felt } else { felt };
+                let p = rock.locate(orbit::add(at, [sign(1), sign(2), sign(4)]));
+                if let Some([a, b]) = self.patch(p.column) {
+                    let piece = [a, b, (p.height / LAYER).floor() as i32];
+                    if !found.contains(&piece) {
+                        found.push(piece);
+                    }
                 }
             }
         }
@@ -428,6 +434,9 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
     (!soup.indices.is_empty()).then_some(soup)
 }
 
+/// The stain of gas on rock.
+const GAS: [f32; 3] = [0.42, 0.46, 0.06];
+
 /// What the rock is at a point of its surface.
 fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> Spot {
     let rock = &dug.rock;
@@ -447,6 +456,11 @@ fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> 
         mix(skin.rock, ground, 0.25)
     } else {
         mix(soil, skin.rock, smoothstep(0.2, 0.7, depth))
+    };
+    // (Gas behind it stains the rock: who looks sees it coming.)
+    let bare = match rock.pocket(p, skin.tops[k]) {
+        Some(far) => mix(bare, GAS, smoothstep(-1.3, -0.15, -far) * 0.75),
+        None => bare,
     };
     let vein = (whole < 0.99).then(|| rock.vein(p.at, depth)).flatten();
     let (across, high) = grain(rock, skin, out, p.height);
