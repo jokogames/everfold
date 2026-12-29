@@ -26,6 +26,14 @@ fn nearness(at: vec2<i32>, most: vec2<i32>) -> f32 {
     return textureLoad(depths, clamp(at, vec2<i32>(0), most), 0).r / NEAR;
 }
 
+// The same, to the side of a thing this near: a lone pixel through which what lies behind shows is no
+// edge.
+fn beside(at: vec2<i32>, way: vec2<i32>, wide: i32, most: vec2<i32>, near: f32) -> f32 {
+    let there = nearness(at + way * wide, most);
+    let next = nearness(at + way * (wide + 1), most);
+    return select(there, near, there < near * 0.9 && next > near * 0.9);
+}
+
 fn luma(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
@@ -74,16 +82,18 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let light = pow(luma(c), 1.0 / 2.2);
     // Worlds seen from space lie in full sunlight: their steps are taken among the brightest.
     let world = smoothstep(1.0e4, 1.0e6, 1.0 / near);
-    let level = pow(min(light * mix(1.0, 0.86, world), 1.0), mix(0.76, 1.7, world)) * STEPS;
-    let step_of = (floor(level) + smoothstep(0.5 - SOFT, 0.5 + SOFT, fract(level))) / STEPS;
+    let level = pow(min(light * mix(1.0, 0.86, world), 1.0), mix(0.88, 1.7, world)) * STEPS;
+    let steps = (floor(level) + smoothstep(0.5 - SOFT, 0.5 + SOFT, fract(level))) / STEPS;
+    // Some of the light goes on between the steps, or whatever lies in the shade would be of one piece.
+    let step_of = mix(steps, level / STEPS, 0.3);
 
     // Pastel: no black but where there is no light at all, colours milky, the shade leaning to
     // lavender and the light to cream.
     let lit = smoothstep(0.01, 0.12, light);
-    let pale = mix(step_of, 0.15 + 0.74 * step_of, lit);
+    let pale = mix(step_of, 0.09 + 0.8 * step_of, lit);
     let hue = pow(seen / max(light, 0.02), vec3<f32>(mix(1.0, 1.5, world)));
     var drawn = pale * mix(vec3<f32>(1.0), clamp(hue, vec3<f32>(0.0), vec3<f32>(1.9)), 0.78);
-    drawn = mix(drawn, vec3<f32>(pale), 0.08) + vec3<f32>(0.05) * lit * (1.0 - step_of);
+    drawn = mix(drawn, vec3<f32>(pale), 0.08) + vec3<f32>(0.03) * lit * (1.0 - step_of);
     drawn *= mix(vec3<f32>(0.97, 0.92, 1.1), vec3<f32>(1.1, 1.0, 0.86), smoothstep(0.25, 0.85, step_of));
     var out = pow(clamp(drawn, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
     // Lamps, neons and the star shine as they do.
@@ -95,10 +105,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // Finer on what is far, or the far towers would be all ink; full round a whole world.
         let far = smoothstep(30.0, 300.0, 1.0 / near) * (1.0 - world);
         let wide = i32(max(round(toon.how.z * mix(1.0, 0.4, far)), 1.0));
-        let l = nearness(at - vec2<i32>(wide, 0), most);
-        let r = nearness(at + vec2<i32>(wide, 0), most);
-        let u = nearness(at - vec2<i32>(0, wide), most);
-        let d = nearness(at + vec2<i32>(0, wide), most);
+        let l = beside(at, vec2<i32>(-1, 0), wide, most, near);
+        let r = beside(at, vec2<i32>(1, 0), wide, most, near);
+        let u = beside(at, vec2<i32>(0, -1), wide, most, near);
+        let d = beside(at, vec2<i32>(0, 1), wide, most, near);
         // An outline: what is around lies well behind (the ink is on the nearer side alone). The
         // nearness being even across a flat face, its bend tells a true edge from a slant.
         let bend = max(2.0 * near - l - r, 2.0 * near - u - d) / near;

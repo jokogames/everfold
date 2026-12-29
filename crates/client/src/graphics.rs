@@ -174,7 +174,7 @@ settings! {
         ("Drawn: light in steps, pastel colours. The sky stays as it is.",
          "Dessiné : lumière en paliers, couleurs pastel. Le ciel reste tel quel."),
         [("Realistic", "Réaliste"), ("Pastel", "Pastel"), ("Pastel and ink", "Pastel et encre")];
-    Ink Image true 1 None, ("Ink's thickness", "Épaisseur du trait"),
+    Ink Image true 2 None, ("Ink's thickness", "Épaisseur du trait"),
         ("Of the outlines, in the style with ink. Finer on what is far.",
          "Celle des contours, dans le style avec encre. Plus fin au loin."),
         [("Fine", "Fin"), ("Medium", "Moyen"), ("Thick", "Épais"), ("Very thick", "Très épais")];
