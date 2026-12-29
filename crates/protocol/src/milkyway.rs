@@ -17,7 +17,7 @@ pub const SUN_FROM_CENTRE: f64 = 8_178.0 * LY_PER_PARSEC;
 /// How far above the galactic plane the Sun is (20.8 pc).
 pub const SUN_ABOVE_PLANE: f64 = 20.8 * LY_PER_PARSEC;
 /// Nearer than this, the stars are those of the catalogues.
-pub const CATALOGUED_LY: f64 = 1_500.0;
+pub const CATALOGUED_LY: f64 = 900.0;
 
 /// From J2000 equatorial axes to the heliocentric galactic ones (x toward the centre, z toward the
 /// north galactic pole): the IAU's rotation.
@@ -208,7 +208,7 @@ pub fn cloud(n: &Nebula, p: [f64; 3], finest: f64) -> (f64, [f64; 3]) {
     let lumps = wisps(p, r * 2.0, finest, if dark { 1.0 } else { 0.75 });
     // Through its middle, that makes its whole opacity and its whole light.
     let through = 1.0 / (1.35 * n.radius);
-    let opaque = n.dust * if dark { 0.3 } else { 0.8 } * through * inside * lumps;
+    let opaque = if dark { 0.3 * n.dust.powf(0.7) } else { 0.8 * n.dust } * through * inside * lumps;
     let shine = 1.6 * n.light * BRIGHTEST * through * inside * inside * lumps.min(4.0);
     let color = match n.glow {
         Glow::Dark => [0.0; 3],
@@ -295,7 +295,7 @@ pub fn look(
         let finest = (middle * fine).max(0.02);
         let mut opaque = opacity(p, finest);
         // The stars nearer than these are drawn one by one.
-        let far = ((middle - 300.0) / CATALOGUED_LY).clamp(0.0, 1.0);
+        let far = ((middle - 100.0) / CATALOGUED_LY).clamp(0.0, 1.0);
         let mut e = if far > 0.0 {
             emission(p).map(|c| c * far)
         } else {
