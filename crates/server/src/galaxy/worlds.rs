@@ -184,7 +184,11 @@ impl Galaxy {
             return Err(self.still(&small));
         };
         let pays = self.mode(name) == Mode::Survival;
-        let ore = if pays { modes::world_cost(world) } else { 0 };
+        let ore = if pays {
+            modes::world_cost(world, &self.worlds)
+        } else {
+            0
+        };
         let mut room = self.properties.gates.saturating_sub(self.gates());
         let Some(circuit) = world.circuit(&self.worlds, &world.latch, &mut room) else {
             return Err(self.still(&small));
@@ -317,6 +321,9 @@ mod tests {
         back.properties.gates = back.gates() + 2;
         let (presence, _) = back.come_aboard("Ada", true);
         assert!(back.put_world(presence, "Ada", ship, at(21), 1).is_err());
+        // What a block holds is paid for with all that is in it.
+        let price = |id: Id| modes::world_cost(&back.worlds[&id], &back.worlds);
+        assert!(price(outer.id) > price(1));
         // Taken off: gone with its links.
         let off = SmallEdit {
             at: block.cell,

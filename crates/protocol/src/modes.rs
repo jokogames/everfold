@@ -94,8 +94,12 @@ pub fn cost(voxel: u8) -> u64 {
 /// Ore a galaxy in a block costs in survival: nobody pays it by chance.
 pub const GALAXY: u64 = 1_000_000;
 
-/// Ore a region in a block costs, each time it is set: every voxel it holds is made again.
-pub fn world_cost(world: &crate::world::World) -> u64 {
+/// Ore a region in a block costs, each time it is set: every voxel it holds is made again, and all
+/// that the blocks in it hold.
+pub fn world_cost(
+    world: &crate::world::World,
+    worlds: &std::collections::BTreeMap<crate::world::Id, crate::world::World>,
+) -> u64 {
     if world.galaxy.is_some() {
         return GALAXY;
     }
@@ -105,7 +109,11 @@ pub fn world_cost(world: &crate::world::World) -> u64 {
         .filter(|v| ![crate::small::SPLIT, crate::small::KEPT].contains(v))
         .map(cost)
         .sum();
-    whole + small.count() as u64 + world.worlds.len() as u64 * cost(logic::Kind::World.paint())
+    // (Only ones made before: it cannot go round.)
+    let within = world.worlds.iter().filter(|(_, id)| *id < world.id);
+    let within = within.filter_map(|(_, id)| worlds.get(id));
+    let within = within.fold(0u64, |sum, w| sum.saturating_add(world_cost(w, worlds)));
+    (whole + small.count() as u64).saturating_add(within)
 }
 
 #[cfg(test)]
