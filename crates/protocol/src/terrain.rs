@@ -33,7 +33,12 @@ pub struct Terrain {
     pub ocean: bool,
     /// Its mean colour, linear RGB.
     pub tint: [f32; 3],
+    /// An asteroid or a comet, too small to be round.
+    pub small: bool,
 }
+
+/// Bodies under this radius (metres) are lumps, their own weight not having made them round.
+pub const ROUND: f64 = 200_000.0;
 
 /// The faces of the cube: outward normal, then the two axes across it (their cross product is the
 /// normal, so triangles laid along them face out).
@@ -75,7 +80,9 @@ fn unit(v: V3) -> V3 {
 impl Terrain {
     /// The ground of a planet. A gas giant's is its clouds, smooth: nobody lands there.
     pub fn of(planet: &Planet) -> Self {
+        let small = planet.radius < ROUND;
         let (relief, ocean) = match planet.kind {
+            _ if small => ((planet.radius * 0.28).min(3_500.0), false),
             PlanetKind::GasGiant => (0.0, false),
             PlanetKind::Viable => (8_000.0, true),
             PlanetKind::Rocky => (9_000.0, false),
@@ -89,6 +96,7 @@ impl Terrain {
             relief,
             ocean,
             tint: planet.color,
+            small,
         }
     }
 
@@ -101,12 +109,38 @@ impl Terrain {
             relief: (moon.radius * 0.004).clamp(400.0, 6_000.0),
             ocean: false,
             tint: moon.color,
+            small: false,
         }
     }
 
-    /// Whether one can land there: on solid ground, and wide enough to look flat underfoot.
+    /// Whether one can land there: on solid ground, and wide enough to look flat underfoot (or
+    /// one of the asteroids and comets, whose ground falls away all round).
     pub fn landable(&self) -> bool {
-        self.kind != PlanetKind::GasGiant && self.radius >= 200_000.0
+        self.kind != PlanetKind::GasGiant && (self.small || self.radius >= ROUND)
+    }
+
+    /// A lump of ice and dust.
+    pub fn comet(&self) -> bool {
+        self.small && self.kind == PlanetKind::Ice
+    }
+
+    /// How high over the mean radius a ship flies by itself at least, metres: lower, it only lands
+    /// and climbs. Over its air; near the highest ground of an asteroid or a comet.
+    pub fn floor(&self) -> f64 {
+        if self.small {
+            self.max_height() + 60.0
+        } else {
+            crate::nav::AIR_TOP * 0.8
+        }
+    }
+
+    /// How high the ways down and up are ruled by the ground: nobody stops there, metres.
+    pub fn air_top(&self) -> f64 {
+        if self.small {
+            self.floor() * 1.1
+        } else {
+            crate::nav::AIR_TOP
+        }
     }
 
     /// The finest level of its blocks: level 0 is [`CHUNK`] columns across a whole face, each
@@ -193,6 +227,10 @@ impl Terrain {
         if self.kind == PlanetKind::GasGiant {
             return 0.0;
         }
+        if self.small {
+            let e = self.lump(dir, cell);
+            return e + self.underfoot(dir, e, cell);
+        }
         let s = self.seed;
         let p = [dir[0] * 1.6, dir[1] * 1.6, dir[2] * 1.6];
         let at = |k: f64| [p[0] * k, p[1] * k, p[2] * k];
@@ -224,6 +262,38 @@ impl Terrain {
         let e = e.clamp(-1.0, 1.0) * self.relief;
         let e = e + self.landforms(dir, e, cell);
         e + self.underfoot(dir, e, cell)
+    }
+
+    /// The shape of a small body: long, bent, bitten by craters of all sizes; a comet's, two lobes
+    /// and terraces, ice and dust having gone layer by layer.
+    fn lump(&self, dir: V3, cell: f64) -> f64 {
+        let s = self.seed.wrapping_add(900);
+        let at = |wave: f64| dir.map(|c| c * self.radius / wave);
+        let shows = |wave: f64| wave > cell * 2.0;
+        let long = unit([1, 2, 3].map(|k| gradient(hash(s, k, 0, 0), 0.7, 0.5, 0.3) + 0.01));
+        let along = dir[0] * long[0] + dir[1] * long[1] + dir[2] * long[2];
+        let bent = noise(s, dir.map(|c| c * 1.3 + 7.7));
+        let mut e = (along * along * 1.1 - 0.45 + bent * 0.45) * self.relief;
+        let r = self.radius;
+        for (k, part) in [0.55, 0.21, 0.085, 0.03].into_iter().enumerate() {
+            let wide = r * part;
+            if wide > 60.0 && shows(wide * 0.3) {
+                let deep = if self.comet() { 0.13 } else { 0.2 };
+                e += crater(s.wrapping_add(10 + k as u64), at(wide)) * wide * deep;
+            }
+        }
+        for (k, wave) in [r / 5.0, 1_700.0, 520.0].into_iter().enumerate() {
+            if wave <= r / 4.0 && shows(wave) {
+                e += noise(s.wrapping_add(20 + k as u64), at(wave)) * wave * 0.05;
+            }
+        }
+        if self.comet() && shows(700.0) {
+            // Flat floors, a cliff between two.
+            let rise = fbm(s.wrapping_add(30), at(1_400.0), 3, 3) * 4.0;
+            let step = rise.floor();
+            e += (step + smoothstep(0.7, 0.86, rise - step)) * 24.0;
+        }
+        e.clamp(-self.relief * 1.2, self.relief * 1.2)
     }
 
     /// How strong its landforms are, 1 on a world the size of ours: a small moon's are lower.
@@ -335,6 +405,8 @@ impl Terrain {
     pub fn max_height(&self) -> f64 {
         if self.kind == PlanetKind::GasGiant {
             0.0
+        } else if self.small {
+            self.relief * 1.2 + 45.0
         } else {
             self.relief + 5_200.0 * self.vigour() + 45.0
         }

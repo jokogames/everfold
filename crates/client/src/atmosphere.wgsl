@@ -70,7 +70,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let at = nearest + ray * s;
         let r = length(at);
         let density = exp(-max(r - ground, 0.0) / height);
-        let here = density * step / height * THICKNESS;
+        let here = density * step / height * THICKNESS * air.shape.z;
         // Lit where the star is above the horizon, softly across the terminator.
         let lit = smoothstep(-0.18, 0.22, dot(at / r, air.sun.xyz));
         light += lit * here * exp(-depth);

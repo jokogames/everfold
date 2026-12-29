@@ -439,7 +439,7 @@ fn what(nav: &nav::Nav, id: u32) -> String {
             crate::context::star_kind(star.kind).to_string()
         }
         Anchor::Planet(i) => {
-            crate::context::kind_of(nav.system(beacon.system).planets[i].kind).to_string()
+            crate::context::kind_of(&nav.system(beacon.system).planets[i]).to_string()
         }
         Anchor::Moon(m) => {
             let planet = nav

@@ -143,7 +143,11 @@ pub fn bodies(cosmos: &Cosmos, universe: f64, view: DVec3, target: Option<u32>) 
                 Anchor::Planet(i) => (
                     system.planet_state(i, universe).position,
                     system.planets[i].radius,
-                    2,
+                    if system.planets[i].radius < 600_000.0 {
+                        5
+                    } else {
+                        2
+                    },
                 ),
                 Anchor::Moon(i) => (
                     cosmos.nav.moon_position(cosmos.shown, i, universe),
@@ -344,10 +348,13 @@ mod tests {
         let mut cosmos = Cosmos::default();
         let from = DVec3::from_array(cosmos.nav.beacon_world(0, 0.0));
         let sol = bodies(&cosmos, 0.0, from, None);
-        // The Sun, twelve planets, the round moons, three belts, the portal, the station, its
+        // The Sun, twelve planets, the asteroids and comets, the round moons, three belts, the portal, the station, its
         // sights, the seat of its power and its trading post; none of the crumbs.
         let round = cosmos.nav.moons(nav::SOL).iter().filter(|m| m.round());
-        assert_eq!(sol.len(), 1 + 12 + round.count() + 3 + 2 + 10);
+        assert_eq!(
+            sol.len(),
+            1 + 12 + mmo_protocol::sol::SMALL + round.count() + 3 + 2 + 10
+        );
         cosmos.shown = nav::PROXIMA;
         let proxima = bodies(&cosmos, 0.0, DVec3::new(1.0e10, 0.0, 0.0), None);
         assert!(proxima.iter().any(|b| b.name.contains("Alpha")));

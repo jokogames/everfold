@@ -885,8 +885,10 @@ fn about_star(open: &mut Open, star: &mmo_protocol::Star, universe: f64) {
     };
 }
 
-pub fn kind_of(kind: PlanetKind) -> &'static str {
-    match kind {
+pub fn kind_of(planet: &mmo_protocol::Planet) -> &'static str {
+    match planet.kind {
+        PlanetKind::Ice if planet.radius < mmo_protocol::terrain::ROUND => t("Comet", "Comète"),
+        PlanetKind::Rocky if planet.radius < 600_000.0 => t("Asteroid", "Astéroïde"),
         PlanetKind::Molten => t("Molten world", "Monde en fusion"),
         PlanetKind::Rocky => t("Rocky planet", "Planète rocheuse"),
         PlanetKind::Viable => t("Living world", "Monde vivant"),
@@ -897,10 +899,9 @@ pub fn kind_of(kind: PlanetKind) -> &'static str {
 
 /// A gravity at a ground, against the Earth's.
 fn gravity(mass: f64, radius: f64) -> String {
-    format!(
-        "{} g",
-        number(orbit::G * mass / (radius * radius) / 9.81, 2)
-    )
+    let g = orbit::G * mass / (radius * radius) / 9.81;
+    // (A comet's, a hair's weight.)
+    format!("{} g", number(g, if g < 0.01 { 5 } else { 2 }))
 }
 
 fn days(seconds: f64) -> String {
@@ -1409,7 +1410,7 @@ fn kind_of_place(nav: &nav::Nav, beacon: &nav::Beacon) -> &'static str {
     match beacon.anchor {
         Anchor::Star => star_kind(nav.system(beacon.system).star.kind),
         Anchor::Companion(i) => star_kind(nav.system(beacon.system).companions[i].star.kind),
-        Anchor::Planet(i) => kind_of(nav.system(beacon.system).planets[i].kind),
+        Anchor::Planet(i) => kind_of(&nav.system(beacon.system).planets[i]),
         Anchor::Moon(_) => t("Moon", "Lune"),
         Anchor::Portal(_) => t("Portal", "Portail"),
         Anchor::Station => t("Station", "Station"),

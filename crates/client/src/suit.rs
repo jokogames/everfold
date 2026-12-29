@@ -261,7 +261,7 @@ impl Matter<'_, '_> {
                 bounds: None,
             })
             .collect();
-        let mut balls = obstacles(&self.cosmos, frame, universe);
+        let mut balls = obstacles(&self.cosmos, frame, universe, at);
         if frame == Frame::Station
             && let (Ok(station), Ok(insides)) = (self.stations.single(), self.insides.single())
         {
@@ -418,6 +418,15 @@ pub fn step_out(
         return;
     }
     let universe = session.universe_time(&time);
+    if crate::dig::bore::carried(&matter.cosmos, ship.frame, at.translation, universe) {
+        suit.leaving = false;
+        let said = t(
+            "The ground turns below: land to step out",
+            "Le sol tourne dessous : posez-vous pour sortir",
+        );
+        helm.said = Some((said.into(), now + 3.0));
+        return;
+    }
     let reach = ship.extent + 4.0;
     let around = matter.around(ship.frame, at.translation, reach + 4.0, None, universe);
     let (spot, look) = beside(&around, at, reach);

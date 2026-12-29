@@ -8,6 +8,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
+use mmo_protocol::terrain::ROUND;
 use mmo_protocol::{Planet, PlanetKind};
 
 use crate::Screen;
@@ -68,6 +69,14 @@ struct Air;
 /// scale height (metres over which it thins by e). None for a world without air.
 pub fn air_of(planet: &Planet) -> Option<([f32; 3], f32, f64)> {
     let tint = planet.color;
+    if planet.radius < 600_000.0 {
+        // (The gas a comet gives off, green and blue, thins slowly; an asteroid has none.)
+        return (planet.kind == PlanetKind::Ice && planet.radius < ROUND).then_some((
+            [0.34, 0.86, 0.78],
+            0.42,
+            planet.radius * 0.3,
+        ));
+    }
     match planet.kind {
         PlanetKind::Viable => Some(([0.28, 0.55, 1.0], 1.3, 10_000.0)),
         PlanetKind::Rocky => Some(([0.85, 0.6, 0.42], 0.45, 5_000.0)),
@@ -98,6 +107,8 @@ impl Atmospheres<'_> {
         let Some((color, strength, height)) = air_of(planet) else {
             return Vec::new();
         };
+        // A comet's gas hides no star: a veil, seen on the dark.
+        let thick = if planet.radius < ROUND { 0.05 } else { 1.0 };
         let top = planet.radius + height * 7.0;
         // A little larger than the top: the shell's flat facets must not cut into the air.
         let shell = Sphere::new((top * 1.002) as f32)
@@ -115,7 +126,7 @@ impl Atmospheres<'_> {
                     center: Vec4::new(0.0, 0.0, 0.0, planet.radius as f32),
                     color: Vec4::new(color[0], color[1], color[2], strength),
                     sun: Vec4::new(1.0, 0.0, 0.0, top as f32),
-                    shape: Vec4::new(height as f32, side, 0.0, 0.0),
+                    shape: Vec4::new(height as f32, side, thick, 0.0),
                 };
                 (
                     Air,

@@ -2762,7 +2762,8 @@ mod tests {
         flight.from = out;
         flight.speed = rules::CRUISE_SPEED;
         // Not to another system, nor by someone else.
-        let proxima = (galaxy.nav.beacons.len() - 1) as u32;
+        let elsewhere = galaxy.nav.beacons.iter().position(|b| b.system != 0);
+        let proxima = elsewhere.unwrap() as u32;
         assert!(galaxy.warp("Alpha", ship.id, proxima).is_none());
         assert!(galaxy.warp("Beta", ship.id, gate).is_none());
         let warp = galaxy.warp("Alpha", ship.id, gate).unwrap();

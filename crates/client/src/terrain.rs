@@ -56,6 +56,9 @@ impl Plugin for TerrainPlugin {
 pub struct Covered {
     pub body: Option<Body>,
     pub chunks: HashMap<(u8, u32, u32), bool>,
+    /// Where a ship's laser meets it from above, from the body's centre: the ground is as fine
+    /// there as underfoot.
+    pub from_above: Option<DVec3>,
 }
 
 /// A body's ground: its shape, and the chunks built or being built.
@@ -193,7 +196,8 @@ fn build_chunk(terrain: Terrain, node: Node) -> ChunkMesh {
             let column = |k: u32, i: usize| i64::from(k * CHUNK) + i as i64 - 1;
             let (dir, top, ground) =
                 terrain.column(node.level, node.face, column(node.x, i), column(node.y, j));
-            let lifted = lift(node.level);
+            // (An asteroid is a lump as it is.)
+            let lifted = if terrain.small { 1.0 } else { lift(node.level) };
             columns.push((dvec(dir), top * lifted, ground));
         }
     }
@@ -361,6 +365,14 @@ fn ground_color(terrain: &Terrain, dir: DVec3, elevation: f64, slope: f64) -> [f
             let lava = [1.0, 0.32, 0.04];
             let c = mix(lava, basalt, band(h, -0.45, -0.25));
             mix(c, [0.03, 0.025, 0.02], steep)
+        }
+        // A comet: black dust, the ice bare on its cliffs and here and there.
+        PlanetKind::Ice if terrain.small => {
+            let of = |k: f32| terrain.tint.map(|c| c * k);
+            let c = mix(of(0.7), of(1.5), band(h, -0.6, 0.6));
+            let bare = band(patches(terrain.seed ^ 0x1CE5, dir, 9.0), 0.3, 0.42);
+            let old = mix(of(2.4), [0.3, 0.42, 0.5], 0.55);
+            mix(c, old, (steep * 0.75).max(bare * 0.8))
         }
         PlanetKind::Ice => {
             let c = mix([0.45, 0.6, 0.75], [0.85, 0.9, 0.95], band(h, -0.5, 0.4));
@@ -578,6 +590,11 @@ fn stream_ground(
             let down = dvec(Site::new(ground.terrain, site).up());
             let top = radius + ground.terrain.top(v3(down)) + 4.0;
             eyes.push(Eye::new(&ground.terrain, down * top));
+        }
+        if covered.body == Some(ground.body)
+            && let Some(at) = covered.from_above
+        {
+            eyes.push(Eye::new(&ground.terrain, at + at.normalize() * 3.0));
         }
         let mut tree = HashSet::new();
         for root in Node::roots() {

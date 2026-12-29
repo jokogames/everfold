@@ -298,6 +298,8 @@ pub struct Helm {
     pub fire: bool,
     /// Where a capture scenario puts the ship, at once (here only).
     pub teleport: Option<Transform>,
+    /// The universe's time when it last flew.
+    seen_at: f64,
     /// Not before then is an unload asked again.
     unload_after: f64,
     /// Its boost, as the server counts it.
@@ -1017,8 +1019,11 @@ pub const INSIDES: (Vec3, Vec3) = (
     Vec3::new(140.0, 45.0, 95.0),
 );
 
-/// The obstacles of a frame at `now`.
-pub fn obstacles(cosmos: &Cosmos, frame: Frame, now: f64) -> Obstacles {
+/// How low a ship flies over the ground of an asteroid or a comet, metres.
+const LOW: f64 = 14.0;
+
+/// The obstacles of a frame at `now`, for a ship that is `here`.
+pub fn obstacles(cosmos: &Cosmos, frame: Frame, now: f64, here: Vec3) -> Obstacles {
     let mut spheres = Vec::new();
     let mut rings = Vec::new();
     match frame {
@@ -1050,7 +1055,15 @@ pub fn obstacles(cosmos: &Cosmos, frame: Frame, now: f64) -> Obstacles {
             for (i, planet) in system.planets.iter().enumerate() {
                 let at = system.planet_state(i, now).position;
                 // Over its highest ground, in its upper air: lower, only landing ships go.
-                spheres.push((local(at), (planet.radius + nav::AIR_TOP * 0.8) as f32));
+                let ground = mmo_protocol::terrain::Terrain::of(planet);
+                // Near an asteroid or a comet, over the ground that is there.
+                let low = (ground.small)
+                    .then(|| crate::dig::bore::over(cosmos, frame, here, now, 400.0))
+                    .flatten()
+                    .filter(|o| o.planet == i)
+                    .map(|o| ground.top(o.dir) + LOW);
+                let over = low.unwrap_or(ground.floor());
+                spheres.push((local(at), (planet.radius + over) as f32));
             }
             spheres.extend(crate::market::solid(&cosmos.nav, frame));
             let here = match frame {
@@ -1135,7 +1148,11 @@ pub fn fly(
     motion: Res<AccumulatedMouseMotion>,
     input: Res<HelmInput>,
     cosmos: Res<Cosmos>,
-    (mouse, thumbs): (Res<crate::player::Mouse>, Res<crate::touch::Thumbs>),
+    (mouse, thumbs, bore): (
+        Res<crate::player::Mouse>,
+        Res<crate::touch::Thumbs>,
+        Res<crate::dig::bore::Bore>,
+    ),
     connection: Option<Res<Connection>>,
     mut helm: ResMut<Helm>,
     mut autopilot: ResMut<Autopilot>,
@@ -1235,10 +1252,14 @@ pub fn fly(
         }
     }
     if let Some(put) = helm.teleport.take() {
+        if put.translation != at.translation {
+            helm.velocity = Vec3::ZERO;
+        }
         *at = put;
-        helm.velocity = Vec3::ZERO;
     }
     let frame = ship.frame;
+    let before = std::mem::replace(&mut helm.seen_at, universe);
+    let slow = crate::dig::bore::carry(&cosmos, frame, &mut at, before, universe);
 
     // Launching: the ship flies itself out of the hangar, its nose turning to the mouth.
     if let Some(&next) = helm.launch.first() {
@@ -1340,7 +1361,7 @@ pub fn fly(
 
     // How far a way is clear before the ship: of the bodies, of the station and all that is
     // outside it, of the other ships.
-    let spheres = obstacles(&cosmos, frame, universe);
+    let spheres = obstacles(&cosmos, frame, universe, at.translation);
     let here = at.translation;
     let own = parent.map(|p| p.parent());
     let place = stations.single().ok().filter(|_| frame == Frame::Station);
@@ -1444,6 +1465,8 @@ pub fn fly(
     } else {
         (CRUISE, rules::CRUISE_ACCELERATION)
     };
+    // (Low over an asteroid, no faster than its ground allows.)
+    let top = slow.map_or(top, |slow| top.min(slow));
     let wanted = rotation * wish.clamp(Vec3::splat(-1.0), Vec3::ONE) * top;
     // Stopped by X, it slows down gently, until its pilot flies it again.
     helm.easing = (helm.easing || stop) && wish == Vec3::ZERO && helm.velocity.length() > 0.5;
@@ -1483,7 +1506,7 @@ pub fn fly(
         helm.velocity = Vec3::ZERO;
     }
     // Kept off the asteroid, the planets, the moons, the rocks and the rings, sliding along.
-    let obstacles = obstacles(&cosmos, frame, universe);
+    let obstacles = obstacles(&cosmos, frame, universe, position);
     let mut velocity = helm.velocity;
     position = keep_out(&obstacles, ship.extent, position, &mut velocity);
     helm.velocity = velocity;
@@ -1503,6 +1526,9 @@ pub fn fly(
             helm.since_mine = 0.0;
             send(ClientMessage::Mine { ship: ship.id });
         }
+    } else if held && bore.near {
+        // (The ground of an asteroid or a comet: `dig/bore.rs`.)
+        helm.mining = true;
     } else {
         helm.since_mine = rules::MINING_TICK;
     }
@@ -1872,6 +1898,7 @@ type Beam = (&'static mut Transform, &'static mut Visibility);
 fn lasers(
     time: Res<Time>,
     helm: Res<Helm>,
+    bore: Res<crate::dig::bore::Bore>,
     ships: Query<(Entity, &Ship, &Transform, &Children)>,
     mut beams: Query<Beam, (With<Laser>, Without<Ship>)>,
 ) {
@@ -1899,8 +1926,14 @@ fn lasers(
             let nose = Vec3::new(0.0, -0.2, -5.0);
             let start = at.transform_point(nose);
             let to = rock - start;
-            let length = (to.length() - radius * 0.9).max(1.0);
-            let local = at.rotation.inverse() * to.normalize_or(Vec3::NEG_Z);
+            let (local, length) = match bore.beam.filter(|_| helm.ship == Some(entity)) {
+                // (On the ground it digs, straight before it.)
+                Some(met) => (Vec3::NEG_Z, met.distance(nose).max(1.0)),
+                None => (
+                    at.rotation.inverse() * to.normalize_or(Vec3::NEG_Z),
+                    (to.length() - radius * 0.9).max(1.0),
+                ),
+            };
             let flicker = 1.0 + 0.25 * ((now * 37.0).sin() as f32);
             *beam = Transform::from_translation(nose)
                 .looking_to(local, Vec3::Y)
