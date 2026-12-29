@@ -2363,8 +2363,7 @@ fn scenario(
             }
         }
         (Some("proxima-end"), 4) if cloud.is_some() && elapsed - *started > 3.0 => {
-            // Where the gas is thickest within some kilometres (here only: the server lets a ship
-            // go no faster than it flies).
+            // To the nearest thick gas, no faster than a ship flies: the server follows it.
             let Some((ship, _, at)) =
                 (ships.iter()).find(|(s, _, _)| s.starter && s.owner == session.name)
             else {
@@ -2375,23 +2374,41 @@ fn scenario(
                 pilot.helm.as_mut(),
             ) {
                 let thick = |p: &Vec3| banks.veil(p.to_array());
-                let best = (0..400)
-                    .map(|k| {
-                        let (turn, up) = (k as f32 * 2.4, 1.0 - (k as f32 + 0.5) / 200.0);
+                let to = (0..60)
+                    .flat_map(|far| (0..100).map(move |k| (far as f32 * 100.0, k as f32)))
+                    .map(|(far, k)| {
+                        let (turn, up) = (k * 2.4, 1.0 - (k + 0.5) / 50.0);
                         let flat = (1.0 - up * up).sqrt();
-                        Vec3::new(flat * turn.cos(), up, flat * turn.sin()) * 6_000.0
+                        at.translation + Vec3::new(flat * turn.cos(), up, flat * turn.sin()) * far
                     })
-                    .max_by(|a, b| thick(a).total_cmp(&thick(b)))
-                    .unwrap_or(Vec3::ZERO);
-                println!("cloud: {:.2} thick at {best:?}", thick(&best));
-                let look = Transform::from_translation(best).looking_at(at.translation, Vec3::Y);
-                helm.teleport = Some(look);
-                helm.fire = true;
+                    .find(|p| thick(p) > 0.6)
+                    .unwrap_or(at.translation);
+                let way = to - at.translation;
+                if way.length() > 5.0 {
+                    let step = way.clamp_length_max(100.0 * time.delta_secs());
+                    let next = at.translation + step;
+                    helm.teleport =
+                        Some(Transform::from_translation(next).looking_to(way, Vec3::Y));
+                } else {
+                    println!("cloud: {:.2} thick at {to:?}", thick(&to));
+                    helm.fire = true;
+                    *started = elapsed;
+                    wanted.step = 5;
+                }
             }
-            *started = elapsed;
-            wanted.step = 5;
         }
-        (Some("proxima-end"), 5) if elapsed - *started > 5.0 => wanted.step = 9,
+        (Some("proxima-end"), 5) => {
+            let hold = (ships.iter())
+                .find(|(s, _, _)| s.starter && s.owner == session.name)
+                .map_or(0, |(s, _, _)| s.hold);
+            if hold >= 10 || elapsed - *started > 60.0 {
+                println!(
+                    "cloud: {hold} in the hold after {:.1} s",
+                    elapsed - *started
+                );
+                wanted.step = 9;
+            }
+        }
         (
             Some(
                 "portal" | "saturn" | "proxima" | "proxima-end" | "leap" | "return" | "stopped"
