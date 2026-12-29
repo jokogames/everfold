@@ -276,6 +276,9 @@ The project will be renamed (probably "Big Rip").
   signals (`Kind::may_be_small`) are set at any size too; a block is named by its `logic::Spot`, a
   cell or a part of one. Those that act on the world stay whole. Captures `gates`, `gates-or`,
   `gates-switch`.
+- 2026-12-29: The other players are seen by thumbnails, found by name, kept as friends, and the
+  autopilot goes to them ("pour l'instant pour les tests": `join-players` in `server.properties`
+  turns that off). A search in the navigation finds English names too when the game is in French.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
@@ -527,5 +530,13 @@ and the position is that of its middle, not of its feet. The rules (`rules::SUIT
 server's too (`Presence::afloat`); one who floats must have a ship of theirs in the same frame.
 `avatar.rs`: `Gait::Floating`, and `Suited` on a body puts the helmet and the thrusters on (`wear`).
 Captures `suit` (before the hangar) and `suit-saturn`, a picture at each step.
+
+Then (2026-12-29): the players. `people.rs` (client) knows who is there, one's friends (kept by the
+server, `galaxy/friends.rs`) and whom the server finds by a name (`Find`, `Known`); it is the fourth
+tab of the navigation (K). `portrait.rs` paints a face on the CPU from the body's own mesh, by name:
+`PORTRAITS=<folder> cargo test -p mmo-client portrait` writes some. `join.rs` goes to someone: a pure
+`plan` from where both are, worked out again at each step, given to the autopilot or to the walk of
+`context.rs`. `others.rs`: the plates over heads and ships, players from farther than bots, friends
+through walls. Capture `--show nav:3`.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

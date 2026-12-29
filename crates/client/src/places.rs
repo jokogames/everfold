@@ -1270,8 +1270,10 @@ fn refresh(
     mut panel: ResMut<NavPanel>,
     ships: Query<&Ship, With<Helmed>>,
     players: Query<&Footing, With<Player>>,
-    mut stars: Query<(&Star, &Interaction, &mut ImageNode), Without<KeepStar>>,
-    mut keep_star: Query<&mut ImageNode, With<KeepStar>>,
+    (mut stars, mut keep_star): (
+        Query<(&Star, &Interaction, &mut ImageNode), Without<KeepStar>>,
+        Query<&mut ImageNode, With<KeepStar>>,
+    ),
     mut rows: Query<
         (&Row, &Interaction, &mut BackgroundColor, &mut BorderColor),
         (Without<SystemRow>, Without<TabButton>, Without<people::Card>),
