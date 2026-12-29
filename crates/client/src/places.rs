@@ -16,8 +16,8 @@ use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
 use mmo_protocol::nav::{self, Anchor, Frame, LIGHT_YEAR, Leg, PORTALS, SOL};
 
-use crate::lang::{french, t};
 use crate::join::Join;
+use crate::lang::{french, t};
 use crate::net::Connection;
 use crate::people::{self, Group, Listed, People};
 use crate::player::{Footing, Player};
@@ -1087,11 +1087,7 @@ fn pick(
     cosmos: Res<Cosmos>,
     helm: Option<ResMut<Helm>>,
     passage: Res<Passage>,
-    (people, mut join, mut stroll): (
-        Res<People>,
-        ResMut<Join>,
-        ResMut<crate::context::Stroll>,
-    ),
+    (people, mut join, mut stroll): (Res<People>, ResMut<Join>, ResMut<crate::context::Stroll>),
     mut panel: ResMut<NavPanel>,
     mut autopilot: ResMut<Autopilot>,
     (tabs, back, cards): (
@@ -1262,11 +1258,7 @@ fn refresh(
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     origin: Res<Origin>,
-    (helm, ghost, people): (
-        Option<Res<Helm>>,
-        Res<crate::ghost::Ghost>,
-        Res<People>,
-    ),
+    (helm, ghost, people): (Option<Res<Helm>>, Res<crate::ghost::Ghost>, Res<People>),
     mut panel: ResMut<NavPanel>,
     ships: Query<&Ship, With<Helmed>>,
     players: Query<&Footing, With<Player>>,
@@ -1276,7 +1268,11 @@ fn refresh(
     ),
     mut rows: Query<
         (&Row, &Interaction, &mut BackgroundColor, &mut BorderColor),
-        (Without<SystemRow>, Without<TabButton>, Without<people::Card>),
+        (
+            Without<SystemRow>,
+            Without<TabButton>,
+            Without<people::Card>,
+        ),
     >,
     mut cards: Query<
         (

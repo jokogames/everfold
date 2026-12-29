@@ -39,13 +39,13 @@ mod menu;
 mod names;
 mod net;
 mod others;
-mod people;
-mod portrait;
 mod pause;
+mod people;
 mod phone;
 mod pilot;
 mod places;
 mod player;
+mod portrait;
 mod powers;
 mod relativity;
 mod settings;
@@ -310,11 +310,7 @@ pub fn main() {
             ),
             voxel::VoxelPlugin,
             compas::CompasPlugin,
-            (
-                others::OthersPlugin,
-                people::PeoplePlugin,
-                join::JoinPlugin,
-            ),
+            (others::OthersPlugin, people::PeoplePlugin, join::JoinPlugin),
             ship::ShipPlugin,
         ))
         .add_plugins(asteroid::AsteroidPlugin)

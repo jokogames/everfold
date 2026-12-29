@@ -518,9 +518,11 @@ pub fn whereabouts(nav: &Nav, there: &There) -> String {
         Frame::Station if rules::in_hangar(there.at.to_array()) => {
             t("The station's hangar", "Hangar de la station").to_string()
         }
-        Frame::Station if there.ship.is_some() || there.afloat => {
-            t("In space, by the station", "Dans l'espace, près de la station").to_string()
-        }
+        Frame::Station if there.ship.is_some() || there.afloat => t(
+            "In space, by the station",
+            "Dans l'espace, près de la station",
+        )
+        .to_string(),
         Frame::Station => {
             let deck = mmo_protocol::deck::deck();
             let room = deck
@@ -559,7 +561,11 @@ mod tests {
     #[test]
     fn friends_come_first_then_players_and_the_search_finds_those_away() {
         let mut people = People {
-            there: vec![there("Zoe", true), there("Malik", false), there("Bea", false)],
+            there: vec![
+                there("Zoe", true),
+                there("Malik", false),
+                there("Bea", false),
+            ],
             ..default()
         };
         people.befriend("Zoe", None);
@@ -571,7 +577,12 @@ mod tests {
         let listed = |all: &[(&str, bool)]| -> Vec<(String, bool)> {
             all.iter().map(|(n, h)| (n.to_string(), *h)).collect()
         };
-        let all = [("Zoe", true), ("Absent", false), ("Bea", true), ("Malik", true)];
+        let all = [
+            ("Zoe", true),
+            ("Absent", false),
+            ("Bea", true),
+            ("Malik", true),
+        ];
         assert_eq!(names(&people, ""), listed(&all));
         let known = |name: &str| Known {
             name: name.into(),

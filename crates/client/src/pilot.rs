@@ -153,10 +153,7 @@ fn toggle(
     time: Res<Time>,
     pressed: Query<&Interaction, (Changed<Interaction>, With<Chip>)>,
     (pause, ghost, compas): (Res<Pause>, Res<Ghost>, Option<Res<crate::compas::Compas>>),
-    (mut join, mut stroll): (
-        ResMut<crate::join::Join>,
-        ResMut<crate::context::Stroll>,
-    ),
+    (mut join, mut stroll): (ResMut<crate::join::Join>, ResMut<crate::context::Stroll>),
     cosmos: Res<Cosmos>,
     passage: Res<Passage>,
     journal: Option<ResMut<Journal>>,

@@ -423,7 +423,8 @@ fn place_names(
         // (Only the deck's own walls: a wall says nothing of who is on a world's ground.)
         let walled = aboard
             && !friend
-            && (footing.frame != Frame::Station || !deck.sees([from.x, from.z], [place.x, place.z]));
+            && (footing.frame != Frame::Station
+                || !deck.sees([from.x, from.z], [place.x, place.z]));
         if walled || !there {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
@@ -462,7 +463,11 @@ fn place_names(
             continue;
         };
         let written = *far > TOLD_FAR;
-        let display = if written { Display::Flex } else { Display::None };
+        let display = if written {
+            Display::Flex
+        } else {
+            Display::None
+        };
         if node.display != display {
             node.display = display;
         }

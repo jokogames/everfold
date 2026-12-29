@@ -9,6 +9,7 @@ use mmo_protocol::deck::deck;
 use mmo_protocol::nav::{Frame, Nav, Site};
 use mmo_protocol::{drive, rules};
 
+use crate::Screen;
 use crate::context::Stroll;
 use crate::ghost::Ghost;
 use crate::lang::t;
@@ -19,14 +20,15 @@ use crate::space::Cosmos;
 use crate::station::Deck;
 use crate::suit::Suit;
 use crate::travel::{Autopilot, Chase, Goal, Leap, Passage, Phase, set_off};
-use crate::Screen;
 
 pub struct JoinPlugin;
 
 impl Plugin for JoinPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Join>()
-            .add_systems(OnExit(Screen::Playing), |mut join: ResMut<Join>| join.stop())
+            .add_systems(OnExit(Screen::Playing), |mut join: ResMut<Join>| {
+                join.stop()
+            })
             .add_systems(
                 Update,
                 go.after(crate::travel::walk_to_ship)
@@ -320,8 +322,7 @@ fn go(
         || me.away
         || stroll.moving()
         || autopilot.then.is_some()
-        || autopilot.engaged()
-            && !matches!(autopilot.phase, Phase::Contemplate | Phase::Escort)
+        || autopilot.engaged() && !matches!(autopilot.phase, Phase::Contemplate | Phase::Escort)
         || autopilot.on_foot();
     let same = join.doing.is_some_and(|doing| goes_on(doing, wanted));
     if wanted == Plan::Wait {
@@ -379,7 +380,10 @@ fn go(
     }
     join.steps += 1;
     if join.steps > MOST {
-        let moves = t("moves too much to be joined", "bouge trop pour être rejoint");
+        let moves = t(
+            "moves too much to be joined",
+            "bouge trop pour être rejoint",
+        );
         autopilot.cancel();
         return over(&mut autopilot, &mut join, Some(format!("{name} {moves}")));
     }
@@ -456,9 +460,8 @@ fn go(
                 None => BESIDE,
             };
             let on_deck = (me.frame == Frame::Station).then_some(&*deck);
-            let begun = to.is_some_and(|to| {
-                stroll.walk_after(them.thing(), on_deck, me.at, to, near, now)
-            });
+            let begun =
+                to.is_some_and(|to| stroll.walk_after(them.thing(), on_deck, me.at, to, near, now));
             if !begun {
                 let none = t("No way there on foot", "Aucun chemin à pied jusque-là");
                 over(&mut autopilot, &mut join, Some(none.into()));
@@ -468,7 +471,12 @@ fn go(
 }
 
 /// How near a ship comes to theirs, or to them, metres.
-fn beside(me: &Me, flying: &Option<(&Ship, &Transform)>, them: &There, ships: &Query<&Ship>) -> f32 {
+fn beside(
+    me: &Me,
+    flying: &Option<(&Ship, &Transform)>,
+    them: &There,
+    ships: &Query<&Ship>,
+) -> f32 {
     let own = flying.map_or(12.0, |(ship, _)| ship.extent);
     let theirs = (them.ship)
         .and_then(|s| ships.get(s).ok())
