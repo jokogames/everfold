@@ -328,7 +328,7 @@ fn dig(
 
 /// `bore:<seconds>`: at the controls of a ship by an asteroid or a comet, flown down to its nearest
 /// lode, dug for so long.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn bore(
     time: Res<Time>,
     mut wanted: ResMut<CaptureScenario>,
