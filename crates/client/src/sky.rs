@@ -579,6 +579,13 @@ const PORTRAIT: usize = if cfg!(target_arch = "wasm32") {
 } else {
     256
 };
+/// The points across the picture of one that looks so wide (half its square, against its distance):
+/// about two for a point of the screen, none wasted on the small ones.
+fn points(half: f64) -> usize {
+    ((half / 0.000_3) as usize)
+        .next_power_of_two()
+        .clamp(32, PORTRAIT)
+}
 /// Farther than this from where they were drawn, light years, galaxies are drawn anew.
 const ANOTHER_VIEW: f64 = 2_000.0;
 
@@ -621,7 +628,8 @@ fn draw_galaxies(
         far.making = afar::portraits(viewer)
             .into_iter()
             .map(|portrait| {
-                let task = in_rows(PORTRAIT, move |j, light| portrait.row(PORTRAIT, j, light));
+                let size = points(portrait.half);
+                let task = in_rows(size, move |j, light| portrait.row(size, j, light));
                 (portrait, Vec::new(), task)
             })
             .collect();
@@ -629,17 +637,18 @@ fn draw_galaxies(
     let Some((portrait, light, task)) = far.making.last_mut() else {
         return;
     };
+    let size = points(portrait.half);
     match task {
         Some(task) => match block_on(future::poll_once(task)) {
             Some(done) => *light = done,
             None => return,
         },
-        None => portrait.row(PORTRAIT, light.len() / PORTRAIT, light),
+        None => portrait.row(size, light.len() / size, light),
     }
-    if light.len() < PORTRAIT * PORTRAIT {
+    if light.len() < size * size {
         return;
     }
-    let picture = GlowMap::from_light(light, PORTRAIT).image();
+    let picture = GlowMap::from_light(light, size).image();
     let [way, right, up] = [portrait.way, portrait.right, portrait.up].map(DVec3::from_array);
     let half = portrait.half;
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];

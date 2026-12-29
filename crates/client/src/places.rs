@@ -10,7 +10,7 @@ use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use mmo_protocol::nav::{self, Anchor, Frame, LIGHT_YEAR, Leg, PORTALS, SOL};
-use mmo_protocol::{ClientMessage, andromeda, universe};
+use mmo_protocol::{ClientMessage, andromeda, galaxies, universe};
 
 use crate::lang::{french, t};
 use crate::net::Connection;
@@ -395,6 +395,16 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
     if system == SOL {
         return t("Solar system", "Système solaire").to_string();
     }
+    // (The place to start from in a galaxy goes by the name of the galaxy.)
+    if let Some(universe::Address {
+        galaxy: universe::Galaxy::Listed(id),
+        ..
+    }) = universe::address(system)
+        && universe::landfall(id) == Some(system)
+        && let Some(galaxy) = galaxies::entry(id)
+    {
+        return galaxy.name(french()).to_string();
+    }
     star_of(nav, system)
         .and_then(|id| nav.beacon(id))
         .map_or_else(
@@ -402,6 +412,9 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
             |b| b.name(french()).to_string(),
         )
 }
+
+/// So many galaxies are listed, the nearest; the others are found by their names.
+const GALAXIES: usize = 24;
 
 /// The beacon of a system's star.
 fn star_of(nav: &nav::Nav, system: usize) -> Option<u32> {
@@ -794,6 +807,16 @@ fn fill(
                         .map(|l| l.system),
                 );
             }
+            systems.extend(
+                (galaxies::all().iter())
+                    .filter(|g| {
+                        [g.en, g.fr, g.sign]
+                            .iter()
+                            .any(|name| matches(name, &searched))
+                    })
+                    .take(FOUND)
+                    .filter_map(|g| universe::landfall(g.id)),
+            );
             systems
                 .sort_by(|a, b| light_years(nav, here, *a).total_cmp(&light_years(nav, here, *b)));
             let places: Vec<u32> = (0u32..)
@@ -893,6 +916,12 @@ fn fill(
                 )));
                 for landfall in universe::landfalls() {
                     rows.spawn(system_row(nav, landfall.system, here));
+                }
+                rows.spawn(heading(t("NEAR GALAXIES", "GALAXIES PROCHES")));
+                for galaxy in galaxies::all().iter().take(GALAXIES) {
+                    if let Some(system) = universe::landfall(galaxy.id) {
+                        rows.spawn(system_row(nav, system, here));
+                    }
                 }
                 rows.spawn(heading(t(
                     "PULSARS, BLACK HOLES AND OTHER RARE THINGS",

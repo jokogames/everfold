@@ -9,6 +9,8 @@ not code: they keep the licences of their sources.
 - `names.tsv`: the stars' proper names (IAU), and the names of planet-holding stars added from the
   NASA Exoplanet Archive.
 - `planets.tsv`: the known planets of other stars, by the catalogue id of their star.
+- `galaxies.tsv`: the near galaxies, by their PGC number; for now thirteen of them, read on their pages of
+  Wikipedia (CC BY-SA 4.0), their position angles still to be checked.
 
 The whole catalogue (`all.bin`, about 2.5 million stars, 52 MB) is built the same way and is not
 kept in the repository.

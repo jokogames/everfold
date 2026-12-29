@@ -63,10 +63,14 @@ pub fn shape() -> Shape {
         centre: way.map(|v| v * DISTANCE),
         axes: [long, across, cross(long, across)],
         reach: 150_000.0,
-        crowd,
-        dust,
+        crowd: Box::new(crowd),
+        dust: Box::new(dust),
         heart: 1.4e8,
+        // (It hardly eats: a faint glow in radio and X-rays.)
+        feeding: false,
         sign: "M31",
+        seen: 62_000.0,
+        landfall: [-14_000.0, 9_000.0, 17_000.0],
     }
 }
 

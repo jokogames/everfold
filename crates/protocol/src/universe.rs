@@ -18,7 +18,7 @@ use crate::nav::{Anchor, Beacon};
 use crate::procgen::Rng;
 use crate::reach::{Far, Reached};
 use crate::stars::{self, CatalogStar, LY_PER_PARSEC};
-use crate::{Source, StarKind, andromeda, milkyway};
+use crate::{Source, StarKind, andromeda, galaxies, milkyway};
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -74,13 +74,18 @@ pub struct Shape {
     pub reach: f64,
     /// Its young stars and its old ones at a point of its own frame, each against what there is
     /// round the Sun.
-    pub crowd: fn([f64; 3]) -> [f64; 2],
+    pub crowd: Box<dyn Fn([f64; 3]) -> [f64; 2] + Send + Sync>,
     /// How much of the light its dust stops there, magnitudes for a light year.
-    pub dust: fn([f64; 3]) -> f64,
-    /// The great black hole of its middle, in Suns.
+    pub dust: Box<dyn Fn([f64; 3]) -> f64 + Send + Sync>,
+    /// The great black hole of its middle, in Suns; 0 if none is known. Whether it feeds.
     pub heart: f64,
+    pub feeding: bool,
     /// What its stars' names start with.
     pub sign: &'static str,
+    /// How far from its middle it is seen from afar, light years.
+    pub seen: f64,
+    /// A place to see it well from, in its own frame.
+    pub landfall: [f64; 3],
 }
 
 impl Shape {
@@ -104,7 +109,8 @@ impl Galaxy {
         match self {
             Galaxy::MilkyWay => Some(OURS.get_or_init(milky_way)),
             Galaxy::Andromeda => Some(ANDROMEDA.get_or_init(andromeda::shape)),
-            Galaxy::Made { .. } | Galaxy::Listed(_) => None,
+            Galaxy::Listed(id) => galaxies::shape(id),
+            Galaxy::Made { .. } => None,
         }
     }
 
@@ -114,16 +120,23 @@ impl Galaxy {
             Galaxy::MilkyWay => "the Milky Way",
             Galaxy::Andromeda if french => "la galaxie d'Andromède",
             Galaxy::Andromeda => "the Andromeda galaxy",
+            Galaxy::Listed(id) => galaxies::entry(id).map_or("?", |e| e.name(french)),
             _ if french => "une galaxie lointaine",
             _ => "a far galaxy",
         }
     }
 
-    /// The galaxy a place is in, light years from the Sun; none between them.
-    pub fn at(place: [f64; 3]) -> Option<Galaxy> {
+    /// Those we know one by one: our own, Andromeda, then the catalogue's, nearest first.
+    pub fn known() -> impl Iterator<Item = Galaxy> {
+        let listed = galaxies::all().iter().map(|e| Galaxy::Listed(e.id));
         [Galaxy::MilkyWay, Galaxy::Andromeda]
             .into_iter()
-            .find(|g| g.shape().is_some_and(|s| length(s.within(place)) < s.reach))
+            .chain(listed)
+    }
+
+    /// The galaxy a place is in, light years from the Sun; none between them.
+    pub fn at(place: [f64; 3]) -> Option<Galaxy> {
+        Galaxy::known().find(|g| g.shape().is_some_and(|s| length(s.within(place)) < s.reach))
     }
 }
 
@@ -139,10 +152,13 @@ fn milky_way() -> Shape {
         centre: [0, 1, 2].map(|k| -(0..3).map(|a| axes[a][k] * zero[a]).sum::<f64>()),
         axes,
         reach: 120_000.0,
-        crowd: our_crowd,
-        dust: our_dust,
+        crowd: Box::new(our_crowd),
+        dust: Box::new(our_dust),
         heart: 4.297e6,
+        feeding: false,
         sign: "MW",
+        seen: 62_000.0,
+        landfall: [0.0; 3],
     }
 }
 
@@ -440,7 +456,7 @@ impl Address {
     pub fn place(self) -> Option<[f64; 3]> {
         let shape = self.galaxy.shape()?;
         match self.star {
-            HEART => Some(shape.centre),
+            HEART => (shape.heart > 0.0).then_some(shape.centre),
             _ => Some(shape.out(self.made()?.at)),
         }
     }
@@ -612,6 +628,7 @@ pub fn beacon(beacon: u32) -> Option<&'static Beacon> {
 fn make(system: usize, address: Address) -> Option<Far> {
     let shape = address.galaxy.shape()?;
     let (reached, names) = match address.star {
+        HEART if shape.heart <= 0.0 => return None,
         HEART => heart(system, address.galaxy, shape),
         _ => {
             let star = address.made()?;
@@ -674,6 +691,15 @@ fn make(system: usize, address: Address) -> Option<Far> {
 fn heart(system: usize, galaxy: Galaxy, shape: &Shape) -> (Reached, [&'static str; 2]) {
     let names = match galaxy {
         Galaxy::Andromeda => ["M31*, the heart of Andromeda", "M31*, le cœur d'Andromède"],
+        Galaxy::Listed(_) => [false, true].map(|french| {
+            let name = galaxy.name(french);
+            let of = if french {
+                format!("Le cœur : {name}")
+            } else {
+                format!("The heart: {name}")
+            };
+            &*Box::leak(of.into_boxed_str())
+        }),
         _ => ["The heart of the galaxy", "Le cœur de la galaxie"],
     };
     let mass = shape.heart * crate::orbit::SOLAR_MASS;
@@ -682,8 +708,9 @@ fn heart(system: usize, galaxy: Galaxy, shape: &Shape) -> (Reached, [&'static st
         radius: 2.0 * crate::orbit::G * mass / (LIGHT * LIGHT),
         mass,
         color: [1.0, 0.8, 0.55],
-        // (M31's hardly eats: a faint glow in radio and X-rays.)
-        kind: StarKind::BlackHole { feeding: false },
+        kind: StarKind::BlackHole {
+            feeding: shape.feeding,
+        },
     };
     let of = crate::StarSystem {
         index: system as u64,
@@ -881,6 +908,22 @@ pub fn landfalls() -> &'static [Landfall] {
             })
             .collect()
     })
+}
+
+/// The place to start from in a galaxy of the catalogue, by its number there: found once.
+pub fn landfall(id: u32) -> Option<usize> {
+    static FOUND: OnceLock<Mutex<HashMap<u32, Option<usize>>>> = OnceLock::new();
+    let found = FOUND.get_or_init(Default::default);
+    let known = || found.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(system) = known().get(&id) {
+        return *system;
+    }
+    let galaxy = Galaxy::Listed(id);
+    let system = (galaxy.shape())
+        .and_then(|shape| welcoming(galaxy, shape.landfall))
+        .and_then(number);
+    known().insert(id, system);
+    system
 }
 
 /// How the numbers of here travel and are kept: as addresses. The others stay the plain numbers

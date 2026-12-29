@@ -14,6 +14,7 @@ pub mod dig;
 pub mod drive;
 pub mod drone;
 pub mod exotic;
+pub mod galaxies;
 pub mod gas;
 pub mod givers;
 pub mod laser;

@@ -28,7 +28,8 @@
 //!   once the autopilot is off.
 //!   `trip:<beacon>` goes to another place (`trip:0` home, from a world's ground), by its number
 //!   or a part of its English name.
-//!   `trip:andromeda0` and on: the places of Andromeda the navigation proposes.
+//!   `trip:andromeda0` and on: the places of Andromeda the navigation proposes;
+//!   `trip:galaxy5818`, the one of a near galaxy, by its number.
 //! - `platform` (`--name Special`): Special's platform: a picture (`<file>-<step>.png`) from where
 //!   one arrives, from over it, and at each experiment, its activators turned.
 //! - `views:<file>`: one picture (`<file>-<name>.png`) from each view a file lists (see `views`).
@@ -954,8 +955,13 @@ fn spacewalk(
     }
 }
 
-/// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons.
+/// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons; `galaxy5818`:
+/// the one of a near galaxy, by its number.
 fn landfall(cosmos: &crate::space::Cosmos, name: &str) -> Option<u32> {
+    if let Some(id) = name.strip_prefix("galaxy") {
+        let system = mmo_protocol::universe::landfall(id.parse().ok()?)?;
+        return cosmos.nav.star_beacon(system);
+    }
     let k: usize = name.strip_prefix("andromeda")?.parse().ok()?;
     let landfall = mmo_protocol::universe::landfalls().get(k)?;
     cosmos.nav.star_beacon(landfall.system)
