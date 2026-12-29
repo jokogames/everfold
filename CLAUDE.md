@@ -253,6 +253,12 @@ The project will be renamed (probably "Big Rip").
   as a spectator. Real players' saves are never touched by it.
 - 2026-12-27: Who only looks on goes anywhere, at once, and makes the server keep nothing: what is
   seen is worked out by their own game, the same for everyone.
+- 2026-12-28: One starts with no quest at all. In the hangar, someone beside the player, with a
+  sign for the main thread, gives it; people in the pleasant or interesting places of the station
+  give the ones on the side. The quests of interest are for later (not shown before they are done).
+- 2026-12-28: The autopilot is the normal way to travel: always in sight, a clear key (P). The wheel
+  draws the view nearer and farther, everywhere. The version is at the bottom left, discreet. Much
+  is explained by tooltips.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
@@ -465,5 +471,15 @@ the terrain's chunks, `terrain::Covered`; `Digs::ground` and `solid` are what fe
 meet), `tool.rs` (U: pick, hand laser), `ore.wgsl` (the veins' edges, drawn point by point). Capture
 `dig:<pick|laser|look|tunnel|down>[:<seconds>]`, a named player already on that world (`where_to_dig` in
 `dig.rs` prints places).
+
+Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
+they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
+(`quests::given`), told by the client as a quest done and checked by the server (one stands before
+the giver); nothing is done nor paid that was not given, but what one sees counts. `givers.rs` on
+the client: the signs over their heads, the talk (E). `pilot.rs`: the autopilot's key (P) and its
+button. `tips.rs`: put a `Tip` on anything of the interface and it explains itself (mouse left on
+it, finger held on it); any new block, button or gauge that is not obvious should have one, in
+French and English. Captures: `MMO_TIP=<start of a title>` points at one, `MMO_PRESS` has `IN` and
+`OUT` for the wheel.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

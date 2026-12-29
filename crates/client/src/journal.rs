@@ -1,6 +1,6 @@
-//! The journal: the quests ([`mmo_protocol::quests`]), of three kinds, none of which has to be
-//! done. The thread comes one quest after the other; the others are all there from the start. The
-//! server remembers what is done, and pays for it.
+//! The journal: the quests ([`mmo_protocol::quests`]), none of which has to be done. It is empty
+//! at first: people of the station give them (`givers.rs`). The thread, once given, comes one
+//! quest after the other. The server remembers what is given and done, and pays for it.
 //!
 //! One thing at a time is followed, a quest or simply the player's own ship: while it is, its card
 //! is on the screen, and the way to one's ship is drawn on the ground (`trail.rs`). A click on it
@@ -57,7 +57,10 @@ pub struct QuestNews(pub Vec<ServerMessage>);
 #[derive(Clone, Copy)]
 pub enum Said {
     Done(&'static Quest, u64),
+    /// The thread goes on.
     New(&'static Quest),
+    /// Someone just gave it.
+    Given(&'static Quest),
 }
 
 #[derive(Resource, Default)]
@@ -77,6 +80,17 @@ pub struct Journal {
 impl Journal {
     pub fn done(&self, id: &str) -> bool {
         self.done.contains(id)
+    }
+
+    /// Whether someone gave it (done or not).
+    pub fn given(&self, quest: &Quest) -> bool {
+        quests::given(quest, |id| self.done(id))
+    }
+
+    /// A mark, as the server would tell it.
+    #[cfg(test)]
+    pub fn hear(&mut self, mark: &str) {
+        self.write(mark.into(), 0, 0.0);
     }
 
     /// A click on it: followed, or no longer. (What is done is not followed.)
@@ -104,25 +118,34 @@ impl Journal {
     /// The quests left aside, or taken up again.
     pub fn ignore(&mut self, ignored: bool) {
         self.ignored = ignored;
-        self.followed = if ignored { None } else { Some(self.next()) };
+        self.followed = if ignored { None } else { self.next() };
     }
 
-    /// What is followed until something else is asked: the thread, else one's ship.
-    fn next(&self) -> &'static str {
-        self.active().map_or(OWN_SHIP, |q| q.id)
+    /// What is followed until something else is asked: the thread if it was given; once it is over,
+    /// one's ship; else nothing.
+    fn next(&self) -> Option<&'static str> {
+        match self.active() {
+            Some(quest) => Some(quest.id),
+            None => self.done(quests::REACH_SHIP).then_some(OWN_SHIP),
+        }
     }
 
-    /// Where the thread is: its first quest not done.
+    /// Where the thread is, once given: its first quest not done.
     pub fn active(&self) -> Option<&'static Quest> {
-        quests::all().find(|q| q.kind == Kind::Main && !self.done(q.id))
+        quests::all().find(|q| q.kind == Kind::Main && self.given(q) && !self.done(q.id))
     }
 
-    /// The quests of a kind the journal shows: of the thread, those done and the one to do.
+    /// The quests of a kind the journal shows: those given; of the thread, those done and the one
+    /// to do. Those nobody gives, only once done.
     pub fn shown(&self, kind: Kind) -> Vec<&'static Quest> {
         let active = self.active().map(|q| q.id);
         quests::all()
             .filter(|q| q.kind == kind)
-            .filter(|q| kind != Kind::Main || self.done(q.id) || Some(q.id) == active)
+            .filter(|q| match kind {
+                Kind::Main => self.given(q) && (self.done(q.id) || Some(q.id) == active),
+                Kind::Side => self.given(q) || self.done(q.id),
+                Kind::Interest => self.done(q.id),
+            })
             .collect()
     }
 
@@ -135,16 +158,32 @@ impl Journal {
     /// Something done, for so many photons.
     fn write(&mut self, id: String, paid: u64, now: f64) {
         let quest = quests::quest(&id);
+        let given = id.strip_prefix(quests::GIVEN_MARK).and_then(quests::quest);
         if !self.done.insert(id) {
             return;
         }
-        let Some(quest) = quest else {
+        // Just given: it is followed. (Of the thread, some may have been done before.)
+        if let Some(quest) = given {
+            let first = match quest.kind {
+                Kind::Main => self.active(),
+                _ => Some(quest),
+            };
+            if let Some(quest) = first {
+                self.said.push_back(Said::Given(quest));
+                if !self.ignored {
+                    self.followed = Some(quest.id);
+                }
+            }
+            return;
+        }
+        // (A sight found before anyone spoke of it is only a sight.)
+        let Some(quest) = quest.filter(|q| q.kind == Kind::Interest || self.given(q)) else {
             return;
         };
         self.done_at = Some(now);
         self.said.push_back(Said::Done(quest, paid));
         if self.followed == Some(quest.id) {
-            self.followed = Some(self.next());
+            self.followed = self.next();
         }
         if quest.kind == Kind::Main
             && let Some(next) = self.active()
@@ -353,14 +392,11 @@ fn open_journal(mut commands: Commands, session: Res<Session>, mut news: ResMut<
         ..default()
     };
     journal.ignore(session.welcome.quests_ignored);
-    if let Some(first) = journal.active().filter(|q| q.id == quests::REACH_SHIP) {
-        journal.said.push_back(Said::New(first));
-    }
     commands.insert_resource(journal);
 }
 
-/// What is done where the player stands, told to the server: their ship reached, the platform
-/// walked on.
+/// What is done where the player stands, told to the server: their ship reached, once they were
+/// asked to.
 fn check_quests(
     session: Res<Session>,
     journal: Option<Res<Journal>>,
@@ -388,13 +424,10 @@ fn check_quests(
                 .with_y(0.0)
                 .distance(own_boarding_spot(&session))
                 < REACH;
-    for (id, there) in [
-        (quests::REACH_SHIP, by_ship),
-        (quests::PLATFORM, footing.frame == Frame::platform()),
-    ] {
-        if there && !journal.done(id) && told.insert(id) {
-            connection.send(ClientMessage::QuestDone { quest: id.into() });
-        }
+    let id = quests::REACH_SHIP;
+    let asked = journal.active().is_some_and(|q| q.id == id);
+    if by_ship && asked && told.insert(id) {
+        connection.send(ClientMessage::QuestDone { quest: id.into() });
     }
 }
 
@@ -455,10 +488,41 @@ mod tests {
         assert!(toward(quests::WONDERS_SEEN, &nav, &journal, Frame::Station, false).is_none());
     }
 
-    #[test]
-    fn a_click_follows_and_another_stops() {
+    /// The journal of who was given the thread.
+    fn set_out() -> Journal {
         let mut journal = Journal::default();
         journal.ignore(false);
+        journal.write("given-reach-ship".into(), 0, 0.0);
+        journal
+    }
+
+    #[test]
+    fn one_starts_with_no_quest_and_is_given_them() {
+        let mut journal = Journal::default();
+        journal.ignore(false);
+        assert_eq!(journal.followed, None);
+        for kind in [Kind::Main, Kind::Side, Kind::Interest] {
+            assert!(journal.shown(kind).is_empty());
+        }
+        // Seen before anyone spoke of it: nothing is said, and the thread will not ask for it.
+        journal.write("sight-clock".into(), 60, 0.0);
+        assert!(journal.said.is_empty() && journal.shown(Kind::Main).is_empty());
+        journal.write("given-first-ore".into(), 0, 1.0);
+        assert_eq!(journal.followed, Some(quests::FIRST_ORE));
+        assert!(matches!(journal.said[0], Said::Given(q) if q.id == quests::FIRST_ORE));
+        assert_eq!(journal.shown(Kind::Side).len(), 1);
+        journal.write(quests::FIRST_ORE.into(), 60, 2.0);
+        assert_eq!(journal.followed, None);
+        journal.write("given-reach-ship".into(), 0, 3.0);
+        assert_eq!(journal.followed, Some(quests::REACH_SHIP));
+        assert_eq!(journal.shown(Kind::Main).len(), 2);
+        journal.write(quests::REACH_SHIP.into(), 50, 4.0);
+        assert_eq!(journal.followed, Some("sight-light"));
+    }
+
+    #[test]
+    fn a_click_follows_and_another_stops() {
+        let mut journal = set_out();
         assert_eq!(journal.followed, Some(quests::REACH_SHIP));
         journal.toggle(quests::FIRST_ORE);
         assert_eq!(journal.followed, Some(quests::FIRST_ORE));
@@ -474,10 +538,9 @@ mod tests {
 
     #[test]
     fn the_thread_goes_on_and_can_be_left_aside() {
-        let mut journal = Journal::default();
-        journal.ignore(false);
+        let mut journal = set_out();
         assert_eq!(journal.shown(Kind::Main).len(), 1);
-        assert!(journal.shown(Kind::Side).len() > 5);
+        journal.said.clear();
         journal.write(quests::REACH_SHIP.into(), 50, 1.0);
         assert_eq!(journal.shown(Kind::Main).len(), 2);
         assert_eq!(journal.followed, journal.active().map(|q| q.id));

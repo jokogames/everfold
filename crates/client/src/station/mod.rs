@@ -151,6 +151,7 @@ pub fn spawn_station(
 
         life::spawn_lights(aboard);
         life::spawn_people(aboard, &deck.npcs, &mut meshes, &mut materials);
+        crate::givers::spawn_signs(aboard, &deck.givers, &mut meshes, &mut materials);
 
         outside::spawn_outside(aboard, &mut queue);
     });
