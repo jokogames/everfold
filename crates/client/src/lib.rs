@@ -6,6 +6,7 @@ mod astro;
 mod atmosphere;
 mod avatar;
 mod blocks;
+mod brush;
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod caves;

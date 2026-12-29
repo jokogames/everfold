@@ -500,6 +500,8 @@ enum Does {
     Take,
     Undo,
     Materials,
+    /// Another size of what is set.
+    Size,
     PutAway,
     /// For who only looks on: down to the ground, or up from it.
     Ground,
@@ -529,6 +531,7 @@ impl Does {
             Does::Tool => crate::dig::tool::KEY,
             Does::Undo => KeyCode::Backspace,
             Does::Materials => KeyCode::KeyI,
+            Does::Size => KeyCode::KeyR,
         })
     }
 
@@ -549,6 +552,7 @@ impl Does {
             Does::Take => t("Remove", "Ôter"),
             Does::Undo => t("Undo", "Annuler"),
             Does::Materials => t("Blocks", "Blocs"),
+            Does::Size => t("Size", "Taille"),
             Does::PutAway => t("Done", "Fini"),
             Does::Ground => t("Ground", "Sol"),
             Does::Trade => t("Trade", "Troc"),
@@ -573,6 +577,7 @@ impl Does {
             Does::Take => (62.0, 140.0, 120.0),
             Does::Undo => (50.0, 54.0, 218.0),
             Does::Materials => (52.0, 214.0, 100.0),
+            Does::Size => (50.0, 122.0, 192.0),
             Does::PutAway => (52.0, 212.0, 38.0),
             Does::Ground => (58.0, 60.0, 142.0),
             Does::Trade => (54.0, 54.0, 222.0),
@@ -610,6 +615,7 @@ const ALL: [Does; 21] = [
     Does::Take,
     Does::Undo,
     Does::Materials,
+    Does::Size,
     Does::PutAway,
     Does::Ground,
     Does::Trade,
@@ -664,7 +670,9 @@ fn offered(does: Does, now: Now) -> bool {
         Does::Trade => free && now.trades,
         Does::Tool => now.digs,
         Does::Dig => now.digs && now.tool,
-        Does::Place | Does::Take | Does::Undo | Does::Materials | Does::PutAway => now.building,
+        Does::Place | Does::Take | Does::Undo | Does::Materials | Does::Size | Does::PutAway => {
+            now.building
+        }
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,
         Does::Up | Does::Down => free,

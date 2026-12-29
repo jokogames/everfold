@@ -9,27 +9,34 @@
 //! kept there and passed on to everyone aboard ([`RemoteEdits`]). The Compas aims at whatever is
 //! nearest, the station or a ship, and changes that. N starts a new ship: its piloting post,
 //! where the place box is, turned the way the Compas looks ([`crate::ship`]); Shift+N a whole
-//! mining drone, standing there ([`mmo_protocol::drone`]).
+//! mining drone, standing there ([`mmo_protocol::drone`]). R changes how large a piece it sets
+//! ([`crate::brush`]).
 
 use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
+use mmo_protocol::small::{Small, SmallEdit};
 use mmo_protocol::{ClientMessage, MAX_BASE_REACH, VoxelEdit};
 
 use crate::ship::{Ship, ShipGrid, place_in, within_reach};
 use mmo_protocol::nav::{Frame, Site};
 
 use crate::avatar::{COMPAS_DOCK, DockedCompas, HIP};
+use crate::brush::{self, Change, Piece};
 use crate::net::Connection;
 use crate::player::{CameraRig, Footing, Player, Underfoot};
 use crate::station::{Insides, Station};
-use crate::voxel::{AIR, Voxel, VoxelBody};
+use crate::voxel::{AIR, Finish, Grid, Voxel, VoxelBody};
 use crate::{InGame, Screen};
 
 /// Metres a second, and holding Shift.
 const SPEED: f32 = 5.0;
 const FAST: f32 = 20.0;
+/// How much slower it goes to set voxels smaller than a cell.
+const FINELY: f32 = 0.4;
+/// Within a face or before it, in cells: less than half the smallest voxel.
+const SKIN: f32 = 0.001;
 /// How far the Compas reaches to place or take off a voxel, in metres.
 const REACH: f32 = 10.0;
 /// How far it may fly from the body.
@@ -56,6 +63,7 @@ impl Plugin for CompasPlugin {
                 Update,
                 (
                     toggle.run_if(crate::loading::loaded),
+                    resize,
                     fly,
                     aim,
                     act,
@@ -86,8 +94,11 @@ pub struct Compas {
     ground: Option<Vec3>,
     /// When a base was last begun: one at a time, until the server answers.
     begun: f64,
-    /// The changes made, to undo them: to which body, where, and what was there.
-    undo: Vec<(Entity, Option<u64>, IVec3, Voxel)>,
+    /// How large a piece it sets, and the finest there may be here ([`crate::brush`]).
+    grain: i8,
+    finest: u8,
+    /// The changes made, to undo them: to which body, and what puts back what was there.
+    undo: Vec<(Entity, Option<u64>, Vec<Change>)>,
 }
 
 /// A voxel aimed at: of which body (the station's insides, or a ship by id), which voxel, and
@@ -98,6 +109,31 @@ pub struct Aim {
     pub ship: Option<u64>,
     pub cell: IVec3,
     pub normal: IVec3,
+    /// Where, in cells of its grid.
+    pub point: Vec3,
+}
+
+impl Aim {
+    /// What a click takes off: an active block whole, whatever the size in hand.
+    fn taken(&self, grid: &Grid, grain: i8) -> Piece {
+        if grid.finish(grid.get(self.cell)) == Finish::Screen {
+            return Piece::whole(self.cell);
+        }
+        Piece::at(
+            self.point - self.normal.as_vec3() * SKIN,
+            -self.normal,
+            grain,
+        )
+    }
+
+    /// Where a piece goes, against the face aimed at.
+    fn set(&self, grain: i8) -> Piece {
+        Piece::at(
+            self.point + self.normal.as_vec3() * SKIN,
+            self.normal,
+            grain,
+        )
+    }
 }
 
 /// The bodies the Compas changes: the station's insides, the ships and the bases, where they are (in
@@ -125,9 +161,24 @@ impl Compas {
         self.active.then_some(self.paint)
     }
 
+    /// The size of what it sets of that paint: active blocks are whole cells.
+    fn size(&self, grid: &Grid) -> i8 {
+        if grid.finish(self.paint) == Finish::Screen {
+            0
+        } else {
+            self.grain
+        }
+    }
+
     /// What it sets from now on.
     pub fn hold(&mut self, paint: Voxel) {
         self.paint = paint;
+    }
+
+    /// The size of what it sets (for the capture scenarios).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn set_grain(&mut self, grain: i8) {
+        self.grain = grain;
     }
 
     /// Out of the holder, at once, there (for the capture scenarios).
@@ -140,7 +191,24 @@ impl Compas {
 
 /// Changes to the station made by others, waiting to be applied.
 #[derive(Resource, Default)]
-pub struct RemoteEdits(pub Vec<VoxelEdit>);
+pub struct RemoteEdits(pub Vec<Remote>);
+
+pub enum Remote {
+    Whole(VoxelEdit),
+    Small(SmallEdit),
+}
+
+impl From<VoxelEdit> for Remote {
+    fn from(edit: VoxelEdit) -> Self {
+        Remote::Whole(edit)
+    }
+}
+
+impl From<SmallEdit> for Remote {
+    fn from(edit: SmallEdit) -> Self {
+        Remote::Small(edit)
+    }
+}
 
 /// The station's voxels that players set: those alone may be taken off (the server says no to the
 /// others, for the places of the story are everyone's).
@@ -148,22 +216,20 @@ pub struct RemoteEdits(pub Vec<VoxelEdit>);
 pub struct Placed(HashSet<[i32; 3]>);
 
 impl Placed {
-    fn heard(&mut self, edit: &VoxelEdit) {
-        if edit.ship.is_some() {
-            return;
+    fn heard(&mut self, at: [i32; 3], small: Small, voxel: Voxel) {
+        if voxel != AIR {
+            self.0.insert(at);
+        } else if small == Small::WHOLE {
+            self.0.remove(&at);
         }
-        if edit.voxel == AIR {
-            self.0.remove(&edit.at);
-        } else {
-            self.0.insert(edit.at);
-        }
+        // (Small ones taken off: there may be others in the cell, and if not, nothing to take.)
     }
 }
 
 fn know_placed(session: Res<crate::Session>, mut placed: ResMut<Placed>) {
     placed.0.clear();
     for edit in &session.welcome.station_edits {
-        placed.heard(edit);
+        placed.heard(edit.at, Small::WHOLE, edit.voxel);
     }
 }
 
@@ -172,7 +238,7 @@ pub fn building(compas: Option<Res<Compas>>) -> bool {
     compas.is_some_and(|c| c.active)
 }
 
-fn start(mut commands: Commands) {
+fn start(mut commands: Commands, session: Res<crate::Session>) {
     commands.insert_resource(Compas {
         active: false,
         at: Vec3::ZERO,
@@ -181,6 +247,8 @@ fn start(mut commands: Commands) {
         target: None,
         ground: None,
         begun: f64::NEG_INFINITY,
+        grain: 0,
+        finest: session.welcome.grain.min(mmo_protocol::small::FINEST),
         undo: Vec::new(),
     });
 }
@@ -227,6 +295,14 @@ fn toggle(
     }
 }
 
+/// R: the next size of what is set, finer each time, a metre after the finest; with Shift, larger.
+fn resize(keys: Res<ButtonInput<KeyCode>>, mut compas: ResMut<Compas>) {
+    if compas.active && keys.just_pressed(KeyCode::KeyR) {
+        let larger = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        compas.grain = brush::next(compas.grain, compas.finest, larger);
+    }
+}
+
 /// How far a notch of the wheel takes the Compas along its look, and how fast it gets there.
 const NOTCH: f32 = 1.4;
 const GLIDE: f32 = 11.0;
@@ -269,9 +345,10 @@ fn fly(
         wish -= Vec3::Y;
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let speed = if shift { FAST } else { SPEED };
+    let finely = if compas.grain > 0 { FINELY } else { 1.0 };
+    let speed = finely * if shift { FAST } else { SPEED };
     if !shift && !mouse.open {
-        *left += crate::player::notches(&scroll) * NOTCH;
+        *left += crate::player::notches(&scroll) * NOTCH * finely;
     }
     let glides = *left * (1.0 - (-GLIDE * time.delta_secs()).exp());
     *left -= glides;
@@ -350,45 +427,50 @@ fn meet_with_distance(
         .filter_map(|(entity, body, at, ship)| {
             let inverse = at.compute_affine().inverse();
             let local = inverse.transform_point3(from);
-            let (cell, normal) =
-                body.grid
-                    .raycast(local, inverse.transform_vector3(look), reach)?;
-            let distance = body.grid.center(cell).distance(local);
+            let way = inverse.transform_vector3(look).normalize_or(Vec3::NEG_Z);
+            let hit = body.grid.cast(local, way, reach)?;
             let aim = Aim {
                 body: entity,
                 ship: ship.map(|s| s.id),
-                cell,
-                normal,
+                cell: hit.cell,
+                normal: hit.normal,
+                point: (local + way * hit.far - body.grid.origin) / body.grid.scale,
             };
-            Some((aim, distance))
+            Some((aim, hit.far))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-/// The base a voxel set on the ground there would go to, and which of its voxels: the nearest with
-/// room there.
+/// The base a voxel set on the ground there would go to, and where in it (in cells): the nearest
+/// with room there.
 fn base_for<'a>(
     point: Vec3,
     here: Frame,
     bodies: impl Iterator<Item = (Entity, &'a VoxelBody, &'a Transform, &'a Ship)>,
-) -> Option<(Entity, u64, IVec3)> {
+) -> Option<(Entity, u64, Vec3)> {
     bodies
         .filter(|(_, _, _, ship)| ship.base.is_some() && ship.frame == here)
         .filter_map(|(entity, body, at, ship)| {
             let local = at.compute_affine().inverse().transform_point3(point);
-            let cell = ((local - body.grid.origin) / body.grid.scale)
-                .floor()
-                .as_ivec3();
-            let far = cell.abs().max_element();
-            (far <= MAX_BASE_REACH).then_some((far, (entity, ship.id, cell)))
+            let place = (local - body.grid.origin) / body.grid.scale;
+            let far = place.floor().as_ivec3().abs().max_element();
+            (far <= MAX_BASE_REACH).then_some((far, (entity, ship.id, place)))
         })
         .min_by_key(|(far, _)| *far)
         .map(|(_, found)| found)
 }
 
 /// Just over the ground aimed at: in the voxel that would stand on it.
-fn over(point: Vec3) -> Vec3 {
-    point + Vec3::Y * 0.1
+fn over(point: Vec3, grain: i8) -> Vec3 {
+    let size = mmo_protocol::small::size_of(grain.max(0)) as f32;
+    point + Vec3::Y * size * 0.4
+}
+
+enum Ask {
+    /// What was there before.
+    Back(Vec<Change>),
+    Take(Piece),
+    Fill(Piece, Voxel),
 }
 
 /// Left click takes the voxel aimed at off, right click sets one against it, the middle button
@@ -419,84 +501,113 @@ pub fn act(
     if !ready {
         return;
     }
-    let send = |at: IVec3, voxel: Voxel, ship: Option<u64>| {
-        if let Some(connection) = &connection {
-            connection.send(ClientMessage::Edit {
-                edit: VoxelEdit {
-                    at: at.to_array(),
+    let send = |at: IVec3, small: Small, voxel: Voxel, ship: Option<u64>| {
+        let Some(connection) = &connection else {
+            return;
+        };
+        let at = at.to_array();
+        connection.send(if small == Small::WHOLE {
+            ClientMessage::Edit {
+                edit: VoxelEdit { at, voxel, ship },
+            }
+        } else {
+            ClientMessage::Carve {
+                edit: SmallEdit {
+                    at,
+                    small,
                     voxel,
                     ship,
                 },
-            });
-        }
+            }
+        });
     };
     // The base the ground aimed at is of.
     let standing = compas.ground.and_then(|point| {
         let here = feet.single().map_or(Frame::Station, |f| f.frame);
         let ships = bodies.iter().filter_map(|(e, b, t, s)| Some((e, b, t, s?)));
-        base_for(over(point), here, ships)
+        let (body, id, place) = base_for(over(point, compas.grain), here, ships)?;
+        let size = compas.size(&bodies.get(body).ok()?.1.grid);
+        Some((body, id, Piece::at(place, IVec3::Y, size)))
     });
-    let mut change = |compas: &mut Compas,
-                      body: Entity,
-                      ship: Option<u64>,
-                      at: IVec3,
-                      voxel: Voxel,
-                      undoing: bool| {
+    let mut aimed = compas.target.and_then(|aim| {
+        let grid = &bodies.get(aim.body).ok()?.1.grid;
+        Some((aim.taken(grid, compas.grain), aim.set(compas.size(grid))))
+    });
+    let mut change = |compas: &mut Compas, body: Entity, ship: Option<u64>, ask: Ask| {
         let Ok((_, mut target, _, of)) = bodies.get_mut(body) else {
             return;
         };
         let base = of.is_some_and(|s| s.base.is_some());
-        let before = target.grid.get(at);
-        if before == voxel {
-            return;
-        }
-        if base {
-            if at.abs().max_element() > MAX_BASE_REACH {
-                return;
-            }
-        } else if ship.is_some() {
-            // The core: only the last of a ship, and taken off by the server.
-            if at == IVec3::ZERO {
-                if voxel == AIR && target.grid.voxels().nth(1).is_none() {
-                    send(at, voxel, ship);
+        let undoing = matches!(ask, Ask::Back(_));
+        let changes = match ask {
+            Ask::Back(changes) => changes,
+            Ask::Take(piece) => piece.take(&target.grid),
+            Ask::Fill(piece, paint) => piece.fill(&target.grid, paint),
+        };
+        let (mut back, mut refused) = (Vec::new(), false);
+        for (at, small, voxel) in changes {
+            if base {
+                if at.abs().max_element() > MAX_BASE_REACH {
+                    continue;
                 }
-                return;
+            } else if ship.is_some() {
+                // The core: only the last of a ship, and taken off by the server.
+                if at == IVec3::ZERO {
+                    if voxel == AIR && target.grid.voxels().nth(1).is_none() {
+                        send(at, Small::WHOLE, voxel, ship);
+                    }
+                    continue;
+                }
+                if !within_reach(at) {
+                    continue;
+                }
             }
-            if !within_reach(at) {
-                return;
+            let before = target.grid.node(at).leaves_in(small);
+            if before.iter().all(|(_, v)| *v == voxel) {
+                continue;
             }
+            if ship.is_none() {
+                if voxel == AIR && !placed.0.contains(&at.to_array()) {
+                    refused = true;
+                    continue;
+                }
+                placed.heard(at.to_array(), small, voxel);
+            }
+            // (What was in many parts: emptied, then those that were there.)
+            if before.len() > 1 {
+                back.push((at, small, AIR));
+            }
+            let many = before.len() > 1;
+            let there = before.into_iter().filter(|(_, v)| !many || *v != AIR);
+            back.extend(there.map(|(s, v)| (at, s, v)));
+            if small == Small::WHOLE {
+                target.set(at, voxel);
+            } else {
+                target.carve(at, small, voxel);
+            }
+            send(at, small, voxel, ship);
         }
-        if ship.is_none() {
-            if voxel == AIR && !placed.0.contains(&at.to_array()) {
-                autopilot.notice = Some((
-                    t(
-                        "The station itself cannot be taken apart",
-                        "La station elle-même ne se démonte pas",
-                    )
-                    .into(),
-                    time.elapsed_secs_f64() + 2.5,
-                ));
-                return;
-            }
-            placed.heard(&VoxelEdit {
-                at: at.to_array(),
-                voxel,
-                ship,
-            });
+        if refused && back.is_empty() {
+            autopilot.notice = Some((
+                t(
+                    "The station itself cannot be taken apart",
+                    "La station elle-même ne se démonte pas",
+                )
+                .into(),
+                time.elapsed_secs_f64() + 2.5,
+            ));
         }
-        target.set(at, voxel);
-        if !undoing {
-            compas.undo.push((body, ship, at, before));
+        if !undoing && !back.is_empty() {
+            compas.undo.push((body, ship, back));
             if compas.undo.len() > UNDO {
                 compas.undo.remove(0);
             }
         }
-        send(at, voxel, ship);
     };
     if keys.just_pressed(KeyCode::Backspace)
-        && let Some((body, ship, at, voxel)) = compas.undo.pop()
+        && let Some((body, ship, back)) = compas.undo.pop()
     {
-        change(&mut compas, body, ship, at, voxel, true);
+        change(&mut compas, body, ship, Ask::Back(back));
     }
     if let (Some(point), Some(site)) = (compas.ground, &underfoot.0)
         && buttons.just_pressed(MouseButton::Right)
@@ -504,8 +615,8 @@ pub fn act(
         // On the ground: in the base that is there, or the first voxel of a new one.
         let paint = compas.paint;
         let now = time.elapsed_secs_f64();
-        if let Some((body, id, cell)) = standing {
-            change(&mut compas, body, Some(id), cell, paint, false);
+        if let Some((body, id, piece)) = standing {
+            change(&mut compas, body, Some(id), Ask::Fill(piece, paint));
         } else if now - compas.begun > 2.0
             && let Some(connection) = &connection
         {
@@ -517,27 +628,22 @@ pub fn act(
         }
         return;
     }
-    let Some(aim) = compas.target else {
+    let (Some(aim), Some((taken, set))) = (compas.target, aimed.take()) else {
         return;
     };
     if buttons.just_pressed(MouseButton::Left) {
-        change(&mut compas, aim.body, aim.ship, aim.cell, AIR, false);
+        change(&mut compas, aim.body, aim.ship, Ask::Take(taken));
     } else if buttons.just_pressed(MouseButton::Right) && aim.normal != IVec3::ZERO {
         // (A laser looks away from what it is set on.)
         let paint = mmo_protocol::logic::turned(compas.paint, aim.normal.to_array());
-        change(
-            &mut compas,
-            aim.body,
-            aim.ship,
-            aim.cell + aim.normal,
-            paint,
-            false,
-        );
+        change(&mut compas, aim.body, aim.ship, Ask::Fill(set, paint));
     }
     if buttons.just_pressed(MouseButton::Middle)
         && let Ok((_, body, _, _)) = bodies.get(aim.body)
     {
-        let paint = mmo_protocol::logic::unlit(body.grid.get(aim.cell));
+        let inside = aim.point - aim.normal.as_vec3() * SKIN - aim.cell.as_vec3();
+        let paint = body.grid.node(aim.cell).at_point(inside.to_array());
+        let paint = mmo_protocol::logic::unlit(paint);
         if paint != AIR {
             // (As the catalogue has it: a laser's way is not picked.)
             let kind = mmo_protocol::logic::Kind::of(paint);
@@ -598,20 +704,30 @@ pub fn apply_remote(
         return;
     };
     for edit in remote.0.drain(..) {
-        placed.heard(&edit);
-        let at = IVec3::from_array(edit.at);
-        if edit.voxel >= ships.core {
+        let (at, voxel, of, small) = match edit {
+            Remote::Whole(e) => (e.at, e.voxel, e.ship, Small::WHOLE),
+            Remote::Small(e) => (e.at, e.voxel, e.ship, e.small),
+        };
+        if of.is_none() {
+            placed.heard(at, small, voxel);
+        }
+        let at = IVec3::from_array(at);
+        if voxel >= ships.core || !small.is_sane() {
             continue;
         }
         if let Some((_, mut body, _, ship)) = bodies
             .iter_mut()
-            .find(|(_, _, _, ship)| ship.map(|s| s.id) == edit.ship)
+            .find(|(_, _, _, ship)| ship.map(|s| s.id) == of)
         {
             // (Not a ship's core.)
             if at == IVec3::ZERO && ship.is_some_and(|s| s.base.is_none()) {
                 continue;
             }
-            body.set(at, edit.voxel);
+            if small == Small::WHOLE {
+                body.set(at, voxel);
+            } else {
+                body.carve(at, small, voxel);
+            }
         }
     }
 }
@@ -715,17 +831,21 @@ fn show_cursor(
     ) {
         // On the ground: where the voxel would stand.
         let found = base_for(
-            over(point),
+            over(point, compas.grain),
             footing.frame,
             bodies.iter().filter_map(|(e, b, t, s)| Some((e, b, t, s?))),
         );
         let size = ships.voxel();
         *place = match found.and_then(|(e, _, cell)| Some((bodies.get(e).ok()?, cell))) {
-            Some(((_, body, at, _), cell)) => Transform {
-                translation: at.transform_point(body.grid.center(cell)),
-                rotation: at.rotation,
-                scale: Vec3::splat(size * 0.95),
-            },
+            Some(((_, body, at, _), cell)) => {
+                let piece = Piece::at(cell, IVec3::Y, compas.size(&body.grid));
+                let (middle, side) = piece.placed(&body.grid);
+                Transform {
+                    translation: at.transform_point(middle),
+                    rotation: at.rotation,
+                    scale: Vec3::splat(side * 0.95),
+                }
+            }
             None => Transform::from_translation(point + Vec3::Y * size * 0.5)
                 .with_scale(Vec3::splat(size * 0.95)),
         };
@@ -738,17 +858,20 @@ fn show_cursor(
         return;
     }
     match target {
-        Some((Aim { cell, normal, .. }, (_, body, at, _))) => {
+        Some((aimed, (_, body, at, _))) => {
             let grid = &body.grid;
-            let boxed = |c: IVec3, size: f32| Transform {
-                translation: at.transform_point(grid.center(c)),
-                rotation: at.rotation,
-                scale: Vec3::splat(grid.scale * size),
+            let boxed = |piece: Piece, size: f32| {
+                let (middle, side) = piece.placed(grid);
+                Transform {
+                    translation: at.transform_point(middle),
+                    rotation: at.rotation,
+                    scale: Vec3::splat(side * size),
+                }
             };
-            *aim = boxed(cell, 1.06);
+            *aim = boxed(aimed.taken(grid, compas.grain), 1.06);
             aim_seen.set_if_neq(Visibility::Inherited);
-            if normal != IVec3::ZERO {
-                *place = boxed(cell + normal, 0.9);
+            if aimed.normal != IVec3::ZERO {
+                *place = boxed(aimed.set(compas.size(grid)), 0.9);
                 place_seen.set_if_neq(Visibility::Inherited);
                 let [r, g, b, _] = grid.color(compas.paint);
                 if let Some(mut m) = materials.get_mut(&material.0) {
@@ -767,6 +890,9 @@ fn show_cursor(
 
 #[derive(Component)]
 struct BuildHud;
+/// The size of what it sets.
+#[derive(Component)]
+struct SizeWords;
 
 fn spawn_hud(mut commands: Commands, icons: Res<crate::ui::Icons>) {
     use crate::ui::{self, BRIGHT, WARM};
@@ -836,12 +962,42 @@ fn spawn_hud(mut commands: Commands, icons: Res<crate::ui::Icons>) {
                         ui::label(t("The Compass", "Le Compas"), 16.0, 700, BRIGHT),
                     ],
                 ),
+                (
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        min_width: Val::Px(74.0),
+                        ..default()
+                    },
+                    crate::tips::Tip::new(
+                        t("Size of the voxels", "Taille des voxels"),
+                        t(
+                            "What the Compass sets or takes off, from a metre down to the finest this server allows. With Shift, larger.",
+                            "Ce que le Compas pose ou enlève, d'un mètre au plus fin que permet ce serveur. Avec Maj, plus grand.",
+                        ),
+                    )
+                    .key("R"),
+                    children![
+                        ui::kicker(t("SIZE", "TAILLE"), WARM),
+                        (SizeWords, ui::label("", 16.0, 700, BRIGHT)),
+                    ],
+                ),
+                ui::key("R"),
             ],
         )],
     ));
 }
 
-fn show_hud(compas: Res<Compas>, mut huds: Query<&mut Visibility, With<BuildHud>>) {
+fn show_hud(
+    compas: Res<Compas>,
+    mut huds: Query<&mut Visibility, With<BuildHud>>,
+    mut sizes: Query<&mut Text, With<SizeWords>>,
+) {
+    for mut text in &mut sizes {
+        let words = brush::words(compas.grain);
+        if text.0 != words {
+            text.0 = words;
+        }
+    }
     let wanted = if compas.active {
         Visibility::Inherited
     } else {

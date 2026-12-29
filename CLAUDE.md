@@ -259,6 +259,10 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-28: The autopilot is the normal way to travel: always in sight, a clear key (P). The wheel
   draws the view nearer and farther, everywhere. The version is at the bottom left, discreet. Much
   is explained by tooltips.
+- 2026-12-28: The smallest voxel is four times smaller (6.25 cm), and the size is easy to change while
+  building; the server's file of properties sets how small it may be, with as few limits as can be. To
+  come: whole regions, a computer of logic blocks or a galaxy, inside one voxel one places, nested
+  without limit in principle.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
@@ -271,7 +275,7 @@ The project will be renamed (probably "Big Rip").
   and never hold a frame long. CI's "Build web (solo)" makes `mmo-web-solo.zip`
   (`deploy/web-solo.sh`), which `deploy/itch.sh` sends to itch.io's `web` channel.
 - 2026-12-28: One gets out of one's ship anywhere in space, in a futurist astronaut's suit
-  (protocol 27). F at the controls: the ship comes to rest, one floats beside it; nobody is ever
+  (protocol 28). F at the controls: the ship comes to rest, one floats beside it; nobody is ever
   lost: E takes the controls beside the hull, and from anywhere else has the suit fly back and board
   by itself.
 
@@ -486,7 +490,16 @@ it, finger held on it); any new block, button or gauge that is not obvious shoul
 French and English. Captures: `MMO_TIP=<start of a title>` points at one, `MMO_PRESS` has `IN` and
 `OUT` for the wheel.
 
-Then (protocol 27, 2026-12-28): the spacewalk. `suit.rs` (client) is all of it: stepping out, the
+Then (protocol 27, 2026-12-29): voxels smaller than a cell. A cell of 25 cm is one voxel until someone
+works on it finely, then a tree of eighths (`mmo_protocol::small`: `Node`, `Divided`): the grid has
+`SPLIT` there, and what the server does not know of the station is `KEPT`. On the server
+`galaxy/carving.rs` (`Carve`, `Carved`), on the client `voxel/small.rs` (rays, floors, faces) and
+`brush.rs`: the size of what the Compas sets, R in build mode, from the server's finest to a metre.
+Active blocks are whole cells for now. `server.properties` in the data folder
+(`server/src/properties.rs`), found or written when the server starts: the smallest voxel (down to
+about a millimetre), how much may be built, the port, the bots; the command line goes before.
+
+Then (protocol 28, 2026-12-28): the spacewalk. `suit.rs` (client) is all of it: stepping out, the
 view turned every way, the thrusters, what stops a body, the way back round obstacles, landing on
 one's feet in the hangar or on the platform. While one floats, `Place::drift` is how the body lies
 and the position is that of its middle, not of its feet. The rules (`rules::SUIT_*`) are the

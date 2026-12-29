@@ -8,7 +8,9 @@
 //! - `sky`: the view tilted up, at the night sky over the deck.
 //! - `journal`: the journal open; `places`: the navigation open, on foot.
 //! - `build`: build mode, the Compas over the promenade, a small column of gold set before it.
-//! - `logic`: the same, before a row of logic voxels linked together and a door, its activator
+//! - `small`: build mode at the finest, before two globes of the same size: in cells, and in voxels
+//!   four times smaller.
+//! - `logic`: build mode, before a row of logic voxels linked together and a door, its activator
 //!   turned on (all taken away again on the server just before the picture).
 //!   `logic-near`: close by, a second row over it left unlinked, the lasers firing up.
 //! - `laser`: a ship in the hangar before a pulling laser (`laser-push`: a pushing one); how far
@@ -40,7 +42,7 @@
 //!
 //! `MMO_EVERY=<seconds>` in the environment, with any of them: a picture (`<file>-<n>.png`) every
 //! so often too, and with `MMO_PRESS=<seconds>:<key>,...`, keys pressed at those moments (F9 for a
-//! right click in the middle of the view).
+//! right click in the middle of the view; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -358,6 +360,7 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
@@ -476,6 +479,20 @@ fn series(
                         stroke(KeyCode::KeyA, Key::Character(letter.into()), Some(letter));
                     }
                 }
+            }
+            // What one builds with.
+            "PUT" | "TAKE" => {
+                let button = if key == "PUT" {
+                    MouseButton::Right
+                } else {
+                    MouseButton::Left
+                };
+                buttons.release(button);
+                buttons.press(button);
+            }
+            "BACK" => {
+                keys.release(KeyCode::Backspace);
+                keys.press(KeyCode::Backspace);
             }
             "GO" => context.pick(false),
             "FOLLOW" => context.pick(true),
@@ -1683,6 +1700,69 @@ fn scenario(
                         }
                     }
                 }
+            }
+            wanted.step = 1;
+        }
+        (Some("small"), 0) if elapsed > 1.0 => {
+            // Two globes of the same size, in cells and in voxels four times smaller; the second
+            // told to the server, piece by piece, as a player would set it.
+            use mmo_protocol::small::{Node, SPLIT, Small, SmallEdit};
+            if let (Some(mut compas), Ok(mut body), Some(connection)) =
+                (compas, insides.single_mut(), &pilot.connection)
+            {
+                transform.translation = Vec3::new(6.0, 0.0, -36.0);
+                compas.fly_out(Vec3::new(5.9, 1.9, -42.6));
+                compas.set_grain(2);
+                rig.yaw = 0.0;
+                rig.pitch = -0.22;
+                let radius = 3.4;
+                let mut told = 0;
+                for i in 0..512 {
+                    let from = IVec3::new(i % 8, i / 8 % 8, i / 64);
+                    let inside = |p: Vec3| (p - 4.0).length() < radius;
+                    if inside(from.as_vec3() + 0.5) {
+                        body.set(IVec3::new(12, 0, -186) + from, 7);
+                    }
+                    let cell = IVec3::new(21, 0, -186) + from;
+                    let mut node = Node::Full(0);
+                    for k in 0..64u16 {
+                        let small = Small {
+                            grain: 2,
+                            at: [k % 4, k / 4 % 4, k / 16],
+                        };
+                        let (corner, side) = small.corner();
+                        let at = from.as_vec3() + Vec3::from_array(corner) + side / 2.0;
+                        if inside(at) {
+                            node.set(small, if at.y > 4.0 { 7 } else { 25 });
+                        }
+                    }
+                    for (small, voxel) in node.leaves().into_iter().filter(|(_, v)| *v != 0) {
+                        told += 1;
+                        let at = cell.to_array();
+                        connection.send(if small == Small::WHOLE {
+                            body.set(cell, voxel);
+                            mmo_protocol::ClientMessage::Edit {
+                                edit: mmo_protocol::VoxelEdit {
+                                    at,
+                                    voxel,
+                                    ship: None,
+                                },
+                            }
+                        } else {
+                            body.carve(cell, small, voxel);
+                            mmo_protocol::ClientMessage::Carve {
+                                edit: SmallEdit {
+                                    at,
+                                    small,
+                                    voxel,
+                                    ship: None,
+                                },
+                            }
+                        });
+                    }
+                }
+                let divided = body.grid.voxels().filter(|(_, v)| *v == SPLIT).count();
+                println!("small: {told} pieces told, {divided} cells divided");
             }
             wanted.step = 1;
         }

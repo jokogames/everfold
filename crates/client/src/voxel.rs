@@ -16,7 +16,13 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
+use mmo_protocol::small::{Node, SPLIT};
+
 use crate::device;
+
+mod small;
+
+pub use small::Hit;
 
 /// A chunk is this many voxels a side.
 const CHUNK: i32 = 16;
@@ -65,6 +71,8 @@ pub struct Grid {
     pub origin: Vec3,
     palette: Vec<Paint>,
     chunks: HashMap<IVec3, Box<[Voxel; CHUNK_VOLUME]>>,
+    /// The cells that are divided, where `chunks` has [`SPLIT`].
+    small: HashMap<IVec3, Node>,
     /// Chunks a side of a region.
     region: i32,
 }
@@ -89,6 +97,7 @@ impl Grid {
                 finish: Finish::Matte,
             }],
             chunks: HashMap::new(),
+            small: HashMap::new(),
             region: REGION,
         }
     }
@@ -101,6 +110,7 @@ impl Grid {
             origin: Vec3::splat(-self.scale / 2.0),
             palette: self.palette.clone(),
             chunks: HashMap::new(),
+            small: HashMap::new(),
             region: REGION,
         }
     }
@@ -130,7 +140,12 @@ impl Grid {
 
     /// The voxel a point (metres, in the grid's frame) is in.
     pub fn at_point(&self, p: Vec3) -> Voxel {
-        self.get(((p - self.origin) / self.scale).floor().as_ivec3())
+        let cell = ((p - self.origin) / self.scale).floor().as_ivec3();
+        match self.get(cell) {
+            SPLIT => (self.small.get(&cell))
+                .map_or(AIR, |node| node.at_point(self.within(cell, p).to_array())),
+            voxel => voxel,
+        }
     }
 
     /// Cut in regions of this many chunks a side.
@@ -171,8 +186,11 @@ impl Grid {
         });
     }
 
+    /// (A divided cell has none of its own.)
     pub fn finish(&self, voxel: Voxel) -> Finish {
-        self.palette[voxel as usize].finish
+        self.palette
+            .get(voxel as usize)
+            .map_or(Finish::Matte, |p| p.finish)
     }
 
     pub fn get(&self, p: IVec3) -> Voxel {
@@ -182,6 +200,9 @@ impl Grid {
 
     pub fn set(&mut self, p: IVec3, voxel: Voxel) {
         let (chunk, i) = split(p);
+        if !self.small.is_empty() {
+            self.small.remove(&p);
+        }
         if voxel == AIR {
             if let Some(c) = self.chunks.get_mut(&chunk) {
                 c[i] = AIR;
@@ -251,6 +272,7 @@ impl Grid {
             }
             let padded = self.padded(key, chunk);
             self.mesh_chunk(key, &padded, &mut faces);
+            self.mesh_small(key, chunk, &mut faces);
         }
         faces
             .into_iter()
@@ -298,7 +320,9 @@ impl Grid {
         out: &mut HashMap<Finish, Faces>,
     ) {
         let near = device::SIDES_OF.map(at);
-        let shut = |v: Voxel| v != AIR && !matches!(self.finish(v), Finish::Glass | Finish::Screen);
+        let shut = |v: Voxel| {
+            ![AIR, SPLIT].contains(&v) && !matches!(self.finish(v), Finish::Glass | Finish::Screen)
+        };
         if near.iter().all(|v| shut(*v)) {
             return;
         }
@@ -330,7 +354,20 @@ impl Grid {
     pub fn solid_in(&self, min: Vec3, max: Vec3) -> bool {
         let (lo, hi) = self.cells_of(min, max);
         (lo.z..=hi.z).any(|z| {
-            (lo.y..=hi.y).any(|y| (lo.x..=hi.x).any(|x| self.get(IVec3::new(x, y, z)) != AIR))
+            (lo.y..=hi.y).any(|y| {
+                (lo.x..=hi.x).any(|x| {
+                    let cell = IVec3::new(x, y, z);
+                    match self.get(cell) {
+                        SPLIT => self.small.get(&cell).is_some_and(|node| {
+                            node.meets(
+                                self.within(cell, min).to_array(),
+                                self.within(cell, max).to_array(),
+                            )
+                        }),
+                        voxel => voxel != AIR,
+                    }
+                })
+            })
         })
     }
 
@@ -341,11 +378,28 @@ impl Grid {
             Vec3::new(min.x, down_to, min.y),
             Vec3::new(max.x, from, max.y),
         );
+        let height = |tops: f32| self.origin.y + tops * self.scale;
         (lo.y..=hi.y).rev().find_map(|y| {
-            let hit =
-                (lo.z..=hi.z).any(|z| (lo.x..=hi.x).any(|x| self.get(IVec3::new(x, y, z)) != AIR));
-            let top = self.origin.y + (y + 1) as f32 * self.scale;
-            (hit && top <= from + 1e-4).then_some(top)
+            let mut most: Option<f32> = None;
+            for z in lo.z..=hi.z {
+                for x in lo.x..=hi.x {
+                    let cell = IVec3::new(x, y, z);
+                    let top = match self.get(cell) {
+                        AIR => None,
+                        SPLIT => self.small.get(&cell).and_then(|node| {
+                            let near =
+                                |p: Vec2, y| self.within(cell, Vec3::new(p.x, y, p.y)).to_array();
+                            let under = self.within(cell, Vec3::Y * (from + 1e-4)).y;
+                            node.top_in(near(min, down_to), near(max, from + 1.0), under)
+                        }),
+                        _ => (height((y + 1) as f32) <= from + 1e-4).then_some(1.0),
+                    };
+                    if let Some(top) = top {
+                        most = Some(most.map_or(top, |m| m.max(top)));
+                    }
+                }
+            }
+            most.map(|top| height(y as f32 + top))
         })
     }
 
@@ -383,12 +437,20 @@ impl Grid {
 
     /// A paint's colour.
     pub fn color(&self, voxel: Voxel) -> [f32; 4] {
-        self.palette[voxel as usize].color
+        self.palette
+            .get(voxel as usize)
+            .map_or([0.5, 0.5, 0.5, 1.0], |p| p.color)
     }
 
     /// The first voxel a ray meets within `reach` metres, and the face it meets (the normal of
     /// that face, pointing back toward where the ray came from).
     pub fn raycast(&self, from: Vec3, dir: Vec3, reach: f32) -> Option<(IVec3, IVec3)> {
+        self.cast(from, dir, reach)
+            .map(|hit| (hit.cell, hit.normal))
+    }
+
+    /// The same, and how far.
+    pub fn cast(&self, from: Vec3, dir: Vec3, reach: f32) -> Option<Hit> {
         let dir = dir.try_normalize()?;
         let o = (from - self.origin) / self.scale;
         let mut cell = o.floor().as_ivec3();
@@ -406,9 +468,21 @@ impl Grid {
         }
         let limit = reach / self.scale;
         let mut normal = IVec3::ZERO;
+        let mut gone = 0.0;
         loop {
-            if self.get(cell) != AIR {
-                return Some((cell, normal));
+            let met = match self.get(cell) {
+                AIR => None,
+                SPLIT => self
+                    .meets_small(cell, o, dir)
+                    .filter(|(far, _)| *far <= limit),
+                _ => Some((gone, normal)),
+            };
+            if let Some((far, normal)) = met {
+                return Some(Hit {
+                    cell,
+                    normal,
+                    far: far * self.scale,
+                });
             }
             let axis = if next.x < next.y && next.x < next.z {
                 0
@@ -423,6 +497,7 @@ impl Grid {
             cell[axis] += step[axis];
             normal = IVec3::ZERO;
             normal[axis] = -step[axis];
+            gone = next[axis];
             next[axis] += inverse[axis];
         }
     }
@@ -457,7 +532,8 @@ impl Grid {
     fn mesh_chunk(&self, key: IVec3, padded: &[Voxel], out: &mut HashMap<Finish, Faces>) {
         const P: i32 = CHUNK + 2;
         let at = |p: IVec3| padded[((p.x + 1) + P * ((p.y + 1) + P * (p.z + 1))) as usize];
-        let solid = |v: Voxel| v != AIR && self.finish(v) != Finish::Glass;
+        // (What is divided may let one see behind it.)
+        let solid = |v: Voxel| ![AIR, SPLIT].contains(&v) && self.finish(v) != Finish::Glass;
         // An active block does not fill its cell: what is behind it shows round its corners.
         let device = |v: Voxel| v != AIR && self.finish(v) == Finish::Screen;
         self.mesh_devices(key, padded, out);
@@ -478,12 +554,16 @@ impl Grid {
                             p[u] = i;
                             p[v] = j;
                             let here = at(p);
-                            if here == AIR || device(here) {
+                            if here == AIR || here == SPLIT || device(here) {
                                 continue;
                             }
                             let there = at(p + normal);
                             let glass = self.finish(here) == Finish::Glass;
-                            let hidden = if glass { there != AIR } else { solid(there) };
+                            let hidden = if glass {
+                                ![AIR, SPLIT].contains(&there)
+                            } else {
+                                solid(there)
+                            };
                             if hidden && !device(there) {
                                 continue;
                             }
@@ -822,6 +902,16 @@ impl VoxelBody {
             }
             return;
         }
+        self.redraw_round(p);
+    }
+
+    /// A cell changed in itself.
+    fn touched(&mut self, p: IVec3) {
+        self.shape = self.shape.wrapping_add(1);
+        self.redraw_round(p);
+    }
+
+    fn redraw_round(&mut self, p: IVec3) {
         for z in -1..=1 {
             for y in -1..=1 {
                 for x in -1..=1 {

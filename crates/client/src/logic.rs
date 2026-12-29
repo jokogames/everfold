@@ -293,7 +293,7 @@ fn apply(time: Res<Time>, mut wiring: ResMut<Wiring>, mut bodies: Bodies) {
             if look != voxel {
                 body.set(at, look);
             }
-        } else if on && voxel != AIR {
+        } else if on && ![AIR, mmo_protocol::small::SPLIT].contains(&voxel) {
             // A door opens.
             wiring.open.insert((ship, cell), voxel);
             body.set(at, AIR);
