@@ -194,7 +194,10 @@ impl Galaxy {
             return Err(self.still(&small));
         };
         let ports = world.ports.clone();
-        if !self.may_pay(name, ore + modes::cost(paint) * u64::from(pays)) {
+        if !self.may_pay(
+            name,
+            ore.saturating_add(modes::cost(paint) * u64::from(pays)),
+        ) {
             self.tell_purse(name);
             return Err(self.still(&small));
         }
@@ -214,7 +217,11 @@ impl Galaxy {
         } else if let Carving::Refused(still) = self.carve_as(name, small) {
             return Err(still);
         }
-        self.pay(name, ore);
+        // (The game only counts what a voxel costs: it is told of the rest.)
+        if ore > 0 {
+            self.pay(name, ore);
+            self.tell_purse(name);
+        }
         let grid = self.circuits.entry(ship).or_default();
         grid.put(at, id, circuit, &ports);
         self.dirty = true;
