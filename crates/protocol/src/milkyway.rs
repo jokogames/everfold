@@ -208,7 +208,13 @@ pub fn cloud(n: &Nebula, p: [f64; 3], finest: f64) -> (f64, [f64; 3]) {
     let lumps = wisps(p, r * 2.0, finest, if dark { 1.0 } else { 0.75 });
     // Through its middle, that makes its whole opacity and its whole light.
     let through = 1.0 / (1.35 * n.radius);
-    let opaque = if dark { 0.3 * n.dust.powf(0.7) } else { 0.8 * n.dust } * through * inside * lumps;
+    let opaque = if dark {
+        0.3 * n.dust.powf(0.7)
+    } else {
+        0.8 * n.dust
+    } * through
+        * inside
+        * lumps;
     let shine = 1.6 * n.light * BRIGHTEST * through * inside * inside * lumps.min(4.0);
     let color = match n.glow {
         Glow::Dark => [0.0; 3],
@@ -350,13 +356,7 @@ pub fn sky_map(viewer: [f64; 3], width: usize, height: usize) -> Vec<[f32; 3]> {
 }
 
 /// One row of [`sky_map`], put at the end of `map`.
-pub fn sky_row(
-    viewer: [f64; 3],
-    width: usize,
-    height: usize,
-    row: usize,
-    map: &mut Vec<[f32; 3]>,
-) {
+pub fn sky_row(viewer: [f64; 3], width: usize, height: usize, row: usize, map: &mut Vec<[f32; 3]>) {
     let v = (row as f64 + 0.5) / height as f64;
     let fine = std::f64::consts::TAU / width as f64;
     for i in 0..width {
@@ -546,7 +546,10 @@ mod tests {
         let from_sun = [m[0] + SUN_FROM_CENTRE, m[1], m[2] - SUN_ABOVE_PLANE];
         let inside = galactic_direction_to_game(from_sun);
         let back = game_to_galactocentric(inside);
-        assert!((0..3).all(|k| (back[k] - m[k]).abs() < 0.01), "{back:?} {m:?}");
+        assert!(
+            (0..3).all(|k| (back[k] - m[k]).abs() < 0.01),
+            "{back:?} {m:?}"
+        );
         for (l, b) in [(0.0, 60.0), (90.0, -50.0), (250.0, 10.0)] {
             let around = total(glow(inside, toward(l, b), FINE));
             assert!(around > total(beside), "{around}");

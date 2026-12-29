@@ -2532,6 +2532,51 @@ mod tests {
     }
 
     #[test]
+    fn the_gas_of_a_nebula_is_taken_in_kept_and_brought_home() {
+        let dir = temp("gas-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let ship = galaxy.arrive("Alpha", false).1.unwrap();
+        let (alpha, _) = galaxy.come_aboard("Alpha", false);
+        let home = ship.home.unwrap();
+        galaxy.present.get_mut(&alpha).unwrap().from = rules::boarding_spot(home);
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        // In a globule of a nebula (the way there skipped).
+        let nebula = mmo_protocol::nav::first_nebula();
+        let beacon = galaxy.nav.star_beacon(nebula).unwrap();
+        let frame = Frame::Beacon(beacon);
+        let banks = gas::banks(&galaxy.nav, frame).unwrap();
+        let (globule, _) = banks.globules[0];
+        let (good, _) = banks.taken(globule).unwrap();
+        let hangar = galaxy.ships[&ship.id].place;
+        let put = |galaxy: &mut Galaxy, position| {
+            let place = &mut galaxy.ships.get_mut(&ship.id).unwrap().place;
+            (place.frame, place.position) = (frame, position);
+        };
+        // Clear where ships arrive: nothing to take.
+        put(&mut galaxy, [0.0; 3]);
+        assert_eq!(galaxy.mine("Alpha", ship.id), Some((0, false)));
+        put(&mut galaxy, globule);
+        for _ in 0..6 {
+            galaxy.flights.get_mut(&ship.id).unwrap().mined = Some(galaxy.time() - 30.0);
+            assert!(!galaxy.mine("Alpha", ship.id).unwrap().1);
+        }
+        let held = galaxy.ships[&ship.id].hold;
+        assert!(held > 1.0 && held < rules::HOLD as f32, "{held}");
+        // It is still there after a restart.
+        galaxy.save().unwrap();
+        let again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        assert!(again.ships[&ship.id].gas[&good] > 0.9);
+        // Home: the gas is a good one has, and no ore came with it.
+        galaxy.ships.get_mut(&ship.id).unwrap().place = hangar;
+        let ore = galaxy.players["Alpha"].ore;
+        assert_eq!(galaxy.unload("Alpha", ship.id), Some(ore));
+        let had = galaxy.players["Alpha"].goods[&good];
+        assert_eq!(had, held.round() as u64);
+        assert_eq!(galaxy.ships[&ship.id].hold, 0.0);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn ore_is_mined_in_range_and_unloaded_in_the_hangar() {
         let dir = temp("mining-test");
         let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();

@@ -831,10 +831,7 @@ fn fill(
                 for system in rare {
                     rows.spawn(system_row(nav, system, here));
                 }
-                rows.spawn(heading(t(
-                    "NEBULAE, TO HARVEST",
-                    "NÉBULEUSES, À RÉCOLTER",
-                )));
+                rows.spawn(heading(t("NEBULAE, TO HARVEST", "NÉBULEUSES, À RÉCOLTER")));
                 for system in clouds {
                     rows.spawn(system_row(nav, system, here));
                 }

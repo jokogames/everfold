@@ -378,7 +378,10 @@ fn gas_line(good: mmo_protocol::market::Good, rate: f32, taking: bool) -> String
     } else if crate::touch::on() {
         t("keep a thumb on Laser", "gardez le pouce sur Laser")
     } else {
-        t("hold the left button to take it in", "maintenez le clic gauche pour le récolter")
+        t(
+            "hold the left button to take it in",
+            "maintenez le clic gauche pour le récolter",
+        )
     };
     format!("{name} {thick} % · {how}")
 }

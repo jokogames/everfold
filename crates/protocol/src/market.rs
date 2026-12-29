@@ -67,7 +67,11 @@ impl Good {
             Good::Hydrogen => ("Hydrogen", "Hydrogène", [0.95, 0.35, 0.42]),
             Good::Oxygen => ("Oxygen", "Oxygène", [0.3, 0.85, 0.8]),
             Good::Stardust => ("Stardust", "Poussière d'étoiles", [0.85, 0.7, 0.5]),
-            Good::Organics => ("Interstellar molecules", "Molécules interstellaires", [0.62, 0.45, 0.9]),
+            Good::Organics => (
+                "Interstellar molecules",
+                "Molécules interstellaires",
+                [0.62, 0.45, 0.9],
+            ),
             _ => return None,
         })
     }

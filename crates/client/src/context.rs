@@ -1424,7 +1424,10 @@ fn nebula_kind(glow: Glow) -> &'static str {
     match glow {
         Glow::Lit => t("Glowing nebula", "Nébuleuse en émission"),
         Glow::Mirror => t("Reflection nebula", "Nébuleuse par réflexion"),
-        Glow::Amber => t("Dust lit by a supergiant", "Poussière éclairée par une supergéante"),
+        Glow::Amber => t(
+            "Dust lit by a supergiant",
+            "Poussière éclairée par une supergéante",
+        ),
         Glow::Dark => t("Dark cloud", "Nuage sombre"),
     }
 }
