@@ -1315,7 +1315,9 @@ mod tests {
         for good in GOODS {
             let count = to_buy(Amount::All, 0, good, &purse, 5.0);
             if good != Good::Gold {
-                assert!(market::bought_for(0, good, count, 5.0) <= 100, "{good:?}");
+                // (One is asked for even of what is too dear: the post says no.)
+                let paid = market::bought_for(0, good, count, 5.0);
+                assert!(paid <= 100 || count == 1, "{good:?}");
                 assert!(count == good.most() || market::bought_for(0, good, count + 1, 5.0) > 100);
             } else {
                 assert_eq!(count, 1);

@@ -31,7 +31,7 @@ const STEP: f64 = 1.0 / 32.0;
 /// How far a stroke is felt beyond its own radius, metres.
 const MARGIN: f64 = 0.2;
 /// How sharply strokes melt into each other: the higher, the sharper.
-const MELT: f64 = 22.0;
+const MELT: f64 = 15.0;
 /// Strokes kept in a plot, at most.
 pub const MOST_STROKES: usize = 20_000;
 
@@ -288,7 +288,7 @@ impl Rock {
     pub fn new(terrain: &Terrain, makeup: &Makeup, plot: Plot) -> Self {
         let site = Site::new(*terrain, plot.frame());
         let (foot, turn) = site.placed();
-        let region = [plot.x * CHUNK >> SPAN, plot.y * CHUNK >> SPAN];
+        let region = [(plot.x * CHUNK) >> SPAN, (plot.y * CHUNK) >> SPAN];
         let lode = lode_in(terrain, makeup, plot.body, plot.face, region[0], region[1])
             .and_then(|lode| {
                 let (at, _) = site.seen_from_here(lode.frame)?;

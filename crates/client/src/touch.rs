@@ -563,7 +563,7 @@ impl Does {
             Does::Ground => (58.0, 60.0, 142.0),
             Does::Trade => (54.0, 54.0, 222.0),
             Does::Tool => (52.0, 54.0, 206.0),
-            Does::Dig => (70.0, 212.0, 46.0),
+            Does::Dig => (70.0, 224.0, 46.0),
         };
         (wide, Vec2::new(x, y))
     }
@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn no_two_pads_offered_together_overlap() {
-        for bits in 0..1024u32 {
+        for bits in 0..4096u32 {
             let bit = |k: u32| bits >> k & 1 == 1;
             let now = Now {
                 building: bit(0),
@@ -844,6 +844,8 @@ mod tests {
                 wonders: bit(7),
                 ghost: bit(8),
                 trades: bit(9),
+                digs: bit(10) && !bit(0) && !bit(1) && !bit(8),
+                tool: bit(11),
             };
             if now.building && now.flying {
                 continue;

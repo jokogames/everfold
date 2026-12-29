@@ -118,7 +118,7 @@ impl Skin {
                         corner[1] + i64::from(b) * PATCH as i64 + across[1],
                     ];
                     let top = self.top(column);
-                    let p = rock.point(column.map(|c| c as f64), top + 0.05);
+                    let p = rock.point(column.map(|c| c as f64), top + 0.08);
                     rock.solid(&p, top) > -LATTICE / 2.0 + 1e-6
                 });
                 if stands {
@@ -174,6 +174,39 @@ impl Soup {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.veins)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, self.across)
         .with_inserted_indices(Indices::U32(self.indices))
+    }
+
+    /// A hem round the piece, turned into the rock: blocks beside it do not follow its curves, and
+    /// what would show between them is closed.
+    pub fn hemmed(mut self) -> Self {
+        let mut sides: std::collections::HashMap<(u32, u32), i32> = Default::default();
+        for of in self.indices.as_chunks::<3>().0 {
+            for (a, b) in [(of[0], of[1]), (of[1], of[2]), (of[2], of[0])] {
+                *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+            }
+        }
+        let mut under: std::collections::HashMap<u32, u32> = Default::default();
+        for ((a, b), count) in sides {
+            if count != 1 {
+                continue;
+            }
+            let [c, d] = [a, b].map(|k| {
+                *under.entry(k).or_insert_with(|| {
+                    let k = k as usize;
+                    let normal = Vec3::from_array(self.normals[k]);
+                    let at = Vec3::from_array(self.positions[k]) - normal * 0.14;
+                    self.positions.push(at.to_array());
+                    self.normals.push(self.normals[k]);
+                    self.colors.push(self.colors[k]);
+                    self.veins.push(self.veins[k]);
+                    self.across.push(self.across[k]);
+                    self.positions.len() as u32 - 1
+                })
+            });
+            // (Seen from either side.)
+            self.indices.extend([a, b, d, a, d, c, a, d, b, a, c, d]);
+        }
+        self
     }
 
     fn point(&mut self, at: Vec3, normal: Vec3, spot: &Spot, mineral: usize) -> u32 {
@@ -476,12 +509,12 @@ pub fn blocks(rock: &Rock, skin: &Skin, smooth: &[bool; PATCHES * PATCHES]) -> S
             let round = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
             quad(round.map(|(i, j)| at(i, j, top)), up, color);
             let sides = [
-                (0, 1, k - WIDE, j == 0),
-                (1, 2, k + 1, i == n - 1),
-                (2, 3, k + WIDE, j == n - 1),
-                (3, 0, k - 1, i == 0),
+                (0, 1, k - WIDE, [i, j - 1], j == 0),
+                (1, 2, k + 1, [i + 1, j], i == n - 1),
+                (2, 3, k + WIDE, [i, j + 1], j == n - 1),
+                (3, 0, k - 1, [i - 1, j], i == 0),
             ];
-            for (a, b, next, edge) in sides {
+            for (a, b, next, beside, edge) in sides {
                 let (a, b) = (round[a], round[b]);
                 let side = |low: f64, high: f64| {
                     [
@@ -500,10 +533,23 @@ pub fn blocks(rock: &Rock, skin: &Skin, smooth: &[bool; PATCHES * PATCHES]) -> S
                     }
                     quad(of, out, color.map(|c| c * 0.82));
                 }
-                if edge {
+                // (Nor is there a slit where the smooth rock rounds off a block it meets.)
+                let met = !edge && {
+                    let [x, y] = beside;
+                    smooth[y as usize / PATCH * PATCHES + x as usize / PATCH]
+                };
+                if met || edge {
                     quad(side(low - 3.0 * BLOCK, low), up, color);
                 }
             }
+        }
+    }
+    if soup.indices.is_empty() {
+        // (A mesh of nothing cannot be drawn: one triangle no one sees.)
+        for _ in 0..3 {
+            let spot = Spot::default();
+            let k = soup.point(Vec3::ZERO, Vec3::Y, &spot, 0);
+            soup.indices.push(k);
         }
     }
     soup
@@ -587,6 +633,8 @@ mod tests {
         smooth[5] = true;
         let fewer = blocks(&rock, &skin, &smooth).indices.len();
         assert!(fewer < all && fewer > all / 2);
-        assert!(!skin.mounds(&rock).is_empty());
+        // The mound stands on some of the plot, not on all of it.
+        let stands = skin.mounds(&rock).len();
+        assert!((1..PATCHES * PATCHES).contains(&stands), "{stands}");
     }
 }

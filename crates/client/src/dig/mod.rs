@@ -109,7 +109,7 @@ struct World {
 
 impl World {
     /// A point of the site's frame, from the world's centre.
-    fn from_centre(&self, at: V3) -> V3 {
+    fn out_of(&self, at: V3) -> V3 {
         orbit::add(self.foot, rotate(self.turn, at))
     }
 
@@ -220,7 +220,7 @@ impl Digs {
     /// is its blocks alone.
     pub fn density(&self, site: &Site, at: Vec3) -> Option<f64> {
         let world = self.world.as_ref().filter(|w| w.site.frame == site.frame)?;
-        let out = world.from_centre(at.to_array().map(f64::from));
+        let out = world.out_of(at.to_array().map(f64::from));
         match self.plots.get(&world.plot_at(out))? {
             Plotted::There(plot) if plot.ready => {
                 let p = plot.dug.rock.locate(plot.local(out));
@@ -309,7 +309,7 @@ impl Digs {
     /// The vein at a point, and where to strike it: its plot, and the point in that plot's frame.
     pub fn at(&self, at: Vec3) -> Option<(Plot, V3, Option<minerals::Mineral>)> {
         let world = self.world.as_ref()?;
-        let out = world.from_centre(at.to_array().map(f64::from));
+        let out = world.out_of(at.to_array().map(f64::from));
         let plot = world.plot_at(out);
         let (local, vein) = match self.plots.get(&plot) {
             Some(Plotted::There(there)) => {
@@ -543,7 +543,7 @@ fn settle(
         return;
     }
     digs.looked_at = Some(here);
-    let out = world.from_centre(here.to_array().map(f64::from));
+    let out = world.out_of(here.to_array().map(f64::from));
     let dir = orbit::scale(out, 1.0 / orbit::length(out));
     let under = orbit::scale(dir, world.terrain.radius + world.terrain.top(dir));
     // (High above it, nothing of it shows.)
@@ -755,7 +755,9 @@ fn shape(
                 busy += 1;
                 let (lo, hi) = mesh::bounds(&plot.dug.rock, &plot.skin, *piece);
                 let (part, skin, piece) = (plot.dug.part(lo, hi), plot.skin.clone(), *piece);
-                shaped.task = Some(pool.spawn(async move { mesh::build(&part, &skin, piece) }));
+                shaped.task = Some(
+                    pool.spawn(async move { mesh::build(&part, &skin, piece).map(Soup::hemmed) }),
+                );
             }
         }
         // A patch leaves its blocks once all its pieces are there.

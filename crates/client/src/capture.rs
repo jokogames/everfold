@@ -230,14 +230,16 @@ impl Plugin for CapturePlugin {
     }
 }
 
-/// `dig:<pick|laser|look>[:<seconds>]`: by the nearest lode (a named player already on its world),
-/// digging into it for so long, the hole then looked at; or its mound only seen.
+/// `dig:<pick|laser|look|tunnel|down>[:<seconds>]`: by the nearest lode (a named player already on its world),
+/// digging into it for so long, the hole then looked at; or its mound only seen. `tunnel` walks on
+/// into what it digs, `down` digs at its own feet: where one stands is printed.
 fn dig(
     time: Res<Time>,
     mut wanted: ResMut<CaptureScenario>,
     digs: Res<crate::dig::Digs>,
     rig: Option<ResMut<CameraRig>>,
     mut kit: ResMut<crate::dig::tool::Kit>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
     mut players: Query<(&mut Player, &mut Transform)>,
     mut began: Local<f64>,
 ) {
@@ -275,7 +277,7 @@ fn dig(
             println!("dig: {:?}", lode.minerals);
             kit.tool = match what {
                 "pick" => Some(Tool::Pick),
-                "laser" => Some(Tool::Laser),
+                "laser" | "tunnel" | "down" => Some(Tool::Laser),
                 _ => None,
             };
             *began = now + 5.0;
@@ -286,6 +288,7 @@ fn dig(
             let t = (now - *began) as f32;
             if f64::from(t) > long {
                 kit.alone = false;
+                keys.release(KeyCode::KeyW);
                 rig.yaw = 0.0;
                 rig.pitch = -0.3;
                 wanted.step = 2;
@@ -296,6 +299,20 @@ fn dig(
             let round = t * 2.3;
             rig.yaw = round.sin() * 0.3;
             rig.pitch = -0.3 + (round * 0.73).cos() * 0.32;
+            match what {
+                "tunnel" => {
+                    rig.pitch = -0.2 + (round * 1.9).cos() * 0.5;
+                    keys.press(KeyCode::KeyW);
+                }
+                "down" => {
+                    rig.yaw = round * 1.3;
+                    rig.pitch = -1.25 + (round * 0.4).cos() * 0.2;
+                }
+                _ => {}
+            }
+            if t % 2.0 < time.delta_secs() {
+                println!("dig: at {here:.2?}");
+            }
         }
         _ => {}
     }

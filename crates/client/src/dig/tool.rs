@@ -67,6 +67,7 @@ struct Aim {
     /// Where the rock is met, in the site's frame, and which way one looks.
     at: Vec3,
     look: Vec3,
+    eyes: Vec3,
     mineral: Option<Mineral>,
 }
 
@@ -92,10 +93,10 @@ fn start(
             ..default()
         })
     };
-    let steel = paint([0.42, 0.45, 0.5], 0.9, 0.32, 0.0);
-    let edge = paint([0.75, 0.78, 0.82], 1.0, 0.18, 0.0);
+    let steel = paint([0.2, 0.215, 0.24], 0.8, 0.42, 0.0);
+    let edge = paint([0.36, 0.375, 0.4], 0.9, 0.3, 0.0);
     let grip = paint([0.1, 0.055, 0.03], 0.0, 0.8, 0.0);
-    let white = paint([0.62, 0.65, 0.7], 0.1, 0.45, 0.0);
+    let white = paint([0.2, 0.215, 0.24], 0.1, 0.5, 0.0);
     let dark = paint([0.04, 0.045, 0.06], 0.3, 0.5, 0.0);
     let hot = paint([1.0, 0.42, 0.12], 0.0, 0.5, 6.0);
     let mut cube = |x: f32, y: f32, z: f32| meshes.add(Cuboid::new(x, y, z));
@@ -112,16 +113,18 @@ fn start(
         .spawn((InGame, Held, Transform::default(), Visibility::Hidden))
         .with_children(|held| {
             held.spawn((
+                Lamp,
                 SpotLight {
                     color: Color::srgb(1.0, 0.95, 0.86),
-                    intensity: 260_000.0,
+                    intensity: LAMP,
                     range: 32.0,
-                    outer_angle: 0.85,
-                    inner_angle: 0.35,
+                    outer_angle: 0.72,
+                    inner_angle: 0.25,
                     shadow_maps_enabled: false,
                     ..default()
                 },
-                at(0.12, 0.12, 0.0),
+                // (Aside, for the tool in hand to be out of its light.)
+                at(-0.34, 0.16, -0.18),
             ));
             held.spawn((Of(Tool::Pick), Transform::default(), Visibility::Hidden))
                 .with_children(|pick| {
@@ -227,6 +230,10 @@ struct Bits {
 #[derive(Component)]
 struct Held;
 #[derive(Component)]
+struct Lamp;
+/// How strong the headlamp is, on rock some way off.
+const LAMP: f32 = 260_000.0;
+#[derive(Component)]
 struct Of(Tool);
 #[derive(Component)]
 struct Panel;
@@ -325,6 +332,7 @@ fn aim(
     kit.aim = met.map(|at| Aim {
         at,
         look,
+        eyes,
         mineral: there.and_then(|(_, _, mineral)| mineral),
     });
     if let Some((plot, ..)) = there
@@ -511,6 +519,7 @@ fn hold(
     cameras: Query<&Transform, (With<MainCamera>, Without<Held>, Without<Of>)>,
     mut held: Query<(&mut Transform, &mut Visibility), (With<Held>, Without<Of>)>,
     mut tools: Query<(&Of, &mut Transform, &mut Visibility), Without<Held>>,
+    mut lamps: Query<&mut SpotLight, With<Lamp>>,
 ) {
     let (Ok((mut at, mut seen)), Ok(camera)) = (held.single_mut(), cameras.single()) else {
         return;
@@ -520,6 +529,16 @@ fn hold(
         return;
     }
     *at = *camera;
+    // Dimmed on rock right before it, as eyes would get used to it.
+    let far = kit
+        .aim
+        .map_or(9.0, |aim| aim.at.distance(aim.eyes))
+        .max(0.4);
+    let wanted = LAMP * (far / 4.0).powi(2).min(1.0);
+    let pace = (time.delta_secs() * 7.0).min(1.0);
+    for mut lamp in &mut lamps {
+        lamp.intensity += (wanted - lamp.intensity) * pace;
+    }
     for (of, mut place, mut seen) in &mut tools {
         // (From behind, one's own hands are not before the view.)
         let shown = kit.tool == Some(of.0) && rig.first_person();
@@ -532,7 +551,7 @@ fn hold(
                 // Down at once, and slowly up again.
                 let back = (kit.since / 0.4).min(1.0);
                 let down = (1.0 - back) * (1.0 - back);
-                Transform::from_xyz(0.3 - 0.1 * down, -0.42 + 0.03 * down, -0.5 - 0.12 * down)
+                Transform::from_xyz(0.36 - 0.12 * down, -0.56 + 0.12 * down, -0.62 - 0.1 * down)
                     .with_rotation(
                         Quat::from_rotation_y(0.22 + 0.15 * down)
                             * Quat::from_rotation_x(0.12 - 1.05 * down)

@@ -463,7 +463,7 @@ reach, pace and place, and gives what was in the rock. The client's `dig/`: `mes
 on a 12.5 cm lattice, piece by piece in the background), `mod.rs` (the plots near, drawn instead of
 the terrain's chunks, `terrain::Covered`; `Digs::ground` and `solid` are what feet and the view
 meet), `tool.rs` (U: pick, hand laser), `ore.wgsl` (the veins' edges, drawn point by point). Capture
-`dig:<pick|laser|look>[:<seconds>]`, a named player already on that world (`where_to_dig` in
+`dig:<pick|laser|look|tunnel|down>[:<seconds>]`, a named player already on that world (`where_to_dig` in
 `dig.rs` prints places).
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

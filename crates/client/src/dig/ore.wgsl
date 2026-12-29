@@ -113,7 +113,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         light = glow * (0.55 + 0.9 * own.x) * vein;
 
         // Along the ground's own axes: near enough to the scene's for a grain without a way.
-        let bent = mix(slope * 0.045, (own - 0.5) * 0.85, vein * 0.75) * near * bare;
+        let bent = mix(slope * 0.026, (own - 0.5) * 0.85, vein * 0.75) * near * bare;
         normal = normalize(normal - (bent - normal * dot(bent, normal)));
     }
 
