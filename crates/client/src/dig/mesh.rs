@@ -249,7 +249,7 @@ struct Spot {
 const AGAIN: f64 = 64.0;
 
 /// Where a point is for the rock's grain.
-fn grain(rock: &Rock, skin: &Skin, across: [f64; 2], height: f64) -> ([f32; 2], f32) {
+fn grain(skin: &Skin, across: [f64; 2], height: f64) -> ([f32; 2], f32) {
     let corner = skin.corner();
     let far = [0, 1].map(|k| {
         let start = (corner[k] as f64 * BLOCK).rem_euclid(AGAIN);
@@ -461,7 +461,7 @@ fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> 
         mix(soil, skin.rock, smoothstep(0.2, 0.7, depth))
     };
     let vein = (whole < 0.99).then(|| rock.vein(p.at, depth)).flatten();
-    let (across, high) = grain(rock, skin, out, p.height);
+    let (across, high) = grain(skin, out, p.height);
     Spot {
         color: mix(bare, ground, whole),
         whole,

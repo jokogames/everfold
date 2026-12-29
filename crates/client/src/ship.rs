@@ -155,6 +155,8 @@ pub struct Ship {
     /// voxel. `frame` is then the one of who looks at it when they are on the same world, for it to
     /// be as solid to them as a ship is.
     pub base: Option<Frame>,
+    /// How high in it a base's first voxel is.
+    pub foot: f32,
     /// Ore in its hold.
     pub hold: u32,
     /// Until when (game clock) its laser is drawn on the asteroid.
@@ -455,6 +457,7 @@ fn spawn_ship(
             design: ship.design,
             fresh: ship.fresh,
             base: ship.base.then_some(ship.place.frame),
+            foot: ship.place.position[1],
             hold: ship.hold,
             laser_until: 0.0,
             frame: ship.place.frame,
@@ -1781,7 +1784,7 @@ fn place_in_frames(
     });
     for (entity, mut ship, mut at, parent, mut seen, helmed) in &mut ships {
         if let Some(own) = ship.base {
-            let foot = Vec3::Y * mmo_protocol::BASE_FOOT;
+            let foot = Vec3::Y * ship.foot;
             let (frame, place) = match site.as_ref().and_then(|s| {
                 let (foot_of, turn) = s.seen_from_here(own)?;
                 Some((s.frame, Vec3::from_array(foot_of), Quat::from_array(turn)))

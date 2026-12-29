@@ -1379,6 +1379,13 @@ impl Galaxy {
         frame: Frame,
         voxels: BTreeMap<[i32; 3], u8>,
     ) -> u64 {
+        // (Its frame is on the half-metre columns; the ground there may be finer.)
+        let up = match frame {
+            Frame::Ground { body, .. } => self.nav.body(body).map_or(0.0, |(_, _, terrain)| {
+                nav::Site::new(terrain, frame).height(0.0, 0.0)
+            }),
+            _ => 0.0,
+        };
         let id = self.next_ship.max(1);
         self.next_ship = id + 1;
         self.ships.insert(
@@ -1387,7 +1394,7 @@ impl Galaxy {
                 name,
                 owner: owner.to_string(),
                 place: ShipPlace {
-                    position: [0.0, mmo_protocol::BASE_FOOT, 0.0],
+                    position: [0.0, mmo_protocol::BASE_FOOT + up, 0.0],
                     rotation: [0.0, 0.0, 0.0, 1.0],
                     frame,
                 },
