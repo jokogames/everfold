@@ -217,6 +217,16 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-23: The rare objects, in realistic numbers (`mmo_protocol::exotic`, drawn by `astro.rs`
   and `astro.wgsl`): the known black holes, pulsars, the double pulsar, remnants and planetary
   nebulae, then made ones, a supernova under way among them. They come after the older systems.
+- 2026-12-28: The sky aims at the photograph of the Milky Way the user gave: a model of the galaxy
+  followed ray by ray (`mmo_protocol::milkyway`: golden middle, torn dust) with some fifty real
+  clouds at their true places (`nebulae.rs`). `mmo-starmap sky` writes the map the game ships
+  (`crates/client/assets/sky.jpg`); far from the Sun it is worked out anew. `mmo-starmap view` sets
+  it beside the photograph: compare after any change. Those clouds are systems one goes to, after
+  the rare objects; round their beacon hang banks of gas (`gas.rs`, drawn by the client's `gas.wgsl`:
+  one sum, written twice; its noise comes from one lattice of bytes, `gas::lattice`, a 3D texture
+  for the shader), taken in by holding the laser's button, into the ship's hold and then
+  the goods one sells (protocol 31). `gas::Clear` says how much starlight
+  comes through; `graphics.rs` sets the number of steps, few on phones.
 - 2026-12-23: Everlasting Encounter is immense and all of it can be visited
   (`mmo_protocol::city`): each tower, the Nave, the turning rings, the sister stations have their
   storeys, their halls (made again from their place when one comes near: `station/halls.rs`,
@@ -488,7 +498,7 @@ air, no caves. A ship flies low over a small one (`ship::obstacles`), carried ro
 one part in twenty is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
 `bore:<seconds>`, a named player already at the controls by one of them.
 
-Then (protocol 30, 2026-12-29): the risk of going down. `mmo_protocol::perils`: how deep each world is
+Then (protocol 32, 2026-12-29): the risk of going down. `mmo_protocol::perils`: how deep each world is
 bearable, what heat, cold, thorium's rays, gas and falling rock take of a suit. Pockets of gas are part
 of the rock (`Rock::pocket`, a hollow the first stroke opens; the client stains the rock round it).
 The server (`galaxy/perils.rs`) decides: a game says `Breathe` twice a second while its player is under

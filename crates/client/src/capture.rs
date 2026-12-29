@@ -87,8 +87,9 @@ struct Pilot<'w> {
 }
 
 /// Where a travel scenario goes: the beacon, by its English name.
-fn destination(scenario: &str) -> &'static str {
+fn destination(scenario: &str) -> &str {
     match scenario {
+        s if s.starts_with("cloud:") => &s[6..],
         "warp" | "portal" | "stop" | "stopped" => "Jupiter's portal",
         "saturn" | "suit-saturn" => "Saturn",
         "leap" => "Sirius",
@@ -810,6 +811,7 @@ fn after(scenario: &CaptureScenario) -> f64 {
             let long = s.split(':').nth(2).and_then(|v| v.parse::<f64>().ok());
             12.0 + long.unwrap_or(9.0)
         }
+        Some(s) if s.starts_with("cloud:") => 600.0,
         Some(s) if s.starts_with("bore:") => 170.0,
         Some("drone" | "platform") => 240.0,
         Some(s) if s.starts_with("views:") => 900.0,
@@ -1729,7 +1731,14 @@ fn scenario(
     else {
         return;
     };
-    match (wanted.name.as_deref(), wanted.step) {
+    // `cloud:<name>`: to a nebula and into its gas, which the ship takes in.
+    let cloud = (wanted.name.as_deref()).filter(|n| n.starts_with("cloud:"));
+    let cloud = cloud.map(|n| destination(n).to_string());
+    let name = match cloud {
+        Some(_) => Some("proxima-end".to_string()),
+        None => wanted.name.clone(),
+    };
+    match (name.as_deref(), wanted.step) {
         (Some("port"), 0) if elapsed > 1.0 => {
             transform.translation = Vec3::new(-20.0, 0.0, -100.0);
             player.heading = 0.0;
@@ -2170,7 +2179,7 @@ fn scenario(
                 }
                 return;
             }
-            let to = destination(name);
+            let to = cloud.as_deref().unwrap_or(destination(name));
             let id = pilot.cosmos.nav.beacons.iter().position(|b| b.en == to);
             let flown = ships
                 .iter()
@@ -2297,6 +2306,36 @@ fn scenario(
                 wanted.step = 9;
             }
         }
+        (Some("proxima-end"), 4) if cloud.is_some() && elapsed - *started > 3.0 => {
+            // Where the gas is thickest within some kilometres (here only: the server lets a ship
+            // go no faster than it flies).
+            let Some((ship, _, at)) =
+                (ships.iter()).find(|(s, _, _)| s.starter && s.owner == session.name)
+            else {
+                return;
+            };
+            if let (Some(banks), Some(helm)) = (
+                mmo_protocol::gas::banks(&pilot.cosmos.nav, ship.frame),
+                pilot.helm.as_mut(),
+            ) {
+                let thick = |p: &Vec3| banks.veil(p.to_array());
+                let best = (0..400)
+                    .map(|k| {
+                        let (turn, up) = (k as f32 * 2.4, 1.0 - (k as f32 + 0.5) / 200.0);
+                        let flat = (1.0 - up * up).sqrt();
+                        Vec3::new(flat * turn.cos(), up, flat * turn.sin()) * 6_000.0
+                    })
+                    .max_by(|a, b| thick(a).total_cmp(&thick(b)))
+                    .unwrap_or(Vec3::ZERO);
+                println!("cloud: {:.2} thick at {best:?}", thick(&best));
+                let look = Transform::from_translation(best).looking_at(at.translation, Vec3::Y);
+                helm.teleport = Some(look);
+                helm.fire = true;
+            }
+            *started = elapsed;
+            wanted.step = 5;
+        }
+        (Some("proxima-end"), 5) if elapsed - *started > 5.0 => wanted.step = 9,
         (
             Some(
                 "portal" | "saturn" | "proxima" | "proxima-end" | "leap" | "return" | "stopped"

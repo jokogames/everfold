@@ -37,6 +37,7 @@ use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use mmo_protocol::market::Good;
 use mmo_protocol::nav::{self, Anchor, Frame, Site, Warp};
 use mmo_protocol::rules::{self, ASTEROID_CENTER, ASTEROID_RADIUS, ASTEROID_RELIEF};
 use mmo_protocol::{ClientMessage, MAX_SHIP_DISTANCE, MAX_SHIP_REACH, ServerMessage, ShipPlace};
@@ -288,6 +289,10 @@ pub struct Helm {
     launch: Vec<Vec3>,
     /// The laser held on the asteroid now, and when mining was last told to the server.
     pub mining: bool,
+    /// What its scoop takes in now, of a nebula's gas, and how much a second.
+    pub scooping: Option<(Good, f32)>,
+    /// What it could take in there.
+    pub gas: Option<(Good, f32)>,
     since_mine: f32,
     /// The laser held by a capture scenario, as the left button would.
     pub fire: bool,
@@ -1189,6 +1194,7 @@ pub fn fly(
     let now = time.elapsed_secs_f64();
     let universe = session.universe_time(&time);
     helm.mining = false;
+    helm.scooping = None;
     let send = |message| {
         if let Some(connection) = &connection {
             connection.send(message);
@@ -1508,8 +1514,13 @@ pub fn fly(
     // The laser, held on the asteroid within range; the hold, unloaded in the hangar.
     let held = (mouse.held && buttons.pressed(MouseButton::Left)) || helm.fire;
     let home = frame == Frame::Station;
-    if held && may_mine(frame, position) && ship.hold < rules::HOLD {
-        helm.mining = true;
+    let rock = may_mine(frame, position);
+    helm.gas = mmo_protocol::gas::banks(&cosmos.nav, frame)
+        .filter(|_| !rock)
+        .and_then(|banks| banks.taken(position.to_array()));
+    if held && (rock || helm.gas.is_some()) && ship.hold < rules::HOLD {
+        helm.mining = rock;
+        helm.scooping = helm.gas;
         helm.since_mine += dt;
         if helm.since_mine >= rules::MINING_TICK {
             helm.since_mine = 0.0;

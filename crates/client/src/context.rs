@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use mmo_protocol::deck::{self, Prop, Role};
 use mmo_protocol::nav::{self, Anchor, Frame};
+use mmo_protocol::nebulae::{Glow, Nebula};
 use mmo_protocol::{PlanetKind, Source, StarKind, orbit, rules, stars};
 
 use crate::asteroid::Asteroid;
@@ -1401,6 +1402,11 @@ fn blank(at: Vec2) -> Open {
 
 /// What a place is, in a word or two.
 fn kind_of_place(nav: &nav::Nav, beacon: &nav::Beacon) -> &'static str {
+    if beacon.anchor == Anchor::Star
+        && let Some(nebula) = mmo_protocol::nebulae::of(beacon.system)
+    {
+        return nebula_kind(nebula.glow);
+    }
     match beacon.anchor {
         Anchor::Star => star_kind(nav.system(beacon.system).star.kind),
         Anchor::Companion(i) => star_kind(nav.system(beacon.system).companions[i].star.kind),
@@ -1413,6 +1419,44 @@ fn kind_of_place(nav: &nav::Nav, beacon: &nav::Beacon) -> &'static str {
         Anchor::Sight(i) => sight_kind(i),
         Anchor::Town => t("Party city", "Ville-fête"),
     }
+}
+
+fn nebula_kind(glow: Glow) -> &'static str {
+    match glow {
+        Glow::Lit => t("Glowing nebula", "Nébuleuse en émission"),
+        Glow::Mirror => t("Reflection nebula", "Nébuleuse par réflexion"),
+        Glow::Amber => t(
+            "Dust lit by a supergiant",
+            "Poussière éclairée par une supergéante",
+        ),
+        Glow::Dark => t("Dark cloud", "Nuage sombre"),
+    }
+}
+
+/// What is known of a nebula, and what a ship takes in there.
+fn about_nebula(open: &mut Open, nebula: &Nebula) {
+    let (common, rare) = mmo_protocol::gas::goods(nebula.glow);
+    let ly = |v: f64| format!("{} {}", number(v, 0), t("light years", "années-lumière"));
+    open.lines = vec![
+        (t("Wide", "Largeur"), ly(nebula.reach() * 2.0)),
+        (t("Its gas", "Son gaz"), common.name(french()).to_string()),
+        (
+            t("Its dark globules", "Ses globules sombres"),
+            rare.name(french()).to_string(),
+        ),
+        (
+            t("Source", "Source"),
+            t(
+                "real place, size and kind; billows procedural",
+                "lieu, taille et nature réels ; volutes procédurales",
+            )
+            .to_string(),
+        ),
+    ];
+    open.words = t(
+        "Fly into its banks and hold the button of the laser: your scoop fills the hold, to sell at any trading post.",
+        "Entrez dans ses bancs et maintenez le bouton du laser : la soute se remplit, à vendre à n'importe quel comptoir.",
+    );
 }
 
 /// How many bases stand on a world.
@@ -1439,6 +1483,10 @@ fn about_body(
     let radius = t("Radius", "Rayon");
     match anchor {
         Anchor::Star => {
+            if let Some(nebula) = mmo_protocol::nebulae::of(beacon.system) {
+                about_nebula(open, nebula);
+                return;
+            }
             if let Some(power) = mmo_protocol::powers::power_of(beacon.system) {
                 open.lines = power_lines(power);
             }
