@@ -28,7 +28,7 @@ fn emission(galaxy: Galaxy, shape: &Shape, p: [f64; 3]) -> [f64; 3] {
 /// How opaque it is there for each light year, down to clouds of `finest` light years.
 fn opacity(shape: &Shape, p: [f64; 3], finest: f64) -> f64 {
     let dust = (shape.dust)(p) / MAGNITUDES;
-    if dust < 1e-8 {
+    if dust < 1e-6 {
         return 0.0;
     }
     dust * milkyway::wisps(p, 560.0, finest, 1.15)

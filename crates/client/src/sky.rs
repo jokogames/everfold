@@ -291,8 +291,43 @@ impl GlowMap {
 /// A map being worked out for where one is, a few rows at a time where nothing runs beside the game.
 struct Making {
     viewer: [f64; 3],
+    /// Points across: a coarse map first, shown while the fine one is made.
+    width: usize,
     light: Vec<[f32; 3]>,
     task: Option<Task<Vec<[f32; 3]>>>,
+}
+
+impl Making {
+    fn start(viewer: [f64; 3], width: usize) -> Self {
+        let height = width * OWN_MAP.1 / OWN_MAP.0;
+        let row = move |j: usize, light: &mut Vec<[f32; 3]>| {
+            afar::sky_row(viewer, width, height, j, light);
+        };
+        Making {
+            viewer,
+            width,
+            light: Vec::new(),
+            task: in_rows(height, row),
+        }
+    }
+}
+
+/// So many rows worked out beside the game, where it can be: a row at a time, for others to have
+/// their turn between, and for it to stop when nobody wants it any more.
+fn in_rows(
+    rows: usize,
+    row: impl Fn(usize, &mut Vec<[f32; 3]>) + Send + 'static,
+) -> Option<Task<Vec<[f32; 3]>>> {
+    (!cfg!(target_arch = "wasm32")).then(|| {
+        AsyncComputeTaskPool::get().spawn(async move {
+            let mut light = Vec::new();
+            for j in 0..rows {
+                row(j, &mut light);
+                future::yield_now().await;
+            }
+            light
+        })
+    })
 }
 
 /// The map drawn now, and the one being made.
@@ -366,7 +401,7 @@ fn look_around(
         sky.making = None;
         return;
     }
-    let (width, height) = OWN_MAP;
+    let mut whole = true;
     let map = if near {
         sky.making = None;
         let mut map = GlowMap::shipped();
@@ -376,19 +411,13 @@ fn look_around(
         map
     } else {
         if sky.making.as_ref().is_none_or(|m| m.viewer != viewer) {
-            let task = (!cfg!(target_arch = "wasm32")).then(|| {
-                AsyncComputeTaskPool::get()
-                    .spawn(async move { afar::sky_map(viewer, width, height) })
-            });
-            sky.making = Some(Making {
-                viewer,
-                light: Vec::new(),
-                task,
-            });
+            sky.making = Some(Making::start(viewer, OWN_MAP.0 / 4));
         }
         let Some(making) = &mut sky.making else {
             return;
         };
+        let width = making.width;
+        let height = width * OWN_MAP.1 / OWN_MAP.0;
         match &mut making.task {
             Some(task) => match block_on(future::poll_once(task)) {
                 Some(light) => making.light = light,
@@ -403,17 +432,22 @@ fn look_around(
             return;
         }
         let map = GlowMap::from_light(&making.light, width);
-        sky.making = None;
+        whole = width == OWN_MAP.0;
+        sky.making = (!whole).then(|| Making::start(viewer, OWN_MAP.0));
         map
     };
-    sky.of = Some((viewer, detail));
+    if whole {
+        sky.of = Some((viewer, detail));
+    }
     for glow in &glows {
         if let Some(mut material) = materials.get_mut(&glow.0) {
             material.map = images.add(map.clone().image());
             material.axes = map_axes(viewer);
         }
     }
-    sky.faint = Some((viewer, map));
+    if whole {
+        sky.faint = Some((viewer, map));
+    }
 }
 
 /// The stars too faint for the catalogue the game carries, as many as the settings ask for.
@@ -542,15 +576,7 @@ fn draw_galaxies(
         far.making = afar::portraits(viewer)
             .into_iter()
             .map(|portrait| {
-                let task = (!cfg!(target_arch = "wasm32")).then(|| {
-                    AsyncComputeTaskPool::get().spawn(async move {
-                        let mut light = Vec::with_capacity(PORTRAIT * PORTRAIT);
-                        for row in 0..PORTRAIT {
-                            portrait.row(PORTRAIT, row, &mut light);
-                        }
-                        light
-                    })
-                });
+                let task = in_rows(PORTRAIT, move |j, light| portrait.row(PORTRAIT, j, light));
                 (portrait, Vec::new(), task)
             })
             .collect();
