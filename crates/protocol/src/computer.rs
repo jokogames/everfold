@@ -1007,7 +1007,7 @@ mod tests {
             let mut again = Circuit::new(
                 plan.voxels.iter().map(|(at, v)| (*at, *v)),
                 plan.links.iter().copied(),
-                again.latched(),
+                again.latched().into_iter().map(|at| at.cell),
             );
             again.settle();
             let seen = sends(&mut again, 1_200);

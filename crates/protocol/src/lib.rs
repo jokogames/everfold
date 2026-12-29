@@ -194,14 +194,14 @@ pub enum ClientMessage {
     Link {
         #[serde(default)]
         ship: Option<u64>,
-        from: [i32; 3],
-        to: [i32; 3],
+        from: logic::Spot,
+        to: logic::Spot,
     },
     /// E on an activator.
     Press {
         #[serde(default)]
         ship: Option<u64>,
-        at: [i32; 3],
+        at: logic::Spot,
     },
     /// E on a vein of ore in a cave ([`caves`]): the cave by its frame, the cell.
     Gather {
@@ -338,9 +338,9 @@ pub struct Ship {
     pub base: bool,
     /// Its logic's links, parent to child, and what of it is on.
     #[serde(default)]
-    pub links: Vec<([i32; 3], [i32; 3])>,
+    pub links: Vec<(logic::Spot, logic::Spot)>,
     #[serde(default)]
-    pub lit: Vec<[i32; 3]>,
+    pub lit: Vec<logic::Spot>,
     /// Special's platform: a base whose voxels are [`platform::plan`]'s; `voxels` has only what
     /// was changed since (0 where one was taken off).
     #[serde(default)]
@@ -432,8 +432,8 @@ pub enum ServerMessage {
     Linked {
         #[serde(default)]
         ship: Option<u64>,
-        from: [i32; 3],
-        to: [i32; 3],
+        from: logic::Spot,
+        to: logic::Spot,
         made: bool,
     },
     /// Voxels of a grid's logic that turned on or off (sent to everyone).
@@ -441,9 +441,9 @@ pub enum ServerMessage {
         #[serde(default)]
         ship: Option<u64>,
         #[serde(default)]
-        on: Vec<[i32; 3]>,
+        on: Vec<logic::Spot>,
         #[serde(default)]
-        off: Vec<[i32; 3]>,
+        off: Vec<logic::Spot>,
     },
     /// A cell of ore taken out of a cave (sent to everyone): by whom, and what it was.
     Gathered {
@@ -542,9 +542,9 @@ pub struct Welcome {
     pub bookmarks: Vec<u32>,
     /// The station's logic: its links, parent to child, and what of it is on.
     #[serde(default)]
-    pub station_links: Vec<([i32; 3], [i32; 3])>,
+    pub station_links: Vec<(logic::Spot, logic::Spot)>,
     #[serde(default)]
-    pub station_lit: Vec<[i32; 3]>,
+    pub station_lit: Vec<logic::Spot>,
     /// The ore taken out of the caves so far: each cave by its frame, and its cells.
     #[serde(default)]
     pub gathered: Vec<(nav::Frame, Vec<[i32; 3]>)>,

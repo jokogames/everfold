@@ -318,7 +318,8 @@ mod tests {
             let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
             assert_eq!(the_platform(&galaxy), id);
             assert_eq!(galaxy.ships[&id].voxels[&mine], Kind::Activator.paint());
-            let on: BTreeSet<Cell> = galaxy.circuits[&Some(id)].latched().into_iter().collect();
+            let latched = galaxy.circuits[&Some(id)].latched();
+            let on: BTreeSet<Cell> = latched.into_iter().map(|at| at.cell).collect();
             let mut wanted: BTreeSet<Cell> = platform::latched().into_iter().collect();
             wanted.insert(mine);
             assert_eq!(on, wanted);
@@ -408,7 +409,7 @@ mod tests {
         // The crate was drawn down, and goes up when asked.
         let low = toy(&galaxy, "Caisse").position[1];
         let [x, z] = EXPERIMENTS[7].at;
-        assert!(galaxy.press(presence, Some(id), [x, 4, z + 12]));
+        assert!(galaxy.press(presence, Some(id), [x, 4, z + 12].into()));
         run(&mut galaxy, 5);
         let high = toy(&galaxy, "Caisse").position[1];
         assert!(low < 4.0 && high > 4.5, "{low} {high}");

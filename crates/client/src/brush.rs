@@ -68,6 +68,7 @@ impl Piece {
     }
 
     /// The cell alone.
+    #[cfg(test)]
     pub fn whole(cell: IVec3) -> Self {
         Self::at(cell.as_vec3() + 0.5, IVec3::ZERO, 0)
     }
