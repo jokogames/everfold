@@ -132,14 +132,14 @@ pub const SIDES_OF: [IVec3; 6] = [
 
 /// Where a block goes: its middle and the size of a voxel, metres.
 #[derive(Clone, Copy)]
-pub struct Spot {
+pub struct Place {
     pub center: Vec3,
     pub scale: f32,
 }
 
 /// One block's casing: the corners, and the steel from one to the next.
-pub fn draw_casing(out: &mut HashMap<Finish, Faces>, spot: Spot) {
-    let put = |p: Vec3| spot.center + p * spot.scale;
+pub fn draw_casing(out: &mut HashMap<Finish, Faces>, place: Place) {
+    let put = |p: Vec3| place.center + p * place.scale;
     for corner in 0..8 {
         let side = Vec3::new(
             if corner & 1 == 0 { -1.0 } else { 1.0 },
@@ -164,6 +164,48 @@ pub fn draw_casing(out: &mut HashMap<Finish, Faces>, spot: Spot) {
     }
 }
 
+/// A block smaller than a cell: there may be thousands of them side by side, so a plain frame
+/// round each screen. `screens`: those alone, for when it is turned on or off.
+pub fn draw_small(
+    out: &mut HashMap<Finish, Faces>,
+    place: Place,
+    voxel: Voxel,
+    color: [f32; 4],
+    open: [bool; 6],
+    screens: bool,
+) {
+    draw_screens(out, place, voxel, color, open);
+    if screens {
+        return;
+    }
+    let put = |p: Vec3| place.center + p * place.scale;
+    let faces = out.entry(Finish::Polished).or_default();
+    let hole = 0.5 - SCREEN - 0.01;
+    for (n, _) in SIDES_OF.iter().zip(open).filter(|(_, open)| *open) {
+        let n = n.as_vec3();
+        let u = Vec3::new(n.y, n.z, n.x);
+        let v = n.cross(u);
+        for (a, b) in [(u, v), (v, -u), (-u, -v), (-v, u)] {
+            // One side of the frame, cut at its corners, and its inner wall down to the screen.
+            let at = |r: f32, s: f32, h: f32| put(n * h + (a + b * s) * r);
+            let ring = [
+                at(hole, -1.0, 0.5),
+                at(0.5, -1.0, 0.5),
+                at(0.5, 1.0, 0.5),
+                at(hole, 1.0, 0.5),
+            ];
+            faces.polygon(&ring, n, WHITE, None);
+            let wall = [
+                at(hole, -1.0, 0.5),
+                at(hole, -1.0, 0.5 - DEPTH),
+                at(hole, 1.0, 0.5 - DEPTH),
+                at(hole, 1.0, 0.5),
+            ];
+            faces.polygon(&wall, -a, DARK, None);
+        }
+    }
+}
+
 /// Whether two paints are the same active block, on or off.
 pub fn same_block(a: Voxel, b: Voxel) -> bool {
     Kind::of(a).is_some() && unlit(a) == unlit(b)
@@ -178,7 +220,7 @@ pub fn has_button(voxel: Voxel) -> bool {
 /// paint's, `open` the sides on nothing or on glass, where a screen shows.
 pub fn draw_screens(
     out: &mut HashMap<Finish, Faces>,
-    spot: Spot,
+    place: Place,
     voxel: Voxel,
     color: [f32; 4],
     open: [bool; 6],
@@ -193,7 +235,7 @@ pub fn draw_screens(
     let looks = way_of(voxel).map(IVec3::from_array);
     let [r, g, b] = hue(color);
     let light = |code: u8| [r, g, b, code as f32];
-    let put = |p: Vec3| spot.center + p * spot.scale;
+    let put = |p: Vec3| place.center + p * place.scale;
 
     // The screens.
     for (normal, _) in SIDES_OF.iter().zip(open).filter(|(_, open)| *open) {

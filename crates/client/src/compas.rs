@@ -16,7 +16,8 @@ use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
-use mmo_protocol::small::{Small, SmallEdit};
+use mmo_protocol::logic::{Kind, Spot};
+use mmo_protocol::small::{SPLIT, Small, SmallEdit};
 use mmo_protocol::{ClientMessage, MAX_BASE_REACH, VoxelEdit};
 
 use crate::ship::{Ship, ShipGrid, place_in, within_reach};
@@ -116,14 +117,23 @@ pub struct Aim {
 impl Aim {
     /// What a click takes off: an active block whole, whatever the size in hand.
     fn taken(&self, grid: &Grid, grain: i8) -> Piece {
-        if grid.finish(grid.get(self.cell)) == Finish::Screen {
-            return Piece::whole(self.cell);
+        let inside = self.point - self.normal.as_vec3() * SKIN;
+        let (small, voxel) = grid.leaf(self.cell, inside);
+        let active = voxel != SPLIT && grid.finish(voxel) == Finish::Screen;
+        let grain = if active { small.grain as i8 } else { grain };
+        Piece::at(inside, -self.normal, grain)
+    }
+
+    /// The block it is on: the cell, or the small active block in it.
+    pub fn spot(&self, grid: &Grid) -> Spot {
+        let inside = self.point - self.normal.as_vec3() * SKIN;
+        match grid.leaf(self.cell, inside) {
+            (small, voxel) if Kind::of(voxel).is_some() => Spot {
+                cell: self.cell.to_array(),
+                small,
+            },
+            _ => self.cell.to_array().into(),
         }
-        Piece::at(
-            self.point - self.normal.as_vec3() * SKIN,
-            -self.normal,
-            grain,
-        )
     }
 
     /// Where a piece goes, against the face aimed at.
@@ -151,9 +161,9 @@ pub type Bodies<'w, 's> = Query<
 >;
 
 impl Compas {
-    /// The voxel aimed at: its body, its grid (`None` for the station's) and where.
-    pub fn aimed(&self) -> Option<(Entity, Option<u64>, IVec3)> {
-        self.target.map(|a| (a.body, a.ship, a.cell))
+    /// The voxel aimed at.
+    pub fn aimed(&self) -> Option<Aim> {
+        self.target
     }
 
     /// The paint it sets now.
@@ -161,12 +171,13 @@ impl Compas {
         self.active.then_some(self.paint)
     }
 
-    /// The size of what it sets of that paint: active blocks are whole cells.
+    /// The size of what it sets of that paint: an active block is a cell at most, and those that
+    /// act on the world no less.
     fn size(&self, grid: &Grid) -> i8 {
-        if grid.finish(self.paint) == Finish::Screen {
-            0
-        } else {
-            self.grain
+        match Kind::of(self.paint) {
+            Some(kind) if kind.may_be_small() => self.grain.max(0),
+            _ if grid.finish(self.paint) == Finish::Screen => 0,
+            _ => self.grain,
         }
     }
 

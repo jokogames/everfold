@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::logic::Cell;
+use crate::logic::{Cell, Kind, Spot};
 use crate::packed;
 
 /// Metres a side of a whole cell.
@@ -32,7 +32,7 @@ pub fn size_of(grain: i8) -> f64 {
 }
 
 /// Part of a cell: halved `grain` times, the one at `at` on each axis, from 0 to 2^grain - 1.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Small {
     pub grain: u8,
     pub at: [u16; 3],
@@ -47,6 +47,12 @@ impl Small {
 
     pub fn is_sane(&self) -> bool {
         self.grain <= FINEST && self.at.iter().all(|c| u32::from(*c) < 1 << self.grain)
+    }
+
+    /// Whether one is in the other, or is it.
+    pub fn meets(&self, other: &Small) -> bool {
+        let common = self.grain.min(other.grain);
+        (0..3).all(|k| self.at[k] >> (self.grain - common) == other.at[k] >> (other.grain - common))
     }
 
     /// Its lowest corner and its side, the cell being 1.
@@ -106,12 +112,15 @@ impl Node {
             if was == paint {
                 return;
             }
-            *self = Node::Split(Self::eight(was));
+            // (An active block cannot be cut: it goes.)
+            let rest = if Kind::of(was).is_some() { 0 } else { was };
+            *self = Node::Split(Self::eight(rest));
         }
         if let Node::Split(parts) = self {
             parts[small.way(deep)].set_from(small, deep + 1, paint);
-            // (Eight alike are one again.)
+            // (Eight alike are one again, but active blocks: each is its own.)
             if let Node::Full(one) = parts[0]
+                && Kind::of(one).is_none()
                 && parts[1..].iter().all(|p| *p == Node::Full(one))
             {
                 *self = Node::Full(one);
@@ -129,6 +138,26 @@ impl Node {
             }
         }
         node
+    }
+
+    /// The voxel a part is, or is in: none when it is divided.
+    pub fn voxel(&self, small: Small) -> Option<(Small, u8)> {
+        let mut node = self;
+        for deep in 0..=small.grain {
+            match node {
+                Node::Full(paint) => {
+                    let up = small.grain - deep;
+                    let here = Small {
+                        grain: deep,
+                        at: small.at.map(|c| c >> up),
+                    };
+                    return Some((here, *paint));
+                }
+                Node::Split(_) if deep == small.grain => break,
+                Node::Split(parts) => node = &parts[small.way(deep)],
+            }
+        }
+        None
     }
 
     /// Every voxel under a part, air too, the largest there can be.
@@ -274,6 +303,14 @@ impl Node {
     }
 }
 
+/// The active blocks of a divided cell.
+pub fn gates(cell: Cell, node: &Node) -> impl Iterator<Item = (Spot, u8)> + use<> {
+    node.leaves()
+        .into_iter()
+        .filter(|(_, paint)| Kind::of(*paint).is_some())
+        .map(move |(small, paint)| (Spot { cell, small }, paint))
+}
+
 /// The divided cells of a grid as they travel and are kept.
 pub type Packed = Vec<(Cell, String)>;
 
@@ -301,6 +338,11 @@ impl Divided {
 
     pub fn get(&self, at: Cell) -> Option<&Node> {
         self.cells.get(&at)
+    }
+
+    /// The active blocks among them.
+    pub fn gates(&self) -> impl Iterator<Item = (Spot, u8)> + '_ {
+        self.cells.iter().flat_map(|(at, node)| gates(*at, node))
     }
 
     pub fn cells(&self) -> impl Iterator<Item = Cell> + '_ {

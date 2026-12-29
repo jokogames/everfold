@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use crate::logic::{Cell, Kind, WAYS};
+use crate::logic::{Cell, Kind, Spot, WAYS};
 use crate::starter::paint::{self, *};
 
 /// Changed whenever the plan is. The second one only adds the computer's hall to the first: a
@@ -37,6 +37,8 @@ const CORNER: i32 = 224;
 
 type Voxels = Vec<(Cell, u8)>;
 type Links = Vec<(Cell, Cell)>;
+/// The same with small blocks too.
+type Wires = Vec<(Spot, Spot)>;
 
 /// Whether a point (metres) is over its deck, not over the void round it.
 pub fn is_over([x, y, z]: [f32; 3]) -> bool {
@@ -742,7 +744,7 @@ pub fn latched() -> Vec<Cell> {
 
 /// What was changed since it was built: its voxels (0 where one was taken off), and the links made
 /// or taken away.
-pub fn changes(voxels: &BTreeMap<Cell, u8>, links: &[(Cell, Cell)]) -> (Voxels, Links) {
+pub fn changes(voxels: &BTreeMap<Cell, u8>, links: &[(Spot, Spot)]) -> (Voxels, Wires) {
     let (built, linked) = plan();
     // Side by side, both being in order: looking each voxel up took a tenth of a second.
     let mut set = Voxels::new();
@@ -768,7 +770,7 @@ pub fn changes(voxels: &BTreeMap<Cell, u8>, links: &[(Cell, Cell)]) -> (Voxels, 
 }
 
 /// The platform as it is, from those changes.
-pub fn changed(voxels: &[(Cell, u8)], links: &[(Cell, Cell)]) -> (BTreeMap<Cell, u8>, Links) {
+pub fn changed(voxels: &[(Cell, u8)], links: &[(Spot, Spot)]) -> (BTreeMap<Cell, u8>, Wires) {
     let (built, linked) = plan();
     let mut all = built.clone();
     for (at, voxel) in voxels {
@@ -782,9 +784,12 @@ pub fn changed(voxels: &[(Cell, u8)], links: &[(Cell, Cell)]) -> (BTreeMap<Cell,
 }
 
 /// The links that are in one list or the other, not in both.
-fn toggled(a: &[(Cell, Cell)], b: &[(Cell, Cell)]) -> Links {
-    let set = |l: &[(Cell, Cell)]| l.iter().copied().collect::<BTreeSet<_>>();
-    set(a).symmetric_difference(&set(b)).copied().collect()
+fn toggled(built: &[(Cell, Cell)], links: &[(Spot, Spot)]) -> Wires {
+    let built: BTreeSet<(Spot, Spot)> = (built.iter())
+        .map(|(from, to)| ((*from).into(), (*to).into()))
+        .collect();
+    let links = links.iter().copied().collect();
+    built.symmetric_difference(&links).copied().collect()
 }
 
 /// The middle of a voxel of the platform, metres in its frame.
@@ -927,13 +932,15 @@ mod tests {
     #[test]
     fn only_what_was_changed_travels() {
         let (voxels, links) = plan();
-        assert_eq!(changes(voxels, links), (Vec::new(), Vec::new()));
-        let (mut now, mut linked) = (voxels.clone(), links.clone());
+        let spots = links.iter().map(|(a, b)| (Spot::from(*a), Spot::from(*b)));
+        let mut linked: Vec<(Spot, Spot)> = spots.collect();
+        assert_eq!(changes(voxels, &linked), (Vec::new(), Vec::new()));
+        let mut now = voxels.clone();
         now.remove(&[0, -1, 0]);
         now.insert([0, 3, 0], PANEL);
         now.insert([1, -1, 0], CHROME);
         linked.pop();
-        linked.push(([0, 3, 0], [0, 4, 0]));
+        linked.push(([0, 3, 0].into(), [0, 4, 0].into()));
         let (v, l) = changes(&now, &linked);
         assert_eq!((v.len(), l.len()), (3, 2));
         let (back, relinked) = changed(&v, &l);

@@ -286,12 +286,18 @@ impl Grid {
         let mut faces: HashMap<Finish, Faces> = HashMap::new();
         for (key, chunk) in self.chunks_of(region) {
             for (i, here) in chunk.iter().enumerate() {
-                if *here == AIR || self.finish(*here) != Finish::Screen {
-                    continue;
-                }
                 let i = i as i32;
                 let p = IVec3::new(i % CHUNK, (i / CHUNK) % CHUNK, i / (CHUNK * CHUNK));
                 let p = key * CHUNK + p;
+                if *here == SPLIT {
+                    if let Some(node) = self.small.get(&p) {
+                        self.small_devices(p, node, true, &mut faces);
+                    }
+                    continue;
+                }
+                if *here == AIR || self.finish(*here) != Finish::Screen {
+                    continue;
+                }
                 self.draw_device(p, *here, |n| self.get(p + n), true, &mut faces);
             }
         }
@@ -326,7 +332,7 @@ impl Grid {
         if near.iter().all(|v| shut(*v)) {
             return;
         }
-        let spot = device::Spot {
+        let spot = device::Place {
             center: self.center(p),
             scale: self.scale,
         };
@@ -894,15 +900,20 @@ impl VoxelBody {
         // A block turned on or off: what is round it does not change, nor its casing, but for the
         // activator's button.
         if was != AIR && device::same_block(was, voxel) {
-            let region = self.grid.region_of(p);
-            if device::has_button(voxel) {
-                self.dirty.insert(region);
-            } else {
-                self.screens.insert(region);
-            }
+            self.relit(p, voxel);
             return;
         }
         self.redraw_round(p);
+    }
+
+    /// An active block of a cell turned on or off.
+    fn relit(&mut self, p: IVec3, voxel: Voxel) {
+        let region = self.grid.region_of(p);
+        if device::has_button(voxel) {
+            self.dirty.insert(region);
+        } else {
+            self.screens.insert(region);
+        }
     }
 
     /// A cell changed in itself.

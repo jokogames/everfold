@@ -28,6 +28,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::small::{Divided, Small};
+
 /// The kinds, in the order of their paints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -167,6 +171,76 @@ pub const LINK_REACH: i32 = 256;
 
 pub type Cell = [i32; 3];
 
+/// Where a block is: a whole cell, or part of one ([`crate::small`]). Told and kept as three
+/// numbers, or seven: its grain and where it is in its cell follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Spot {
+    pub cell: Cell,
+    pub small: Small,
+}
+
+impl From<Cell> for Spot {
+    fn from(cell: Cell) -> Self {
+        Spot {
+            cell,
+            small: Small::WHOLE,
+        }
+    }
+}
+
+impl PartialEq<Cell> for Spot {
+    fn eq(&self, cell: &Cell) -> bool {
+        self.cell == *cell && self.is_whole()
+    }
+}
+
+impl Spot {
+    pub fn is_whole(&self) -> bool {
+        self.small.grain == 0
+    }
+
+    /// Its middle, in cells.
+    pub fn middle(&self) -> [f32; 3] {
+        let (corner, side) = self.small.corner();
+        [0, 1, 2].map(|k| self.cell[k] as f32 + corner[k] + side / 2.0)
+    }
+}
+
+impl Serialize for Spot {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let [x, y, z] = self.cell;
+        if self.is_whole() {
+            return self.cell.serialize(to);
+        }
+        let [a, b, c] = self.small.at.map(i32::from);
+        [x, y, z, i32::from(self.small.grain), a, b, c].serialize(to)
+    }
+}
+
+impl<'de> Deserialize<'de> for Spot {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let numbers = Vec::<i32>::deserialize(from)?;
+        let spot = match numbers[..] {
+            [x, y, z] => Some(Spot::from([x, y, z])),
+            [x, y, z, grain, a, b, c] => {
+                let part = |n: i32| u16::try_from(n).ok();
+                let small = u8::try_from(grain).ok().and_then(|grain| {
+                    Some(Small {
+                        grain,
+                        at: [part(a)?, part(b)?, part(c)?],
+                    })
+                });
+                small.filter(Small::is_sane).map(|small| Spot {
+                    cell: [x, y, z],
+                    small,
+                })
+            }
+            _ => None,
+        };
+        spot.ok_or_else(|| serde::de::Error::custom("no place of a block"))
+    }
+}
+
 impl Kind {
     /// Its place among [`KINDS`].
     pub fn index(self) -> usize {
@@ -224,6 +298,21 @@ impl Kind {
     /// drive, a beacon or a shutter only does what it is told.
     pub fn speaks(self) -> bool {
         !self.is_laser() && !self.is_drive() && !matches!(self, Kind::Beacon | Kind::Shutter)
+    }
+
+    /// Whether it may be smaller than a cell: what only works on signals. What acts on the world,
+    /// or looks at it, keeps its size.
+    pub fn may_be_small(self) -> bool {
+        matches!(
+            self,
+            Kind::And
+                | Kind::Or
+                | Kind::Not
+                | Kind::Xor
+                | Kind::Pulse
+                | Kind::Activator
+                | Kind::Delay
+        )
     }
 
     pub fn is_laser(self) -> bool {
@@ -326,21 +415,21 @@ pub fn look(paint: u8, on: bool) -> u8 {
 /// A grid's logic: its gates, their links, what is on.
 #[derive(Clone, Debug, Default)]
 pub struct Circuit {
-    kinds: BTreeMap<Cell, Kind>,
+    kinds: BTreeMap<Spot, Kind>,
     /// Parent to children, and back.
-    children: BTreeMap<Cell, BTreeSet<Cell>>,
-    parents: BTreeMap<Cell, BTreeSet<Cell>>,
-    on: BTreeSet<Cell>,
+    children: BTreeMap<Spot, BTreeSet<Spot>>,
+    parents: BTreeMap<Spot, BTreeSet<Spot>>,
+    on: BTreeSet<Spot>,
     /// What is to be looked at next tick: the children of what changed.
-    pending: BTreeSet<Cell>,
+    pending: BTreeSet<Spot>,
     /// The activators whose parents were on when last looked at.
-    armed: BTreeSet<Cell>,
+    armed: BTreeSet<Spot>,
     /// The sensors that see what they look for, whether or not they are asked to look.
-    sensed: BTreeSet<Cell>,
+    sensed: BTreeSet<Spot>,
     /// Since when (tick) the signal of each delay has come.
-    since: BTreeMap<Cell, u64>,
+    since: BTreeMap<Spot, u64>,
     /// Turned by hand since the last tick: to be told with it.
-    pressed: Vec<(Cell, bool)>,
+    pressed: Vec<(Spot, bool)>,
     tick: u64,
     /// Finding its state again: no activator turns.
     settling: bool,
@@ -361,8 +450,32 @@ impl Circuit {
             circuit.link(from, to);
         }
         for at in on {
+            let at = Spot::from(at);
             if circuit.kinds.get(&at) == Some(&Kind::Activator) {
                 circuit.on.insert(at);
+            }
+        }
+        circuit.pending.extend(circuit.kinds.keys().copied());
+        circuit
+    }
+
+    /// The same for a grid that may have small ones, as it was kept.
+    pub fn read(
+        voxels: impl IntoIterator<Item = (Cell, u8)>,
+        small: &Divided,
+        links: &[(Spot, Spot)],
+        on: &[Spot],
+    ) -> Self {
+        let mut circuit = Circuit::new(voxels, [], []);
+        for (at, paint) in small.gates() {
+            circuit.set(at, paint);
+        }
+        for (from, to) in links {
+            circuit.link(*from, *to);
+        }
+        for at in on {
+            if circuit.kinds.get(at) == Some(&Kind::Activator) {
+                circuit.on.insert(*at);
             }
         }
         circuit.pending.extend(circuit.kinds.keys().copied());
@@ -386,27 +499,27 @@ impl Circuit {
         self.kinds.is_empty() && self.children.is_empty()
     }
 
-    pub fn kind(&self, at: Cell) -> Option<Kind> {
-        self.kinds.get(&at).copied()
+    pub fn kind(&self, at: impl Into<Spot>) -> Option<Kind> {
+        self.kinds.get(&at.into()).copied()
     }
 
-    pub fn is_on(&self, at: Cell) -> bool {
-        self.on.contains(&at)
+    pub fn is_on(&self, at: impl Into<Spot>) -> bool {
+        self.on.contains(&at.into())
     }
 
-    /// The lasers firing.
+    /// The lasers firing (whole cells, as all that acts on the world).
     pub fn firing(&self) -> impl Iterator<Item = Cell> + '_ {
         self.on
             .iter()
             .filter(|at| self.kinds.get(*at).is_some_and(|k| k.is_laser()))
-            .copied()
+            .map(|at| at.cell)
     }
 
     /// The gates on that are of such a kind.
     pub fn working(&self, of: impl Fn(Kind) -> bool) -> impl Iterator<Item = (Cell, Kind)> {
         self.on.iter().filter_map(move |at| {
             let kind = *self.kinds.get(at)?;
-            of(kind).then_some((*at, kind))
+            of(kind).then_some((at.cell, kind))
         })
     }
 
@@ -420,10 +533,10 @@ impl Circuit {
         self.kinds
             .iter()
             .filter(|(at, k)| k.is_sensor() && self.asked(**at))
-            .map(|(at, k)| (*at, *k))
+            .map(|(at, k)| (at.cell, *k))
     }
 
-    fn asked(&self, at: Cell) -> bool {
+    fn asked(&self, at: Spot) -> bool {
         self.parents
             .get(&at)
             .is_none_or(|p| p.iter().any(|p| self.on.contains(p)))
@@ -431,6 +544,7 @@ impl Circuit {
 
     /// What a sensor sees now.
     pub fn sense(&mut self, at: Cell, sees: bool) {
+        let at = Spot::from(at);
         let changed = if sees {
             self.sensed.insert(at)
         } else {
@@ -442,12 +556,12 @@ impl Circuit {
     }
 
     /// Every voxel on, plain children included.
-    pub fn lit(&self) -> Vec<Cell> {
+    pub fn lit(&self) -> Vec<Spot> {
         self.on.iter().copied().collect()
     }
 
     /// The activators on: what is kept.
-    pub fn latched(&self) -> Vec<Cell> {
+    pub fn latched(&self) -> Vec<Spot> {
         self.on
             .iter()
             .filter(|at| self.kinds.get(*at) == Some(&Kind::Activator))
@@ -455,15 +569,18 @@ impl Circuit {
             .collect()
     }
 
-    pub fn links(&self) -> Vec<(Cell, Cell)> {
+    pub fn links(&self) -> Vec<(Spot, Spot)> {
         self.children
             .iter()
             .flat_map(|(from, to)| to.iter().map(|to| (*from, *to)))
             .collect()
     }
 
-    pub fn linked(&self, from: Cell, to: Cell) -> bool {
-        self.children.get(&from).is_some_and(|c| c.contains(&to))
+    pub fn linked(&self, from: impl Into<Spot>, to: impl Into<Spot>) -> bool {
+        let to = to.into();
+        self.children
+            .get(&from.into())
+            .is_some_and(|c| c.contains(&to))
     }
 
     fn link_count(&self) -> usize {
@@ -471,8 +588,28 @@ impl Circuit {
     }
 
     /// A voxel set (air is 0): a gate comes or goes, and its links with it when it is no longer
-    /// anything.
-    pub fn set(&mut self, at: Cell, paint: u8) {
+    /// anything. The small ones where it is go too.
+    pub fn set(&mut self, at: impl Into<Spot>, paint: u8) {
+        let at = at.into();
+        let last = Small {
+            grain: u8::MAX,
+            at: [u16::MAX; 3],
+        };
+        let cell = at.cell;
+        let here = Spot::from(cell)..=Spot { cell, small: last };
+        let gone: Vec<Spot> = self
+            .kinds
+            .range(here)
+            .map(|(other, _)| *other)
+            .filter(|other| *other != at && other.small.meets(&at.small))
+            .collect();
+        for other in gone {
+            self.set_one(other, 0);
+        }
+        self.set_one(at, paint);
+    }
+
+    fn set_one(&mut self, at: Spot, paint: u8) {
         match Kind::of(paint) {
             Some(kind) => {
                 if self.kinds.insert(at, kind) != Some(kind) {
@@ -505,7 +642,7 @@ impl Circuit {
         }
     }
 
-    fn unlink_parent(&mut self, parent: Cell, child: Cell) {
+    fn unlink_parent(&mut self, parent: Spot, child: Spot) {
         if let Some(p) = self.parents.get_mut(&child) {
             p.remove(&parent);
             if p.is_empty() {
@@ -517,8 +654,12 @@ impl Circuit {
 
     /// A link from a gate to another voxel, or taken away if it was there. Whether it is there
     /// now, or `None` when it cannot be (no gate at its start, too far, too many).
-    pub fn link(&mut self, from: Cell, to: Cell) -> Option<bool> {
-        let far = (0..3).map(|i| (from[i] - to[i]).abs()).max().unwrap_or(0);
+    pub fn link(&mut self, from: impl Into<Spot>, to: impl Into<Spot>) -> Option<bool> {
+        let (from, to) = (from.into(), to.into());
+        let far = (0..3)
+            .map(|i| (from.cell[i] - to.cell[i]).abs())
+            .max()
+            .unwrap_or(0);
         if from == to || !self.kinds.contains_key(&from) || far > LINK_REACH {
             return None;
         }
@@ -532,7 +673,7 @@ impl Circuit {
             self.unlink_parent(from, to);
             return Some(false);
         }
-        let crowded = |map: &BTreeMap<Cell, BTreeSet<Cell>>, at: &Cell| {
+        let crowded = |map: &BTreeMap<Spot, BTreeSet<Spot>>, at: &Spot| {
             map.get(at).is_some_and(|s| s.len() >= MAX_LINKS_EACH)
         };
         if crowded(&self.children, &from)
@@ -548,7 +689,8 @@ impl Circuit {
     }
 
     /// E on an activator: it turns. Whether it was one.
-    pub fn press(&mut self, at: Cell) -> bool {
+    pub fn press(&mut self, at: impl Into<Spot>) -> bool {
+        let at = at.into();
         if self.kinds.get(&at) != Some(&Kind::Activator) {
             return false;
         }
@@ -561,7 +703,7 @@ impl Circuit {
         true
     }
 
-    fn wake_children(&mut self, at: Cell) {
+    fn wake_children(&mut self, at: Spot) {
         if let Some(children) = self.children.get(&at) {
             self.pending.extend(children.iter().copied());
         }
@@ -576,11 +718,11 @@ impl Circuit {
 
     /// One tick: what turned on or off, each voxel with its state now. Every voxel looked at
     /// goes by what its parents were the tick before.
-    pub fn step(&mut self) -> Vec<(Cell, bool)> {
+    pub fn step(&mut self) -> Vec<(Spot, bool)> {
         self.tick += 1;
         let phase = self.tick % BEAT;
         let beat = phase >= BEAT - FLASH;
-        let mut todo: BTreeSet<Cell> = std::mem::take(&mut self.pending);
+        let mut todo: BTreeSet<Spot> = std::mem::take(&mut self.pending);
         if phase == 0 || phase == BEAT - FLASH {
             todo.extend(
                 self.kinds
@@ -886,11 +1028,53 @@ mod tests {
         // Activators keep their state, the rest is worked out again.
         c.set([3, 0, 0], Kind::Activator.paint());
         c.press([3, 0, 0]);
-        let kept = Circuit::new(
+        let kept = Circuit::read(
             [([3, 0, 0], Kind::Activator.paint())],
-            c.links(),
-            c.latched(),
+            &Divided::default(),
+            &c.links(),
+            &c.latched(),
         );
         assert!(kept.is_on([3, 0, 0]));
+    }
+
+    #[test]
+    fn small_gates_side_by_side_work_as_large_ones() {
+        let small = |x: u16| Small {
+            grain: 2,
+            at: [x, 0, 0],
+        };
+        let cell = [1, 2, 3];
+        let at = |x: u16| Spot {
+            cell,
+            small: small(x),
+        };
+        let mut divided = Divided::default();
+        for (x, kind) in [Kind::Activator, Kind::Not, Kind::Not].iter().enumerate() {
+            divided.set(cell, small(x as u16), kind.paint(), 0);
+        }
+        let links = [(at(0), at(1)), (at(1), at(2)), (at(2), Spot::from([0; 3]))];
+        // As they are told and kept.
+        let text = serde_json::to_string(&links).unwrap();
+        assert!(text.ends_with("[1,2,3,2,2,0,0],[0,0,0]]]"), "{text}");
+        let links: Vec<(Spot, Spot)> = serde_json::from_str(&text).unwrap();
+        for wrong in [
+            "[1,2]",
+            "[1,2,3,2,4,0,0]",
+            "[1,2,3,9,0,0,0]",
+            "[1,2,3,2,-1,0,0]",
+        ] {
+            assert!(serde_json::from_str::<Spot>(wrong).is_err(), "{wrong}");
+        }
+        let door = ([0; 3], 7);
+        let mut c = Circuit::read([door], &divided, &links, &[at(0)]);
+        run(&mut c, 4);
+        assert!(!c.is_on(at(1)) && c.is_on(at(2)) && c.is_on([0; 3]));
+        assert!(c.press(at(0)));
+        run(&mut c, 4);
+        assert!(c.is_on(at(1)) && !c.is_on(at(2)));
+        // Eight alike stay eight; a whole voxel over them takes them and their links away.
+        assert_eq!(divided.gates().count(), 3);
+        c.set(cell, 7);
+        assert!(c.links().is_empty() && c.kind(at(1)).is_none());
     }
 }
