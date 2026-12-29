@@ -105,8 +105,12 @@ fn set(
         toon.how = Vec4::new(
             2.0 * (fov * 0.5).tan() / high,
             graphics.pick(Param::Style, &[0.0, 0.0, 1.0]),
-            (high / 800.0).round().max(1.0),
-            style.min(1) as f32,
+            (high / 720.0 * graphics.pick(Param::Ink, &[1.0, 2.0, 3.0, 4.5])).max(1.0),
+            if style > 0 {
+                (high / 800.0).round().max(1.0)
+            } else {
+                0.0
+            },
         );
     }
 }

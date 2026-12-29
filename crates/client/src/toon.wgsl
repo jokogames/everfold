@@ -5,8 +5,8 @@
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
 
 struct Toon {
-    // How wide a pixel is one unit ahead, how strong the ink is, how many pixels wide, whether the
-    // style is on.
+    // How wide a pixel is one unit ahead, how strong the ink is, how many pixels wide, and how many
+    // pixels make one of a small screen (none: the style is off).
     how: vec4<f32>,
 }
 
@@ -54,13 +54,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     // What is alike around, on the same thing, is made one: the grain of the textures would come
     // out as specks at the edge of each step.
-    let wide = i32(toon.how.z);
     var sum = whole.rgb;
     var weight = 1.0;
     let own = sqrt(max(luma(whole.rgb), 0.0));
     for (var k = 0; k < 8; k++) {
         let turn = f32(k) * 0.7853982 + 0.39;
-        let reach = f32(wide) * select(1.6, 3.1, k % 2 == 0);
+        let reach = toon.how.w * select(1.6, 3.1, k % 2 == 0);
         let there = clamp(at + vec2<i32>(round(vec2<f32>(cos(turn), sin(turn)) * reach)), vec2<i32>(0), most);
         let c = textureLoad(screen, there, 0).rgb;
         let alike = 1.0 - smoothstep(0.04, 0.12, abs(sqrt(max(luma(c), 0.0)) - own));
@@ -75,13 +74,13 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let light = pow(luma(c), 1.0 / 2.2);
     // Worlds seen from space lie in full sunlight: their steps are taken among the brightest.
     let world = smoothstep(1.0e4, 1.0e6, 1.0 / near);
-    let level = pow(min(light * mix(1.0, 0.86, world), 1.0), mix(0.62, 1.7, world)) * STEPS;
+    let level = pow(min(light * mix(1.0, 0.86, world), 1.0), mix(0.76, 1.7, world)) * STEPS;
     let step_of = (floor(level) + smoothstep(0.5 - SOFT, 0.5 + SOFT, fract(level))) / STEPS;
 
     // Pastel: no black but where there is no light at all, colours milky, the shade leaning to
     // lavender and the light to cream.
     let lit = smoothstep(0.01, 0.12, light);
-    let pale = mix(step_of, 0.3 + 0.68 * step_of, lit);
+    let pale = mix(step_of, 0.15 + 0.74 * step_of, lit);
     let hue = pow(seen / max(light, 0.02), vec3<f32>(mix(1.0, 1.5, world)));
     var drawn = pale * mix(vec3<f32>(1.0), clamp(hue, vec3<f32>(0.0), vec3<f32>(1.9)), 0.78);
     drawn = mix(drawn, vec3<f32>(pale), 0.08) + vec3<f32>(0.05) * lit * (1.0 - step_of);
@@ -93,6 +92,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     out = mix(out, whole.rgb, shines);
 
     if toon.how.y > 0.0 {
+        // Finer on what is far, or the far towers would be all ink; full round a whole world.
+        let far = smoothstep(30.0, 300.0, 1.0 / near) * (1.0 - world);
+        let wide = i32(max(round(toon.how.z * mix(1.0, 0.4, far)), 1.0));
         let l = nearness(at - vec2<i32>(wide, 0), most);
         let r = nearness(at + vec2<i32>(wide, 0), most);
         let u = nearness(at - vec2<i32>(0, wide), most);
@@ -102,7 +104,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let bend = max(2.0 * near - l - r, 2.0 * near - u - d) / near;
         let outline = smoothstep(0.06, 0.16, bend);
         // A ridge: two faces meet. Near ones only, or the far blocks would be all ink.
-        let ridge = smoothstep(0.5, 1.1, abs(bend) / (toon.how.x * toon.how.z));
+        let ridge = smoothstep(0.5, 1.1, abs(bend) / (toon.how.x * f32(wide)));
         let close = 1.0 - smoothstep(0.02, 0.07, 1.0 / near * toon.how.x);
         let ink = max(outline, ridge * close * 0.55) * toon.how.y;
         out = mix(out, out * vec3<f32>(0.2, 0.16, 0.3), ink * (1.0 - shines));
