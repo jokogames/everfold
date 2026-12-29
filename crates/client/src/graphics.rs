@@ -614,10 +614,11 @@ fn view(
             view.fov = degrees.to_radians();
         }
         bloom.intensity = graphics.pick(Param::Bloom, &[0.0, 0.05, 0.1, 0.2]);
-        // The drawn style reads the depth, one to a pixel, and its ink needs smoothing: FXAA.
+        // The drawn style reads the depth, one to a pixel: no MSAA with it. (Nor FXAA unasked: it
+        // would wipe the faintest stars out.)
         let smoothing = match graphics.get(Param::Style) {
             0 => graphics.get(Param::Smoothing),
-            _ => 1,
+            _ => graphics.get(Param::Smoothing) % 2,
         };
         msaa.set_if_neq(if smoothing >= 2 {
             Msaa::Sample4

@@ -61,21 +61,24 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // As the eye tells lights apart, not as they add up.
     let seen = pow(c, vec3<f32>(1.0 / 2.2));
     let light = pow(luma(c), 1.0 / 2.2);
-    let level = min(light, 1.0) * STEPS;
+    // Worlds seen from space lie in full sunlight: their steps are taken among the brightest.
+    let world = smoothstep(1.0e4, 1.0e6, 1.0 / near);
+    let level = pow(min(light * mix(1.0, 0.86, world), 1.0), mix(0.62, 1.7, world)) * STEPS;
     let step_of = (floor(level) + smoothstep(0.5 - SOFT, 0.5 + SOFT, fract(level))) / STEPS;
 
     // Pastel: no black but where there is no light at all, colours milky, the shade leaning to
     // lavender and the light to cream.
-    let lit = smoothstep(0.02, 0.16, light);
-    let pale = mix(step_of, 0.24 + 0.72 * step_of, lit);
-    let hue = seen / max(light, 0.02);
-    var drawn = pale * mix(vec3<f32>(1.0), clamp(hue, vec3<f32>(0.0), vec3<f32>(2.2)), 0.82);
+    let lit = smoothstep(0.01, 0.12, light);
+    let pale = mix(step_of, 0.3 + 0.68 * step_of, lit);
+    let hue = pow(seen / max(light, 0.02), vec3<f32>(mix(1.0, 1.5, world)));
+    var drawn = pale * mix(vec3<f32>(1.0), clamp(hue, vec3<f32>(0.0), vec3<f32>(1.9)), 0.78);
     drawn = mix(drawn, vec3<f32>(pale), 0.08) + vec3<f32>(0.05) * lit * (1.0 - step_of);
-    drawn *= mix(vec3<f32>(0.95, 0.93, 1.12), vec3<f32>(1.03, 1.0, 0.95), step_of);
+    drawn *= mix(vec3<f32>(0.97, 0.92, 1.1), vec3<f32>(1.1, 1.0, 0.86), smoothstep(0.25, 0.85, step_of));
     var out = pow(clamp(drawn, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
     // Lamps, neons and the star shine as they do.
     let bright = max(whole.r, max(whole.g, whole.b));
-    out = mix(out, whole.rgb, smoothstep(1.0, 1.8, bright));
+    let shines = smoothstep(mix(1.0, 4.0, world), mix(1.8, 6.0, world), bright);
+    out = mix(out, whole.rgb, shines);
 
     if toon.how.y > 0.0 {
         let l = nearness(at - vec2<i32>(wide, 0), most);
@@ -90,7 +93,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let ridge = smoothstep(0.5, 1.1, abs(bend) / (toon.how.x * toon.how.z));
         let close = 1.0 - smoothstep(0.02, 0.07, 1.0 / near * toon.how.x);
         let ink = max(outline, ridge * close * 0.55) * toon.how.y;
-        out = mix(out, out * vec3<f32>(0.2, 0.16, 0.3), ink * (1.0 - smoothstep(1.0, 1.8, bright)));
+        out = mix(out, out * vec3<f32>(0.2, 0.16, 0.3), ink * (1.0 - shines));
     }
     return vec4<f32>(out, whole.a);
 }
