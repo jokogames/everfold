@@ -127,7 +127,11 @@ fn look_at_star(
     time: Res<Time>,
     graphics: Res<Graphics>,
     cosmos: Res<Cosmos>,
-    (passage, rush): (Res<Passage>, Res<crate::relativity::Rush>),
+    (passage, rush, gas): (
+        Res<Passage>,
+        Res<crate::relativity::Rush>,
+        Res<crate::gas::Clear>,
+    ),
     mut sunward: ResMut<Sunward>,
     mut cameras: Query<(&Transform, &Projection, &Camera, &mut Lens), With<MainCamera>>,
     stars: Query<&Transform, (With<Star>, Without<MainCamera>)>,
@@ -198,6 +202,8 @@ fn look_at_star(
             if behind_a_world || behind_the_hull() || behind_a_tower() {
                 dark = 0.0;
             }
+            // (Nor for a star a bank of gas hides.)
+            dark *= (gas.0 * 2.5).min(1.0);
         }
         let strength = graphics.pick(Param::Glare, &[0.0, 0.55, 1.0, 1.6]);
         // (From a ship near the speed of light: bluer and stronger ahead, out behind.)

@@ -25,22 +25,18 @@ struct Gas {
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> gas: Gas;
 
-fn hash(p: vec3<f32>) -> f32 {
-    var q = fract(p * 0.1031);
-    q += dot(q, q.zyx + 31.32);
-    return fract((q.x + q.y) * q.z);
-}
+// The noise's corners, drawn once and for all (`mmo_protocol::gas::lattice`), 64 along each axis.
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var corners: texture_3d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var corners_sampler: sampler;
 
 fn noise(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = mix(hash(i), hash(i + vec3(1.0, 0.0, 0.0)), u.x);
-    let b = mix(hash(i + vec3(0.0, 1.0, 0.0)), hash(i + vec3(1.0, 1.0, 0.0)), u.x);
-    let c = mix(hash(i + vec3(0.0, 0.0, 1.0)), hash(i + vec3(1.0, 0.0, 1.0)), u.x);
-    let d = mix(hash(i + vec3(0.0, 1.0, 1.0)), hash(i + vec3(1.0, 1.0, 1.0)), u.x);
-    return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+    return textureSampleLevel(corners, corners_sampler, (i + u + 0.5) / 64.0, 0.0).r;
 }
+
+const ASIDE = mat3x3<f32>(0.6, 0.64, -0.48, -0.8, 0.48, -0.36, 0.0, 0.6, 0.8);
 
 fn veil(at: vec3<f32>, fine: bool) -> f32 {
     let far = length(at) / gas.star.w;
@@ -59,19 +55,38 @@ fn veil(at: vec3<f32>, fine: bool) -> f32 {
     n += noise(q * 2.3 + 7.0) * 0.28;
     n += select(0.07, noise(q * 5.1 + 3.0) * 0.14, fine);
     if (fine && gas.lit.a > 0.5) {
-        // Finer than what is taken: wisps, for the eye only.
-        n += (noise(q * 13.0 + 5.0) - 0.5) * 0.06 + (noise(q * 31.0 + 9.0) - 0.5) * 0.03;
+        // Finer than what is taken: threads and shreds, for the eye only.
+        // (Turned aside, for the noise's own squares not to show.)
+        let r = ASIDE * q;
+        let thread = 1.0 - abs(noise(r * 9.0 + vec3(5.0, bend * 2.5, -bend)) * 2.0 - 1.0);
+        n += (thread * thread - 0.42) * 0.13;
+        n += (noise(r.yzx * 19.0 + 5.0) - 0.5) * 0.06 + (noise(r.zxy * 41.0 + 9.0) - 0.5) * 0.035;
     }
     return smoothstep(0.5, 0.78, n) * clear;
 }
 
-fn globule(at: vec3<f32>) -> f32 {
+// A globule as it is taken: a plain ball.
+fn ball(at: vec3<f32>) -> f32 {
     var most = 0.0;
     for (var k = 0; k < 5; k++) {
         let g = gas.globules[k];
         most = max(most, 1.0 - smoothstep(0.35, 1.0, length(at - g.xyz) / g.w));
     }
     return most;
+}
+
+fn globule(place: vec3<f32>) -> f32 {
+    var near = false;
+    for (var k = 0; k < 5; k++) {
+        near = near || distance(place, gas.globules[k].xyz) < gas.globules[k].w + 1100.0;
+    }
+    if (!near) {
+        return 0.0;
+    }
+    // (Their edges are torn, for the eye only.)
+    let q = place * 0.0011;
+    let torn = vec3(noise(q + 3.0), noise(q + 17.0), noise(q + 41.0)) - 0.5;
+    return ball(place + torn * 1100.0 + (noise(place * 0.0045) - 0.5) * 260.0);
 }
 
 @fragment
@@ -112,9 +127,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             continue;
         }
         // How much of the star's light comes here, by what stands toward it.
-        let shade = exp(-2.6 * (veil(at + gas.star.xyz * gas.seed.w * 0.16, false)) - 3.0 * globule(at + gas.star.xyz * 700.0));
-        let own = mix(gas.thin.rgb, gas.thick.rgb, smoothstep(0.15, 0.85, v)) * v * (1.0 - g * 0.9)
-            + gas.lit.rgb * (v * 0.6 + g * 0.35) * forward * shade;
+        let shade = exp(-2.6 * (veil(at + gas.star.xyz * gas.seed.w * 0.16, false)) - 3.0 * ball(at + gas.star.xyz * 700.0));
+        // Thin parts shine by what lights them; the thick ones are dark within, lit on their edges.
+        let deep = smoothstep(0.55, 1.0, v);
+        // Some of it is well lit, some hardly.
+        let lamp = noise(at / gas.seed.w * 0.62 + gas.seed.zxy + 29.0);
+        let bright = mix(0.22, 1.7, smoothstep(0.25, 0.78, lamp));
+        let own = mix(gas.thin.rgb, gas.thick.rgb, smoothstep(0.1, 0.6, v)) * v * bright * (1.0 - deep * 0.72) * (0.35 + 0.65 * shade) * (1.0 - g * 0.95)
+            + gas.lit.rgb * bright * (v * 0.6 * (1.0 - deep * 0.5) + g * 0.12) * forward * shade;
         let stopped = 1.0 - exp(-(v * gas.thin.a + g * 9.0) * long_ / gas.seed.w * 3.0);
         light += left * stopped * own / max(v + g, 0.05);
         left *= 1.0 - stopped;

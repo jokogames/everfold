@@ -36,6 +36,7 @@ pub mod research;
 pub mod rules;
 pub mod shipyard;
 pub mod sights;
+pub mod small;
 pub mod sol;
 pub mod stars;
 pub mod starter;
@@ -47,7 +48,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 26;
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -98,6 +99,10 @@ pub enum ClientMessage {
     /// A voxel of the station or of a ship changed, in build mode.
     Edit {
         edit: VoxelEdit,
+    },
+    /// The same, of a voxel smaller than a cell ([`small`]).
+    Carve {
+        edit: small::SmallEdit,
     },
     /// A new ship started in build mode: its piloting post (its core), placed there; or with
     /// `drone`, a whole mining drone ([`drone::miner`]), turned off.
@@ -302,6 +307,9 @@ pub struct Ship {
     /// Its voxels, the core aside: where, and what (an index into the station's paints).
     #[serde(with = "packed")]
     pub voxels: Vec<([i32; 3], u8)>,
+    /// Its cells that are divided ([`small`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub small: small::Packed,
     /// Who is at its controls now.
     #[serde(default)]
     pub pilot: Option<String>,
@@ -345,6 +353,27 @@ pub struct Place {
     pub heading: f32,
     #[serde(default)]
     pub frame: nav::Frame,
+    /// Out of their ship in space, floating in their suit: how their body lies. The position is
+    /// then that of its middle, not of its feet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift: Option<Quat>,
+}
+
+impl Place {
+    /// Numbers, not too far off, and a body that lies some way.
+    pub fn is_sane(&self) -> bool {
+        let far = match self.drift {
+            Some(_) => MAX_SHIP_DISTANCE,
+            None => rules::STATION_REACH,
+        };
+        self.position
+            .iter()
+            .chain(std::iter::once(&self.heading))
+            .all(|v| v.is_finite() && v.abs() < far)
+            && self.drift.is_none_or(|turn| {
+                (turn.iter().map(|v| v * v).sum::<f32>().sqrt() - 1.0).abs() < 0.01
+            })
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -356,6 +385,8 @@ pub enum ServerMessage {
     Rejected { reason: String },
     /// Someone else changed a voxel of the station or of a ship.
     Edited { edit: VoxelEdit },
+    /// The same, of a voxel smaller than a cell.
+    Carved { edit: small::SmallEdit },
     /// Someone else is aboard: told for everyone already there just after the welcome, then for
     /// each who arrives. `presence` stands for this connection of theirs (one person may be
     /// connected twice); `place` is none on a first arrival (the station's arrival point).
@@ -471,6 +502,12 @@ pub struct Welcome {
     /// Every change made to the station's voxels so far, in order.
     #[serde(default)]
     pub station_edits: Vec<VoxelEdit>,
+    /// The station's cells that are divided ([`small`]), [`small::KEPT`] where it is as it was built.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub station_small: small::Packed,
+    /// How finely one may build here: how many times a cell may be halved.
+    #[serde(default)]
+    pub grain: u8,
     /// The ships built so far.
     #[serde(default)]
     pub ships: Vec<Ship>,

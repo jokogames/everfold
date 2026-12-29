@@ -47,6 +47,49 @@ pub enum Gait {
     /// Walking or running, this many metres a second.
     Moving(f32),
     Jumping,
+    /// Weightless, in the suit.
+    Floating,
+}
+
+/// Whether someone is out in space in their suit, beside their [`Gait`], and how hard its
+/// thrusters blow (0 to 1): [`wear`] shows it.
+#[derive(Component, Clone, Copy, PartialEq, Debug, Default)]
+pub struct Suited {
+    pub on: bool,
+    pub thrust: f32,
+}
+
+/// Something of the suit, on that body; seen only out in space. A thruster's flame, too.
+#[derive(Component)]
+pub struct Gear {
+    root: Entity,
+    flame: bool,
+}
+
+/// The suits are put on out in space, and taken off aboard; their flames follow the thrust.
+pub fn wear(
+    time: Res<Time>,
+    bodies: Query<Ref<Suited>>,
+    mut gear: Query<(Entity, &Gear, &mut Visibility, &mut Transform)>,
+) {
+    for (entity, part, mut seen, mut at) in &mut gear {
+        let Ok(suited) = bodies.get(part.root) else {
+            continue;
+        };
+        // (Inherited: one's own body is out of sight in first person.)
+        let on = suited.on && (!part.flame || suited.thrust > 0.04);
+        seen.set_if_neq(if on {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if on && part.flame {
+            let flicker =
+                0.88 + 0.12 * (time.elapsed_secs() * 47.0 + entity.index_u32() as f32).sin();
+            let long = (0.25 + 0.75 * suited.thrust) * flicker;
+            at.scale = Vec3::new(0.7 + 0.3 * suited.thrust, long, 0.7 + 0.3 * suited.thrust);
+        }
+    }
 }
 
 /// The suits' base colours, sRGB.
@@ -184,6 +227,9 @@ struct Look {
     dark: Handle<StandardMaterial>,
     white: Handle<StandardMaterial>,
     accent: Handle<StandardMaterial>,
+    /// The suit's: its visor, and its thrusters' flames.
+    visor: Handle<StandardMaterial>,
+    flame: Handle<StandardMaterial>,
 }
 
 impl Look {
@@ -204,6 +250,21 @@ impl Look {
             accent: materials.add(StandardMaterial {
                 base_color: Color::BLACK,
                 emissive: LinearRgba::rgb(a[0], a[1], a[2]),
+                ..default()
+            }),
+            // Gilded, as visors are against the Sun; one makes the face out behind it.
+            visor: materials.add(StandardMaterial {
+                base_color: Color::srgba(0.42, 0.27, 0.09, 0.62),
+                perceptual_roughness: 0.06,
+                metallic: 0.75,
+                reflectance: 0.9,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            }),
+            flame: materials.add(StandardMaterial {
+                base_color: Color::linear_rgba(1.6, 2.2, 4.2, 0.55),
+                alpha_mode: AlphaMode::Add,
+                unlit: true,
                 ..default()
             }),
         }
@@ -260,6 +321,119 @@ fn on_head(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Thing> {
             at(0.095, 0.172, 0.012),
         ),
     ]
+}
+
+/// The suit's helmet, about the neck's joint: a shell open on a gilded visor, a lit line round it,
+/// a collar, a lamp on each side.
+fn helmet(meshes: &mut Assets<Mesh>, l: &Look) -> Vec<Thing> {
+    let forward = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+    let mut things = vec![
+        (
+            meshes.add(Sphere::new(0.172)),
+            l.white.clone(),
+            at(0.0, 0.185, 0.048).with_scale(Vec3::new(0.97, 1.04, 0.94)),
+        ),
+        (
+            meshes.add(Sphere::new(0.163)),
+            l.visor.clone(),
+            at(0.0, 0.185, -0.014).with_scale(Vec3::new(0.96, 1.02, 1.0)),
+        ),
+        (
+            meshes.add(Torus::new(0.15, 0.164)),
+            l.accent.clone(),
+            at(0.0, 0.185, -0.004)
+                .with_rotation(forward)
+                .with_scale(Vec3::new(0.99, 1.0, 1.05)),
+        ),
+        (
+            meshes.add(Torus::new(0.092, 0.134)),
+            l.metal.clone(),
+            at(0.0, 0.035, 0.012),
+        ),
+    ];
+    for x in [-1.0f32, 1.0] {
+        things.push((
+            meshes.add(Capsule3d::new(0.022, 0.05)),
+            l.dark.clone(),
+            at(x * 0.165, 0.215, 0.03).with_rotation(forward),
+        ));
+        things.push((
+            meshes.add(Sphere::new(0.017)),
+            l.accent.clone(),
+            at(x * 0.165, 0.215, -0.022),
+        ));
+    }
+    things
+}
+
+/// The suit's pack, about the hips: a tank with its thruster on each side of the Compas, a yoke
+/// over the shoulders, a lit plate on the breast. And the flames.
+fn thrusters(meshes: &mut Assets<Mesh>, l: &Look) -> (Vec<Thing>, Vec<Thing>) {
+    let mut things = vec![
+        (
+            meshes.add(Capsule3d::new(0.03, 0.27)),
+            l.dark.clone(),
+            at(0.0, 0.2, 0.19).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+        ),
+        (
+            meshes.add(Capsule3d::new(0.045, 0.07)),
+            l.white.clone(),
+            at(0.0, 0.37, -0.118)
+                .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+                .with_scale(Vec3::new(1.0, 1.0, 0.5)),
+        ),
+        (
+            meshes.add(Capsule3d::new(0.008, 0.075)),
+            l.accent.clone(),
+            at(0.0, 0.37, -0.142).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+        ),
+    ];
+    let mut flames = Vec::new();
+    for x in [-1.0f32, 1.0] {
+        // (Splayed a little: the flames go clear of the legs.)
+        let turn = Quat::from_rotation_z(x * 0.16) * Quat::from_rotation_x(-0.2);
+        let tank = Vec3::new(x * 0.165, 0.34, 0.2);
+        let mut put = |mesh: Handle<Mesh>, look: &Handle<StandardMaterial>, y: f32| {
+            things.push((
+                mesh,
+                look.clone(),
+                Transform::from_translation(tank + turn * (Vec3::Y * y)).with_rotation(turn),
+            ));
+        };
+        put(meshes.add(Capsule3d::new(0.068, 0.22)), &l.white, 0.0);
+        put(meshes.add(Torus::new(0.06, 0.078)), &l.dark, 0.06);
+        put(meshes.add(Torus::new(0.062, 0.073)), &l.accent, -0.07);
+        put(
+            meshes.add(ConicalFrustum {
+                radius_top: 0.032,
+                radius_bottom: 0.055,
+                height: 0.07,
+            }),
+            &l.metal,
+            -0.2,
+        );
+        // Hung by its top, so that it grows downward; point down.
+        flames.push((
+            meshes.add(
+                Cone::new(0.042, 0.5)
+                    .mesh()
+                    .build()
+                    .rotated_by(Quat::from_rotation_x(std::f32::consts::PI))
+                    .translated_by(Vec3::NEG_Y * 0.25),
+            ),
+            l.flame.clone(),
+            Transform::from_translation(tank + turn * (Vec3::NEG_Y * 0.23)).with_rotation(turn),
+        ));
+        // A pad over each shoulder.
+        things.push((
+            meshes.add(Capsule3d::new(0.055, 0.06)),
+            l.white.clone(),
+            at(x * 0.17, 0.5, 0.03)
+                .with_rotation(Quat::from_rotation_z(x * -0.9))
+                .with_scale(Vec3::new(0.7, 1.0, 1.25)),
+        ));
+    }
+    (things, flames)
 }
 
 /// A lit line on the outer side of a limb.
@@ -322,6 +496,8 @@ struct Hung {
     joint: Vec3,
     sculpted: Vec<Piece>,
     things: Vec<Thing>,
+    /// What the suit adds to it, and its flames.
+    gear: (Vec<Thing>, Vec<Thing>),
     then: Option<Box<Hung>>,
 }
 
@@ -334,6 +510,7 @@ fn limbs(meshes: &mut Assets<Mesh>, look: &Look, style: &Style) -> Vec<Hung> {
             joint: Vec3::Y * HIP,
             sculpted: vec![Piece::Torso { build, coat: false }],
             things: on_torso(meshes, look),
+            gear: thrusters(meshes, look),
             then: None,
         },
         Hung {
@@ -344,6 +521,7 @@ fn limbs(meshes: &mut Assets<Mesh>, look: &Look, style: &Style) -> Vec<Hung> {
                 cut: style.cut,
             }],
             things: on_head(meshes, look),
+            gear: (helmet(meshes, look), Vec::new()),
             then: None,
         },
     ];
@@ -355,11 +533,13 @@ fn limbs(meshes: &mut Assets<Mesh>, look: &Look, style: &Style) -> Vec<Hung> {
             joint: Vec3::Y * HIP + SHOULDER * Vec3::new(x * wide, 1.0, 1.0),
             sculpted: vec![Piece::UpperArm(right)],
             things: Vec::new(),
+            gear: Default::default(),
             then: Some(Box::new(Hung {
                 limb: pick(Limb::LeftForearm, Limb::RightForearm),
                 joint: Vec3::Y * ELBOW,
                 sculpted: vec![Piece::Forearm(right), Piece::Hand(right)],
                 things: vec![line(meshes, look, x * 0.047, -0.135, 0.06)],
+                gear: Default::default(),
                 then: None,
             })),
         });
@@ -368,11 +548,13 @@ fn limbs(meshes: &mut Assets<Mesh>, look: &Look, style: &Style) -> Vec<Hung> {
             joint: Vec3::new(x * LEG, HIP, 0.0),
             sculpted: vec![Piece::Thigh(right)],
             things: vec![line(meshes, look, x * 0.081, -0.11, 0.09)],
+            gear: Default::default(),
             then: Some(Box::new(Hung {
                 limb: pick(Limb::LeftShin, Limb::RightShin),
                 joint: Vec3::Y * KNEE,
                 sculpted: vec![Piece::Shin(right)],
                 things: Vec::new(),
+                gear: Default::default(),
                 then: None,
             })),
         });
@@ -447,6 +629,19 @@ fn spawn_limb(
         .with_children(|p| {
             for (mesh, material, transform) in hung.things {
                 p.spawn((Mesh3d(mesh), MeshMaterial3d(material), transform));
+            }
+            let (worn, flames) = hung.gear;
+            let worn = worn.into_iter().map(|thing| (thing, false));
+            for ((mesh, material, transform), flame) in
+                worn.chain(flames.into_iter().map(|thing| (thing, true)))
+            {
+                p.spawn((
+                    Gear { root, flame },
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    transform,
+                    Visibility::Hidden,
+                ));
             }
             // (What hangs from a limb is sized with it already.)
             if let Some(then) = hung.then {
@@ -587,6 +782,8 @@ struct Pose {
     /// From walking (0) to running (1).
     run: f32,
     jumping: bool,
+    /// Weightless: since when, for its slow sway.
+    floating: Option<f32>,
 }
 
 impl Pose {
@@ -611,6 +808,29 @@ impl Pose {
             wide,
             run,
             jumping: gait == Gait::Jumping,
+            floating: (gait == Gait::Floating).then(|| time.elapsed_secs()),
+        }
+    }
+
+    /// A joint of who floats: arms and legs a little apart, bent, swaying each in its time.
+    fn afloat(t: f32, limb: Limb, rest: &Rest, transform: &mut Transform) {
+        let sway = |pace: f32, phase: f32| (t * pace + phase).sin();
+        let (x, z) = match limb {
+            Limb::Torso => (-0.05 + 0.02 * sway(0.7, 0.0), 0.0),
+            Limb::Head => (0.04 + 0.03 * sway(0.5, 1.0), 0.0),
+            Limb::LeftArm => (0.35 + 0.08 * sway(0.8, 0.4), -0.5 + 0.06 * sway(0.6, 2.0)),
+            Limb::RightArm => (0.45 + 0.08 * sway(0.7, 2.4), 0.5 + 0.06 * sway(0.65, 0.3)),
+            Limb::LeftForearm => (0.75 + 0.1 * sway(0.9, 1.1), 0.0),
+            Limb::RightForearm => (0.6 + 0.1 * sway(0.8, 3.0), 0.0),
+            Limb::LeftLeg => (0.3 + 0.07 * sway(0.6, 0.9), -0.1),
+            Limb::RightLeg => (0.05 + 0.07 * sway(0.55, 2.7), 0.1),
+            Limb::LeftShin => (-0.75 + 0.1 * sway(0.7, 1.9), 0.0),
+            Limb::RightShin => (-0.4 + 0.1 * sway(0.65, 0.2), 0.0),
+        };
+        transform.rotation = Quat::from_rotation_z(z) * Quat::from_rotation_x(x);
+        let shin = matches!(limb, Limb::LeftShin | Limb::RightShin);
+        if !shin && !matches!(limb, Limb::LeftForearm | Limb::RightForearm) {
+            transform.translation = rest.0;
         }
     }
 
@@ -621,7 +841,11 @@ impl Pose {
             wide,
             run,
             jumping,
+            floating,
         } = *self;
+        if let Some(t) = floating {
+            return Self::afloat(t, limb, rest, transform);
+        }
         let lean = 0.2 * run;
         let (swing, onward) = (phase.sin() * wide, phase.cos());
         // A knee bends while its leg comes forward, an elbow more as one runs.

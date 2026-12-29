@@ -284,6 +284,7 @@ fn instruments(
     cosmos: Res<Cosmos>,
     helm: Option<Res<Helm>>,
     passage: Res<Passage>,
+    bore: Res<crate::dig::bore::Bore>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
     mut roots: Query<&mut Visibility, With<Cockpit>>,
     mut texts: Query<(&Says, &mut Text)>,
@@ -342,6 +343,24 @@ fn instruments(
         t("Through the portal", "Passage du portail").to_string()
     } else if helm.launching() > 0 {
         t("Leaving the hangar", "Sortie du hangar").to_string()
+    } else if bore.near {
+        if helm.mining {
+            t("Digging", "Creusement en cours").to_string()
+        } else {
+            let there = match bore.at.and_then(|(_, mineral)| mineral) {
+                Some(mineral) => mineral.name(crate::lang::french()),
+                None => t("Rock", "Roche"),
+            };
+            let how = if crate::touch::on() {
+                t("keep a thumb on Laser", "gardez le pouce sur Laser")
+            } else {
+                t(
+                    "hold the left button to dig",
+                    "maintenez le clic gauche pour creuser",
+                )
+            };
+            format!("{there}{}{how}", t(": ", " : "))
+        }
     } else if let Some((good, rate)) = helm.gas.filter(|_| ship.hold < rules::HOLD) {
         gas_line(good, rate, helm.scooping.is_some())
     } else if helm.gas.is_none() && rock.is_none_or(|far| !home && far > 1_500.0) {
@@ -556,9 +575,10 @@ fn prompt(
     players: Query<(&Transform, &Footing), With<Player>>,
     ships: Query<(&Ship, &Transform), Without<Player>>,
     flown: Query<&Ship, With<Helmed>>,
-    (context, lift): (
+    (context, lift, suit): (
         Res<crate::context::Context>,
         Res<crate::station::lift::Lift>,
+        Res<crate::suit::Suit>,
     ),
     mut panels: Query<&mut Visibility, (With<PromptPanel>, Without<PromptKey>)>,
     mut caps: Query<(&mut Visibility, &mut Node), With<PromptKey>>,
@@ -595,7 +615,11 @@ fn prompt(
             usable = true;
             line = t("Lift: the whole station", "Ascenseur : toute la station").into();
         }
+    } else if suit.offer != crate::suit::Offer::Nothing && !activator.0 {
+        usable = true;
+        line = suit.offer.line();
     } else if helm.ship.is_none()
+        && !suit.on
         && !building
         && !activator.0
         && let Ok((body, footing)) = players.single()

@@ -223,8 +223,10 @@ The project will be renamed (probably "Big Rip").
   (`crates/client/assets/sky.jpg`); far from the Sun it is worked out anew. `mmo-starmap view` sets
   it beside the photograph: compare after any change. Those clouds are systems one goes to, after
   the rare objects; round their beacon hang banks of gas (`gas.rs`, drawn by the client's `gas.wgsl`:
-  one sum, written twice), taken in by holding the laser's button, into the ship's hold and then
-  the goods one sells.
+  one sum, written twice; its noise comes from one lattice of bytes, `gas::lattice`, a 3D texture
+  for the shader), taken in by holding the laser's button, into the ship's hold and then
+  the goods one sells (protocol 31). `gas::Clear` says how much starlight
+  comes through; `graphics.rs` sets the number of steps, few on phones.
 - 2026-12-23: Everlasting Encounter is immense and all of it can be visited
   (`mmo_protocol::city`): each tower, the Nave, the turning rings, the sister stations have their
   storeys, their halls (made again from their place when one comes near: `station/halls.rs`,
@@ -267,6 +269,10 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-28: The autopilot is the normal way to travel: always in sight, a clear key (P). The wheel
   draws the view nearer and farther, everywhere. The version is at the bottom left, discreet. Much
   is explained by tooltips.
+- 2026-12-28: The smallest voxel is four times smaller (6.25 cm), and the size is easy to change while
+  building; the server's file of properties sets how small it may be, with as few limits as can be. To
+  come: whole regions, a computer of logic blocks or a galaxy, inside one voxel one places, nested
+  without limit in principle.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
@@ -278,6 +284,10 @@ The project will be renamed (probably "Big Rip").
   a pause. Code reached from `solo` must stay free of files, threads, `tokio::time` and `std` clocks,
   and never hold a frame long. CI's "Build web (solo)" makes `mmo-web-solo.zip`
   (`deploy/web-solo.sh`), which `deploy/itch.sh` sends to itch.io's `web` channel.
+- 2026-12-28: One gets out of one's ship anywhere in space, in a futurist astronaut's suit
+  (protocol 28). F at the controls: the ship comes to rest, one floats beside it; nobody is ever
+  lost: E takes the controls beside the hull, and from anywhere else has the suit fly back and board
+  by itself.
 
 ## Status
 
@@ -480,6 +490,14 @@ meet), `tool.rs` (U: pick, hand laser), `ore.wgsl` (the veins' edges, drawn poin
 `dig:<pick|laser|look|tunnel|down>[:<seconds>]`, a named player already on that world (`where_to_dig` in
 `dig.rs` prints places).
 
+Then (protocol 29, 2026-12-29): asteroids and comets. Ceres, Vesta, Psyche, Eros, Halley's comet and
+Schwassmann-Wachmann are planets of the Sun like the others (`sol::FIRST_SMALL`, their beacons at the
+very end of `nav::beacons`); under `terrain::ROUND` a body is `small`: a lump (`Terrain::lump`), no
+air, no caves. A ship flies low over a small one (`ship::obstacles`), carried round with its ground
+(`dig/bore.rs`, `carry`: they turn in hours), and its laser digs there (`Tool::Ship`, wide, of which
+one part in twenty is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
+`bore:<seconds>`, a named player already at the controls by one of them.
+
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before
@@ -489,5 +507,32 @@ button. `tips.rs`: put a `Tip` on anything of the interface and it explains itse
 it, finger held on it); any new block, button or gauge that is not obvious should have one, in
 French and English. Captures: `MMO_TIP=<start of a title>` points at one, `MMO_PRESS` has `IN` and
 `OUT` for the wheel.
+
+Then (protocol 27, 2026-12-29): voxels smaller than a cell. A cell of 25 cm is one voxel until someone
+works on it finely, then a tree of eighths (`mmo_protocol::small`: `Node`, `Divided`): the grid has
+`SPLIT` there, and what the server does not know of the station is `KEPT`. On the server
+`galaxy/carving.rs` (`Carve`, `Carved`), on the client `voxel/small.rs` (rays, floors, faces) and
+`brush.rs`: the size of what the Compas sets, R in build mode, from the server's finest to a metre.
+Active blocks are whole cells for now. `server.properties` in the data folder
+(`server/src/properties.rs`), found or written when the server starts: the smallest voxel (down to
+about a millimetre), how much may be built, the port, the bots; the command line goes before.
+
+Then (protocol 28, 2026-12-28): the spacewalk. `suit.rs` (client) is all of it: stepping out, the
+view turned every way, the thrusters, what stops a body, the way back round obstacles, landing on
+one's feet in the hangar or on the platform. While one floats, `Place::drift` is how the body lies
+and the position is that of its middle, not of its feet. The rules (`rules::SUIT_*`) are the
+server's too (`Presence::afloat`); one who floats must have a ship of theirs in the same frame.
+`avatar.rs`: `Gait::Floating`, and `Suited` on a body puts the helmet and the thrusters on (`wear`).
+Captures `suit` (before the hangar) and `suit-saturn`, a picture at each step.
+
+Then (protocol 32, 2026-12-29): the whole universe, first step, Andromeda. The rule: what is known
+comes from the catalogue, the rest is made by the most likely law, always the same, and only what
+players change is saved. `mmo_protocol::universe`: a star is an `Address` (its galaxy, and its number
+in the catalogue or its layer, cell and rank); a process gives the addresses it meets local numbers
+(systems from `SYSTEMS`, beacons from `BEACONS`). NEVER save, send or seed from a local number: a
+field that holds one takes `#[serde(with = "universe::wire::…")]`. `andromeda.rs`: its measured
+shape, and the places one can go to first. `afar.rs`: the light of a galaxy, from within (a map,
+its rows by latitude but for the Milky Way's) and from outside (`Portrait`, `galaxy.wgsl`); `eye`
+dims the sky where all of it shines. In a file of `views:`, `gaze:<beacon>` looks along the sky's axes.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

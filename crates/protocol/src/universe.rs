@@ -257,7 +257,7 @@ fn mix(a: u64, b: u64) -> u64 {
 impl Galaxy {
     /// What its stars are drawn from.
     fn seed(self) -> u64 {
-        let of = |kind: u64| mix(0xB16_0_51B, kind);
+        let of = |kind: u64| mix(0x0B16_051B, kind);
         match self {
             Galaxy::Made { cell, index } => {
                 let c = cell.map(|c| u64::from(c as u32));

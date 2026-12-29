@@ -7,6 +7,9 @@
 //!     mmo-server [--host 0.0.0.0] [--port 7777] [--galaxy-id milky-0] [--seed 1234] [--data data]
 //!                [--bots 72]
 //!
+//! What whoever runs it may set is in `data/server.properties`, written the first time: the smallest
+//! voxel, how much may be built, the port, the bots (the options go before).
+//!
 //! It runs its own bots (72 by default, `--bots 0` for none): players that play by themselves,
 //! connecting to it over its WebSocket like anyone else and held to the same rules (`mmo-bots`).
 //!
@@ -20,7 +23,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use mmo_protocol::{ClientMessage, DEFAULT_PORT, ServerMessage, decode, encode};
+use mmo_protocol::{ClientMessage, ServerMessage, decode, encode};
 use mmo_server::aboard::{self, Arrival, To, Told};
 use mmo_server::galaxy::Galaxy;
 use tokio::net::{TcpListener, TcpStream};
@@ -33,32 +36,33 @@ const EVERYONE: u64 = 0;
 
 struct Options {
     host: String,
-    port: u16,
+    /// Given, or as `server.properties` says.
+    port: Option<u16>,
     galaxy_id: String,
     seed: u64,
     data: PathBuf,
-    bots: usize,
+    bots: Option<usize>,
 }
 
 fn options() -> Result<Options> {
     let mut options = Options {
         host: "0.0.0.0".into(),
-        port: DEFAULT_PORT,
+        port: None,
         galaxy_id: "galaxy-0".into(),
         seed: 0x5EED_0001,
         data: PathBuf::from("data"),
-        bots: 72,
+        bots: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().with_context(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--host" => options.host = value()?,
-            "--port" => options.port = value()?.parse()?,
+            "--port" => options.port = Some(value()?.parse()?),
             "--galaxy-id" => options.galaxy_id = value()?,
             "--seed" => options.seed = value()?.parse()?,
             "--data" => options.data = value()?.into(),
-            "--bots" => options.bots = value()?.parse()?,
+            "--bots" => options.bots = Some(value()?.parse()?),
             other => anyhow::bail!("unknown option {other}"),
         }
     }
@@ -69,6 +73,8 @@ fn options() -> Result<Options> {
 async fn main() -> Result<()> {
     let options = options()?;
     let galaxy = Galaxy::load_or_create(&options.data, &options.galaxy_id, options.seed)?;
+    let port = options.port.unwrap_or(galaxy.properties().port);
+    let bots = options.bots.unwrap_or(galaxy.properties().bots);
     println!(
         "galaxy {} ({}), {} player(s) known",
         galaxy.info.name,
@@ -112,14 +118,14 @@ async fn main() -> Result<()> {
         }
     });
 
-    let listener = TcpListener::bind((options.host.as_str(), options.port))
+    let listener = TcpListener::bind((options.host.as_str(), port))
         .await
-        .with_context(|| format!("listening on {}:{}", options.host, options.port))?;
-    println!("listening on {}:{} (WebSocket)", options.host, options.port);
-    if options.bots > 0 {
-        println!("{} bot(s) coming aboard", options.bots);
-        let url = format!("ws://127.0.0.1:{}/ws", options.port);
-        tokio::spawn(mmo_bots::fleet(url, options.bots));
+        .with_context(|| format!("listening on {}:{}", options.host, port))?;
+    println!("listening on {}:{} (WebSocket)", options.host, port);
+    if bots > 0 {
+        println!("{} bot(s) coming aboard", bots);
+        let url = format!("ws://127.0.0.1:{port}/ws");
+        tokio::spawn(mmo_bots::fleet(url, bots));
     }
 
     loop {
@@ -364,6 +370,7 @@ mod tests {
             position: [5.0, 0.0, -78.0],
             heading: 1.0,
             frame: mmo_protocol::nav::Frame::Station,
+            drift: None,
         };
         alpha
             .send(Message::text(encode(&ClientMessage::Moved { place })))
@@ -401,6 +408,7 @@ mod tests {
             position: [6.0, 0.0, -79.0],
             heading: 2.0,
             frame: mmo_protocol::nav::Frame::Station,
+            drift: None,
         };
         beta.send(Message::text(encode(&ClientMessage::Moved {
             place: moved,

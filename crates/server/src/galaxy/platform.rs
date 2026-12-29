@@ -30,6 +30,7 @@ fn record(name: &str, place: ShipPlace, voxels: BTreeMap<Cell, u8>, base: bool) 
         gas: BTreeMap::new(),
         base,
         tree: false,
+        small: Default::default(),
     }
 }
 
@@ -133,6 +134,7 @@ impl Galaxy {
             }
             // Changed since: as it was built.
             ship.voxels = built;
+            ship.small = Default::default();
             self.hulls.remove(&id);
             self.wire(id, &toy.links, &[]);
             told.extend(self.ship(id).map(|ship| ServerMessage::Redrawn {
@@ -177,6 +179,7 @@ impl Galaxy {
                 let changed = ship.voxels != *voxels;
                 if changed {
                     ship.voxels.clone_from(voxels);
+                    ship.small = Default::default();
                 }
                 changed
             });
@@ -203,6 +206,7 @@ impl Galaxy {
                 position: platform::ARRIVAL,
                 heading: platform::HEADING,
                 frame: Frame::platform(),
+                drift: None,
             });
             record.helm = None;
         }

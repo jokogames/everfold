@@ -187,6 +187,7 @@ fn look(
     pause: Res<crate::pause::Pause>,
     places: Res<crate::travel::NavPanel>,
     journal: Option<Res<crate::journal::Journal>>,
+    suit: Res<crate::suit::Suit>,
     players: Query<(&Transform, &Footing), With<Player>>,
     ships: Query<(&Ship, &Transform)>,
     mut yard: ResMut<Yard>,
@@ -209,7 +210,7 @@ fn look(
             let here = footing.frame == ship.frame;
             let far = at.translation.distance(there.translation);
             let near = here && far < NEAR.max(ship.extent + 10.0);
-            if shipyard::lost(footing.frame, at.translation.to_array(), &place) {
+            if shipyard::lost(footing.frame, at.translation.to_array(), suit.on, &place) {
                 Offer::Make
             } else if let Some(design) = ship.design.filter(|_| near && ship.fresh) {
                 Offer::Draw(design)

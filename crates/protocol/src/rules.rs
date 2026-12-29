@@ -119,6 +119,13 @@ pub const MINING_GAP: f32 = 1.0;
 /// The fastest one walks (running), and the fastest a ship flies, metres a second.
 pub const MAX_WALK_SPEED: f32 = 8.0;
 pub const MAX_SHIP_SPEED: f32 = 400.0;
+/// The suit's thrusters, for who floats out of their ship: how fast they go, and in a hurry.
+pub const SUIT_SPEED: f32 = 12.0;
+pub const SUIT_FAST: f32 = 40.0;
+/// How far from their ship, metres, the suit goes by itself: past it, only back.
+pub const SUIT_RANGE: f32 = 3_000.0;
+/// How near a ship's hull one who floats gets back aboard, metres.
+pub const SUIT_BOARD: f32 = 3.0;
 /// What a report of where one is may be ahead of what those speeds allow: the network's jitter.
 pub const WALK_SLACK: f32 = 3.0;
 pub const SHIP_SLACK: f32 = 12.0;

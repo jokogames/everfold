@@ -467,6 +467,13 @@ mod tests {
         galactic_direction_to_game([b.cos() * l.cos(), b.cos() * l.sin(), b.sin()])
     }
 
+    /// The mean light at a latitude over some longitudes: the threads of dust even out.
+    fn mean(longitudes: std::ops::Range<i32>, b: f64) -> f64 {
+        let count = longitudes.len() as f64;
+        let light = |l: i32| total(glow([0.0; 3], toward(f64::from(l) + 0.37, b), FINE));
+        longitudes.map(light).sum::<f64>() / count
+    }
+
     #[test]
     fn the_galactic_frame_is_the_astronomers() {
         // Sagittarius A*: RA 266.4168°, Dec −29.0078°, at l ≈ 359.94°, b ≈ −0.05°.
@@ -509,27 +516,28 @@ mod tests {
 
     #[test]
     fn the_milky_way_is_a_band_brightest_toward_the_centre() {
-        let here = [0.0; 3];
-        let centre = total(glow(here, toward(5.0, 4.0), FINE));
-        let anticentre = total(glow(here, toward(180.0, 0.0), FINE));
-        let pole = total(glow(here, toward(0.0, 90.0), FINE));
-        let off = total(glow(here, toward(90.0, 45.0), FINE));
-        assert!(centre > anticentre, "{centre} {anticentre}");
+        let centre = mean(-60..60, 4.0);
+        let anticentre = mean(120..240, 0.0);
+        let off = mean(30..150, 45.0);
+        let pole = mean(0..360, 85.0);
+        assert!(centre > anticentre * 3.0, "{centre} {anticentre}");
         assert!(anticentre > off * 1.5, "{anticentre} {off}");
-        assert!(off > pole * 0.5);
-        assert!(pole > 0.0);
-        // The plane itself is darkened by dust: a little above it is brighter.
-        let lane = total(glow(here, toward(30.0, 0.0), FINE));
-        let above = total(glow(here, toward(30.0, 3.0), FINE));
-        assert!(above > lane, "{above} {lane}");
+        assert!(off > pole * 0.5 && pole > 0.0, "{off} {pole}");
+        // The plane itself is darkened by dust: a little above it, and below, it is brighter.
+        let lane = mean(-60..60, 0.0);
+        let above = mean(-60..60, 3.0).min(mean(-60..60, -3.0));
+        assert!(above > lane * 2.0, "{above} {lane}");
     }
 
     #[test]
     fn the_map_covers_the_sky_and_is_scaled() {
-        let map = sky_map([0.0; 3], 32, 16);
-        assert_eq!(map.len(), 32 * 16);
+        let map = sky_map([0.0; 3], 128, 32);
+        assert_eq!(map.len(), 128 * 32);
+        // Bright, and next to nothing brighter than the bytes can hold.
         let top = map.iter().flatten().fold(0.0f32, |a, b| a.max(*b));
-        assert!((0.3..1.6).contains(&top), "{top}");
+        assert!(top > 0.5, "{top}");
+        let lost = map.iter().flatten().filter(|c| **c > MAP_MOST).count();
+        assert!(lost < map.len() / 200, "{lost}");
         // The middle of the map is the galaxy's; its top, the galaxy's north.
         let (l, b) = galactic_coordinates(sky_map_direction(0.5, 0.5));
         assert!((l < 1e-6 || l > 360.0 - 1e-6) && b.abs() < 1e-6, "{l} {b}");
@@ -543,9 +551,19 @@ mod tests {
             .find(|n| n.en == "Orion Nebula")
             .unwrap();
         // From the Sun, brighter and redder than the sky beside it.
-        let on = glow([0.0; 3], toward(209.0, -19.4), FINE);
-        let beside = glow([0.0; 3], toward(205.0, -24.0), FINE);
+        let ring = |r: f64| {
+            let mut sum = [0.0; 3];
+            for k in 0..24 {
+                let a = f64::from(k) * std::f64::consts::TAU / 24.0;
+                let at = toward(209.0 + r * a.cos(), -19.4 + r * a.sin());
+                let c = glow([0.0; 3], at, FINE);
+                sum = [0, 1, 2].map(|k| sum[k] + c[k] / 24.0);
+            }
+            sum
+        };
+        let (on, beside) = (ring(0.3), ring(2.0));
         assert!(total(on) > total(beside) * 5.0, "{on:?} {beside:?}");
+        assert!(on[2] / on[0] > beside[2] / beside[0], "{on:?} {beside:?}");
         // From its middle, it is all around.
         let m = orion.middle();
         let from_sun = [m[0] + SUN_FROM_CENTRE, m[1], m[2] - SUN_ABOVE_PLANE];
@@ -555,10 +573,13 @@ mod tests {
             (0..3).all(|k| (back[k] - m[k]).abs() < 0.01),
             "{back:?} {m:?}"
         );
-        for (l, b) in [(0.0, 60.0), (90.0, -50.0), (250.0, 10.0)] {
-            let around = total(glow(inside, toward(l, b), FINE));
-            assert!(around > total(beside), "{around}");
-        }
+        let ways =
+            (0..12).flat_map(|k| [-50.0, -15.0, 15.0, 50.0].map(|b| (f64::from(k) * 30.0, b)));
+        let around = ways
+            .map(|(l, b)| total(glow(inside, toward(l, b), FINE)))
+            .sum::<f64>()
+            / 48.0;
+        assert!(around > total(beside) * 1.5, "{around} {beside:?}");
     }
 
     #[test]

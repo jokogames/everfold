@@ -12,7 +12,7 @@ const FEW: usize = 48;
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// Five bits a letter, the sixth says that more come.
-fn write(mut n: u32, out: &mut String) {
+pub(crate) fn write(mut n: u32, out: &mut String) {
     loop {
         let more = n > 31;
         out.push(LETTERS[(n & 31) as usize | usize::from(more) << 5] as char);
@@ -23,7 +23,7 @@ fn write(mut n: u32, out: &mut String) {
     }
 }
 
-fn read(letters: &mut impl Iterator<Item = u8>) -> Option<u32> {
+pub(crate) fn read(letters: &mut impl Iterator<Item = u8>) -> Option<u32> {
     let mut n = 0u32;
     for shift in (0..32).step_by(5) {
         let letter = letters.next()?;

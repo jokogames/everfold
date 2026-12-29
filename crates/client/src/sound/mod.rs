@@ -426,6 +426,7 @@ fn flight(
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     (helm, kit): (Res<Helm>, Res<crate::dig::tool::Kit>),
+    suit: Res<crate::suit::Suit>,
     flown: Query<&Ship, With<Helmed>>,
     players: Query<&Footing, With<Player>>,
     mut sounds: ResMut<Sounds>,
@@ -439,7 +440,7 @@ fn flight(
     let grounded = |f: Frame| matches!(f, Frame::Ground { .. });
     let landed = ship.is_some_and(|s| s.warp.is_none() && grounded(s.frame));
     let on_world = landed || (ship.is_none() && players.iter().any(|f| grounded(f.frame)));
-    let aboard = ship.is_none() && !on_world;
+    let aboard = ship.is_none() && !on_world && !suit.on;
 
     let speed = helm.velocity.length();
     let cruise = (speed / mmo_protocol::rules::CRUISE_SPEED).min(1.0);
@@ -447,7 +448,12 @@ fn flight(
         / (mmo_protocol::rules::MAX_SHIP_SPEED - mmo_protocol::rules::CRUISE_SPEED))
         .clamp(0.0, 1.0);
     // Down through the air, or up: the nearer the ground, the thicker it is.
+    let airless = |site| match site {
+        Frame::Ground { body, .. } => (cosmos.nav.body(body)).is_some_and(|(_, _, t)| t.small),
+        _ => false,
+    };
     let air = warp
+        .filter(|w| !matches!(w.way, Way::Land { site } | Way::Climb { site } if airless(site)))
         .and_then(|w| cosmos.nav.altitude(&w, universe))
         .map_or(0.0, |high| {
             let depth = (1.0 - high / AIR_TOP).clamp(0.0, 1.0) as f32;
@@ -458,7 +464,8 @@ fn flight(
     match ship {
         None => {
             want(Engine, 0.0, 1.0);
-            want(Fire, 0.0, 1.0);
+            // The suit's thrusters, heard through it: small ones.
+            want(Fire, 0.12 * suit.thrust, 1.6);
         }
         Some(_) if landed => {
             want(Engine, 0.1, 0.8);

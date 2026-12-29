@@ -114,6 +114,8 @@ pub enum Tool {
     Pick,
     /// Held: a small smooth hollow, again and again.
     Laser,
+    /// A ship's, from over an asteroid or a comet: most of what it digs goes up in vapour.
+    Ship,
 }
 
 impl Tool {
@@ -122,6 +124,7 @@ impl Tool {
         match self {
             Tool::Pick => 0.45,
             Tool::Laser => 0.3,
+            Tool::Ship => 1.5,
         }
     }
 
@@ -135,6 +138,7 @@ impl Tool {
         match self {
             Tool::Pick => 3.6,
             Tool::Laser => 9.0,
+            Tool::Ship => crate::rules::MINING_RANGE,
         }
     }
 
@@ -143,6 +147,15 @@ impl Tool {
         match self {
             Tool::Pick => 0.45,
             Tool::Laser => 0.14,
+            Tool::Ship => 0.3,
+        }
+    }
+
+    /// Of so many points of rock dug, one is kept.
+    pub fn waste(self) -> u32 {
+        match self {
+            Tool::Pick | Tool::Laser => 1,
+            Tool::Ship => 20,
         }
     }
 }
@@ -560,7 +573,7 @@ impl Dug {
                 continue;
             }
             let radius = match tool {
-                Tool::Laser => radius,
+                Tool::Laser | Tool::Ship => radius,
                 Tool::Pick => {
                     let rough = *rough.get_or_insert_with(|| {
                         let out = self.rock.from_centre(at);
@@ -724,10 +737,31 @@ mod tests {
     #[test]
     #[ignore = "prints where lodes are"]
     fn where_to_dig() {
-        for name in ["Mercury", "Mars", "Io", "Europa", "Titan"] {
+        for name in [
+            "Mercury",
+            "Mars",
+            "Io",
+            "Europa",
+            "Titan",
+            "Ceres",
+            "Vesta",
+            "Psyche",
+            "Eros",
+            "Halley's Comet",
+        ] {
             let (body, terrain, makeup) = world(name);
             let lode = some_lode(body, &terrain, &makeup);
             println!("{name}: {:?} {:?}", lode.frame, lode.minerals);
+            // Where ships come out by it, and how far that is.
+            let nav = Nav::new();
+            let base = crate::nav::arrival_base(nav.beacon(body).unwrap());
+            let out = nav.beacon_world(body, 0.0);
+            let far = orbit::length(orbit::sub(out, nav.middle(body, 0.0)));
+            let (highest, radius) = (terrain.max_height(), terrain.radius);
+            println!(
+                "  arrivals {base:?}, {:.0} m high, {highest:.0} at most",
+                far - radius
+            );
         }
     }
 

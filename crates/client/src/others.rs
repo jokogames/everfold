@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use mmo_protocol::nav::Frame;
 use mmo_protocol::{Place, ServerMessage};
 
-use crate::avatar::{Gait, Stride, spawn_avatar};
+use crate::avatar::{Gait, Stride, Suited, spawn_avatar};
 use crate::player::Footing;
 use crate::sky::MainCamera;
 use crate::station::{ARRIVAL, ARRIVAL_HEADING, Deck, Station};
@@ -68,6 +68,8 @@ pub struct Other {
     /// Where they were last said to stand, and to face.
     target: Vec3,
     heading: f32,
+    /// Floating in their suit: how their body lies.
+    drift: Option<Quat>,
     /// How fast they seem to go along the deck, smoothed (for their gait).
     speed: f32,
 }
@@ -126,6 +128,7 @@ fn hear(
                     position: ARRIVAL.to_array(),
                     heading: ARRIVAL_HEADING,
                     frame: Frame::Station,
+                    drift: None,
                 });
                 let at = Vec3::from_array(place.position);
                 let body = commands
@@ -137,6 +140,7 @@ fn hear(
                             bot,
                             target: at,
                             heading: place.heading,
+                            drift: place.drift.map(Quat::from_array),
                             speed: 0.0,
                         },
                         Footing::new(place.frame),
@@ -148,6 +152,7 @@ fn hear(
                             OtherModel,
                             Gait::Idle,
                             Stride::default(),
+                            Suited::default(),
                             Transform::from_rotation(Quat::from_rotation_y(place.heading)),
                             Visibility::default(),
                         ))
@@ -197,7 +202,11 @@ fn hear(
                 {
                     other.target = Vec3::from_array(place.position);
                     other.heading = place.heading;
-                    let elsewhere = footing.frame != place.frame;
+                    // (From the feet's place to the middle's, or back.)
+                    let drift = place.drift.map(Quat::from_array);
+                    let elsewhere =
+                        footing.frame != place.frame || other.drift.is_some() != drift.is_some();
+                    other.drift = drift;
                     if elsewhere {
                         *footing = Footing::new(place.frame);
                     }
@@ -234,7 +243,7 @@ fn glide(
         &Footing,
         &Children,
     )>,
-    mut models: Query<(&mut Transform, &mut Gait), (With<OtherModel>, Without<Other>)>,
+    mut models: Query<(&mut Transform, &mut Gait, &mut Suited), (With<OtherModel>, Without<Other>)>,
 ) {
     let dt = time.delta_secs().min(0.1);
     if dt <= 0.0 {
@@ -252,10 +261,27 @@ fn glide(
         });
         let before = transform.translation;
         transform.translation = before.lerp(other.target, share);
-        let moved = (transform.translation - before).with_y(0.0).length() / dt;
+        let gone = transform.translation - before;
+        let floats = other.drift.is_some();
+        let moved = if floats { gone } else { gone.with_y(0.0) }.length() / dt;
+        let faster = (moved - other.speed).abs();
         other.speed += (moved - other.speed) * (8.0 * dt).min(1.0);
         for child in children.iter() {
-            if let Ok((mut model, mut gait)) = models.get_mut(child) {
+            if let Ok((mut model, mut gait, mut suited)) = models.get_mut(child) {
+                // Their thrusters blow as they gather speed or lose it, and a little as they go.
+                let blows = (faster * 0.5 + other.speed * 0.04).min(1.0);
+                let thrust = suited.thrust + (blows - suited.thrust) * (6.0 * dt).min(1.0);
+                suited.set_if_neq(Suited {
+                    on: floats,
+                    thrust: if floats { thrust } else { 0.0 },
+                });
+                if let Some(turn) = other.drift {
+                    model.rotation = model.rotation.slerp(turn, share).normalize();
+                    model.translation = model.rotation * Vec3::NEG_Y * crate::suit::MIDDLE;
+                    *gait = Gait::Floating;
+                    continue;
+                }
+                model.translation = Vec3::ZERO;
                 let (current, _, _) = model.rotation.to_euler(EulerRot::YXZ);
                 let heading = turn_toward(current, other.heading, (10.0 * dt).min(1.0));
                 model.rotation = Quat::from_rotation_y(heading);
@@ -285,7 +311,7 @@ fn place_names(
     graphics: Res<crate::graphics::Graphics>,
     stations: Query<&GlobalTransform, With<Station>>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    bodies: Query<(&GlobalTransform, &Transform, &Visibility), With<Other>>,
+    bodies: Query<(&GlobalTransform, &Transform, &Visibility, &Other)>,
     mut tags: Query<(&NameTag, &mut Node, &mut Visibility, &ComputedNode), Without<Other>>,
 ) {
     let (Ok((camera, eye)), Ok(station)) = (camera.single(), stations.single()) else {
@@ -299,7 +325,7 @@ fn place_names(
         .room_at(from.x, from.z)
         .is_some_and(|r| from.y < r.ceiling);
     for (tag, mut node, mut visibility, computed) in &mut tags {
-        let Ok((body, at, seen)) = bodies.get(tag.0) else {
+        let Ok((body, at, seen, other)) = bodies.get(tag.0) else {
             *visibility = Visibility::Hidden;
             continue;
         };
@@ -308,7 +334,11 @@ fn place_names(
             *visibility = Visibility::Hidden;
             continue;
         }
-        let head = body.transform_point(Vec3::Y * NAME_HEIGHT);
+        let head = match other.drift {
+            // (However they lie, over them on the screen.)
+            Some(_) => body.translation() + eye.up() * 1.25,
+            None => body.transform_point(Vec3::Y * NAME_HEIGHT),
+        };
         let ahead = eye.forward().dot(head - eye.translation()) > 0.0;
         let near = head.distance(eye.translation()) < graphics.names();
         match camera.world_to_viewport(eye, head) {
