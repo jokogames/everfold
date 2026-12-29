@@ -561,7 +561,7 @@ fn show(
                 None => t("Suit", "Combinaison"),
             };
             let deep = descent.depth.max(0.0);
-            let line = if below {
+            let line = if below && !cracks {
                 format!("{what}  ·  -{deep:.0} m")
             } else {
                 what.to_string()
@@ -584,7 +584,7 @@ fn show(
     let blow = hit.map_or(0.0, |(_, at)| (1.0 - (now - at) / 1.6) as f32 * 0.6);
     let beat = 0.75 + 0.25 * (now * 4.0).sin() as f32;
     let fails = if on {
-        ((0.45 - shown) / 0.45).max(0.0) * 0.6 * beat
+        ((0.45 - shown) / 0.45).max(0.0) * 0.45 * beat
     } else {
         0.0
     };
@@ -598,7 +598,7 @@ fn show(
                 RadialGradientShape::FarthestCorner,
                 vec![
                     ColorStop::percent(clear, 0.0),
-                    ColorStop::percent(clear, 45.0),
+                    ColorStop::percent(clear, 58.0),
                     ColorStop::percent(tint.with_alpha(deep), 100.0),
                 ],
             ));

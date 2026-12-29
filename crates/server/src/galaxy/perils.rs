@@ -459,6 +459,47 @@ mod tests {
         here.place = Some(place);
     }
 
+    /// Puts a player of a save, on foot on a world, in a hollow deep under the ground beside a pocket
+    /// of gas, for the captures: `SAVE=<folder> WHO=<name>` (its galaxy is `essai`).
+    #[test]
+    #[ignore = "changes a save, for the captures"]
+    fn a_hollow_to_try() {
+        let var = |name| std::env::var(name).unwrap();
+        let mut galaxy = Galaxy::load_or_create(var("SAVE").as_ref(), "essai", 1234).unwrap();
+        let place = galaxy.players[&var("WHO")].place.unwrap();
+        let first = Plot::of(place.frame).unwrap();
+        let (_, _, terrain) = galaxy.nav.body(first.body).unwrap();
+        let makeup = minerals::makeup(&galaxy.nav, first.body).unwrap();
+        let (plot, at, wide) = first
+            .around()
+            .find_map(|plot| {
+                let rock = Rock::new(&terrain, &makeup, plot);
+                let deep = |k: i32| rock.pockets_near([0.0, f64::from(k) * -4.0, 0.0], 4.0);
+                let (at, _, wide) = (10..13).flat_map(deep).find(|p| p.0[0] < 0.0)?;
+                Some((plot, at, wide))
+            })
+            .unwrap();
+        let strokes = galaxy.mining.warm(plot, &terrain, &makeup);
+        assert!(galaxy.mining.warm[strokes].rock.plot == plot);
+        for k in 0..9 {
+            let off = [f64::from(k % 3) - 1.0, f64::from(k / 3) * 0.9, 0.0];
+            let from = orbit::add(at, [wide + 3.3, -0.4, 0.0]);
+            let stroke = Stroke::new(orbit::add(from, off), Tool::Ship).unwrap();
+            galaxy.mining.falls(plot, stroke);
+        }
+        let site = Site::new(terrain, place.frame);
+        let feet = orbit::add(at, [wide + 3.3, -1.4, 0.0]).map(|v| v as f32);
+        let (position, turn) = site.point_of(plot.frame(), feet).unwrap();
+        println!("{plot:?}: gas at {at:?}, {wide} wide; standing at {position:?}");
+        let record = galaxy.players.get_mut(&var("WHO")).unwrap();
+        record.place = Some(Place {
+            position,
+            heading: turn + std::f32::consts::FRAC_PI_2,
+            ..place
+        });
+        galaxy.save().unwrap();
+    }
+
     /// So many seconds go by for them, there.
     fn wait(galaxy: &mut Galaxy, presence: u64, seconds: f64) -> Vec<ServerMessage> {
         let mut told = Vec::new();

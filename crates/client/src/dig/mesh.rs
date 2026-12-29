@@ -138,9 +138,10 @@ impl Skin {
         }
         let mut found: Vec<Piece> = Vec::new();
         for (at, felt) in balls {
-            for k in 0..8 {
-                let sign = |bit: i32| if k & bit == 0 { -felt } else { felt };
-                let p = rock.locate(orbit::add(at, [sign(1), sign(2), sign(4)]));
+            // (Pieces are narrower than such a ball far from the middle of a face.)
+            for k in 0..27 {
+                let off = [k % 3, k / 3 % 3, k / 9].map(|k| f64::from(k - 1) * felt);
+                let p = rock.locate(orbit::add(at, off));
                 if let Some([a, b]) = self.patch(p.column) {
                     let piece = [a, b, (p.height / LAYER).floor() as i32];
                     if !found.contains(&piece) {

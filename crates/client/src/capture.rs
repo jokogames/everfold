@@ -240,7 +240,7 @@ impl Plugin for CapturePlugin {
     }
 }
 
-/// `dig:<pick|laser|look|tunnel|down>[:<seconds>]`: by the nearest lode (a named player already on its world),
+/// `dig:<pick|laser|look|tunnel|down|here>[:<seconds>]`: by the nearest lode (a named player already on its world),
 /// digging into it for so long, the hole then looked at; or its mound only seen. `tunnel` walks on
 /// into what it digs, `down` digs at its own feet: where one stands is printed.
 #[allow(clippy::too_many_arguments)]
@@ -278,6 +278,12 @@ fn dig(
             else {
                 return;
             };
+            if what == "here" {
+                kit.tool = Some(Tool::Pick);
+                *began = now + 3.0;
+                wanted.step = 1;
+                return;
+            }
             let off = if what == "look" { 6.5 } else { 1.2 };
             let stand = middle + Vec3::Z * (lode.wide as f32 + off);
             at.translation = stand.with_y(site.height(stand.x, stand.z));
@@ -308,6 +314,12 @@ fn dig(
             }
             kit.alone = what != "look";
             let round = t * 2.3;
+            if what == "here" {
+                // Straight on, then overhead.
+                rig.pitch = if t < 14.0 { -0.05 } else { 0.95 };
+                rig.pitch += (round * 0.73).cos() * 0.12;
+                return;
+            }
             rig.yaw = round.sin() * 0.3;
             rig.pitch = -0.3 + (round * 0.73).cos() * 0.32;
             match what {

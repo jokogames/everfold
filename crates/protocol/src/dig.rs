@@ -434,13 +434,24 @@ impl Rock {
         if rng.next_u64() % 100 >= POCKETS {
             return None;
         }
-        let wide = rng.range64(0.8, 1.6);
+        let wide = rng.range64(0.9, 1.65);
         let room = POCKET_CELL / 2.0 - 0.3 - wide;
         let mut off = || rng.range64(-room, room);
         let columns = POCKET_COLUMNS as f64;
         let across = [cell[0], cell[1]].map(|k| (k as f64 + 0.5 + off() / POCKET_CELL) * columns);
         let height = (cell[2] as f64 + 0.5) * POCKET_CELL + off();
-        Some((self.point(across, height).at, height, wide))
+        let at = self.point(across, height).at;
+        // (Columns are narrower and askew away from the middle of a face: it keeps within its own.)
+        let side = |k: usize| {
+            let mut to = across;
+            to[k] += 1.0;
+            orbit::sub(self.point(to, height).at, at)
+        };
+        let (a, b) = (side(0), side(1));
+        let (long, wider) = (orbit::length(a), orbit::length(b));
+        let area = (long * wider).powi(2) - orbit::dot(a, b).powi(2);
+        let fits = area.max(0.0).sqrt() / long.max(wider) / BLOCK;
+        Some((at, height, wide * fits.min(1.0)))
     }
 
     /// How far a point is from the pocket of gas about it (below zero, in it), if there is one:
