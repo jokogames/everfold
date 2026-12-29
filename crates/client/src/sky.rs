@@ -26,6 +26,9 @@ use crate::Screen;
 const STARS_RADIUS: f64 = 2.0e14;
 /// The glow lies just behind the stars.
 const GLOW_RADIUS: f32 = 2.2e14;
+/// For what is seen through to be drawn from the farthest on, how much farther than anything else the
+/// stars and galaxies are: they are round the camera, at no distance from it as Bevy counts.
+const BEHIND_ALL: f32 = -1.0e17;
 pub const FAR_PLANE: f32 = 1.0e16;
 /// Clusters of the view in the browser. WebGL2 holds at most 16 384 light indices over all of
 /// them; past that the rest go dark, in tiles and changing from frame to frame. Few clusters keep
@@ -52,6 +55,7 @@ impl Plugin for SkyPlugin {
             .init_resource::<SkySeen>()
             .init_resource::<SkyStars>()
             .init_resource::<SkyGlow>()
+            .insert_resource(Eye(1.0))
             .init_resource::<FarGalaxies>()
             .add_systems(Startup, (spawn_camera, spawn_glow))
             .add_systems(
@@ -63,7 +67,8 @@ impl Plugin for SkyPlugin {
                 Update,
                 sky_light.run_if(
                     resource_changed::<crate::graphics::Graphics>
-                        .or_else(resource_changed::<crate::relativity::Rush>),
+                        .or_else(resource_changed::<crate::relativity::Rush>)
+                        .or_else(resource_changed::<Eye>),
                 ),
             )
             .add_systems(
@@ -139,6 +144,10 @@ impl Material for StarsMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
+    }
+
+    fn depth_bias(&self) -> f32 {
+        BEHIND_ALL
     }
 
     fn enable_prepass() -> bool {
@@ -330,6 +339,10 @@ fn in_rows(
     })
 }
 
+/// How much of the sky's light the eye lets through where one is ([`afar::eye`]).
+#[derive(Resource, PartialEq)]
+struct Eye(f32);
+
 /// The map drawn now, and the one being made.
 #[derive(Resource, Default)]
 struct SkyGlow {
@@ -373,7 +386,7 @@ fn spawn_glow(
         Mesh3d(meshes.add(sphere)),
         MeshMaterial3d(materials.add(GlowMaterial {
             map: images.add(dark.image()),
-            light: Vec4::splat(GLOW * graphics.sky()),
+            light: Vec4::new(GLOW * graphics.sky(), 0.0, 0.0, 0.0),
             rush: Vec4::ZERO,
             axes: map_axes([0.0; 3]),
         })),
@@ -389,6 +402,7 @@ fn look_around(
     cosmos: Res<crate::space::Cosmos>,
     graphics: Res<crate::graphics::Graphics>,
     mut sky: ResMut<SkyGlow>,
+    mut pupil: ResMut<Eye>,
     glows: Query<&MeshMaterial3d<GlowMaterial>, With<Glow>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GlowMaterial>>,
@@ -402,6 +416,7 @@ fn look_around(
         return;
     }
     let mut whole = true;
+    let mut eye = 1.0;
     let map = if near {
         sky.making = None;
         let mut map = GlowMap::shipped();
@@ -431,6 +446,13 @@ fn look_around(
         if making.light.len() < width * height {
             return;
         }
+        eye = afar::eye(afar::mean(viewer, &making.light, width));
+        for c in &mut making.light {
+            *c = c.map(|c| c * eye);
+            if afar::by_latitude(viewer) {
+                afar::soften(c);
+            }
+        }
         let map = GlowMap::from_light(&making.light, width);
         whole = width == OWN_MAP.0;
         sky.making = (!whole).then(|| Making::start(viewer, OWN_MAP.0));
@@ -439,10 +461,12 @@ fn look_around(
     if whole {
         sky.of = Some((viewer, detail));
     }
+    pupil.set_if_neq(Eye(eye));
     for glow in &glows {
         if let Some(mut material) = materials.get_mut(&glow.0) {
             material.map = images.add(map.clone().image());
             material.axes = map_axes(viewer);
+            material.light.y = f32::from(afar::by_latitude(viewer));
         }
     }
     if whole {
@@ -458,6 +482,7 @@ struct FaintStars;
 fn draw_faint(
     mut commands: Commands,
     graphics: Res<crate::graphics::Graphics>,
+    eye: Res<Eye>,
     mut sky: ResMut<SkyGlow>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StarsMaterial>>,
@@ -476,8 +501,19 @@ fn draw_faint(
     // (Placed along the Milky Way's axes: turned to those of the galaxy one is in.)
     let turn = map_axes(viewer).transpose() * map_axes([0.0; 3]);
     let turn = Mat3::from_mat4(turn).as_dmat3();
+    let by_latitude = afar::by_latitude(viewer);
+    let seen = |u: f64, v: f64| {
+        if !by_latitude {
+            return map.light(u, v);
+        }
+        let up = milkyway::map_direction(u, v)[2].clamp(-1.0, 1.0);
+        map.light(
+            u,
+            afar::latitude_row(up.asin() / std::f64::consts::FRAC_PI_2),
+        )
+    };
     let mut squares = Squares::default();
-    for star in milkyway::faint_stars(count, FAINTEST as f32, |u, v| map.light(u, v)) {
+    for star in milkyway::faint_stars(count, FAINTEST as f32, seen) {
         let color = stars::bv_color(f64::from(star.bv));
         squares.add(
             turn * DVec3::from_array(star.direction),
@@ -490,7 +526,7 @@ fn draw_faint(
         FaintStars,
         Mesh3d(meshes.add(squares.mesh())),
         MeshMaterial3d(materials.add(StarsMaterial {
-            light: Vec4::new(graphics.sky(), PIXEL_MAGNITUDE, 0.0, 0.0),
+            light: Vec4::new(graphics.sky() * eye.0, PIXEL_MAGNITUDE, 0.0, 0.0),
             rush: Vec4::ZERO,
         })),
         NoFrustumCulling,
@@ -522,6 +558,10 @@ impl Material for GalaxyMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Add
+    }
+
+    fn depth_bias(&self) -> f32 {
+        BEHIND_ALL
     }
 
     fn enable_prepass() -> bool {
@@ -559,6 +599,7 @@ fn draw_galaxies(
     mut commands: Commands,
     cosmos: Res<crate::space::Cosmos>,
     graphics: Res<crate::graphics::Graphics>,
+    eye: Res<Eye>,
     mut far: ResMut<FarGalaxies>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut images: ResMut<Assets<Image>>,
@@ -622,7 +663,7 @@ fn draw_galaxies(
         Mesh3d(meshes.add(square)),
         MeshMaterial3d(materials.add(GalaxyMaterial {
             picture: images.add(picture),
-            light: Vec4::splat(GLOW * graphics.sky()),
+            light: Vec4::splat(GLOW * graphics.sky() * eye.0),
             rush: Vec4::ZERO,
         })),
         NoFrustumCulling,
@@ -717,6 +758,7 @@ fn draw_stars(
     mut seen: ResMut<SkySeen>,
     mut pickable: ResMut<SkyStars>,
     graphics: Res<crate::graphics::Graphics>,
+    eye: Res<Eye>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StarsMaterial>>,
     old: Query<Entity, With<CataloguedStars>>,
@@ -768,7 +810,7 @@ fn draw_stars(
         CataloguedStars,
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(materials.add(StarsMaterial {
-            light: Vec4::new(graphics.sky(), PIXEL_MAGNITUDE, 0.0, 0.0),
+            light: Vec4::new(graphics.sky() * eye.0, PIXEL_MAGNITUDE, 0.0, 0.0),
             rush: Vec4::ZERO,
         })),
         NoFrustumCulling,
@@ -813,28 +855,30 @@ fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Me
 fn sky_light(
     graphics: Res<crate::graphics::Graphics>,
     rush: Res<crate::relativity::Rush>,
+    eye: Res<Eye>,
     mut stars: ResMut<Assets<StarsMaterial>>,
     mut glow: ResMut<Assets<GlowMaterial>>,
     mut galaxies: ResMut<Assets<GalaxyMaterial>>,
 ) {
+    // (The map already holds what the eye does to it.)
     let all: Vec<_> = galaxies.ids().collect();
     for id in all {
         if let Some(mut material) = galaxies.get_mut(id) {
-            material.light = Vec4::splat(GLOW * graphics.sky());
+            material.light = Vec4::splat(GLOW * graphics.sky() * eye.0);
             material.rush = rush.uniform();
         }
     }
     let all: Vec<_> = stars.ids().collect();
     for id in all {
         if let Some(mut material) = stars.get_mut(id) {
-            material.light.x = graphics.sky();
+            material.light.x = graphics.sky() * eye.0;
             material.rush = rush.uniform();
         }
     }
     let all: Vec<_> = glow.ids().collect();
     for id in all {
         if let Some(mut material) = glow.get_mut(id) {
-            material.light = Vec4::splat(GLOW * graphics.sky());
+            material.light.x = GLOW * graphics.sky();
             material.rush = rush.uniform();
         }
     }

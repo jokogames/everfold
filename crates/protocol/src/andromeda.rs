@@ -26,7 +26,8 @@ pub const LANDFALLS: [(&str, &str, Option<[f64; 3]>); 4] = [
     (
         "Andromeda, the ring of young stars",
         "Andromède, l'anneau des jeunes étoiles",
-        Some([33_600.0, 3_000.0, 20.0]),
+        // (Over most of its dust: from within it, nothing shows of the galaxy.)
+        Some([33_600.0, 3_000.0, 600.0]),
     ),
     (
         "Andromeda, the edge of the bulge",

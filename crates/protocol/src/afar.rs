@@ -48,6 +48,69 @@ pub fn sky_axes(viewer: [f64; 3]) -> [[f64; 3]; 3] {
         .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
 }
 
+/// Whether the rows of the map seen from there are crowded by latitude ([`latitude_row`]). (Those of
+/// the Milky Way are by its sine, which leaves few of them near the poles: from its disc there is
+/// little to see there, from above the disc of another galaxy, all of it.)
+pub fn by_latitude(viewer: [f64; 3]) -> bool {
+    host(viewer).is_some_and(|(galaxy, _)| galaxy != Galaxy::MilkyWay)
+}
+
+/// The latitude, a quarter turn at 1, at so much of the way down such a map.
+fn latitude(v: f64) -> f64 {
+    let t = 1.0 - 2.0 * v;
+    milkyway::MAP_CROWD * t / (1.0 + milkyway::MAP_CROWD - t.abs())
+}
+
+/// How far down such a map a latitude is, a quarter turn at 1: the other way round.
+pub fn latitude_row(latitude: f64) -> f64 {
+    let crowd = milkyway::MAP_CROWD;
+    0.5 - 0.5 * latitude * (1.0 + crowd) / (latitude.abs() + crowd)
+}
+
+/// How bright a sky is on the whole: the mean over the sphere of a map seen from `viewer`.
+pub fn mean(viewer: [f64; 3], light: &[[f32; 3]], width: usize) -> f32 {
+    let height = light.len() / width;
+    let up = |j: usize| {
+        let v = j as f64 / height as f64;
+        if by_latitude(viewer) {
+            (latitude(v) * std::f64::consts::FRAC_PI_2).sin()
+        } else {
+            milkyway::map_direction(0.5, v)[2]
+        }
+    };
+    let sum: f64 = light
+        .chunks(width)
+        .enumerate()
+        .map(|(j, row)| {
+            let green: f64 = row.iter().map(|c| f64::from(c[1])).sum();
+            green / width as f64 * (up(j) - up(j + 1)) * 0.5
+        })
+        .sum();
+    sum as f32
+}
+
+/// The mean light of a sky an eye is at ease with; that of the Sun's is a third of it.
+const EASE: f32 = 0.12;
+
+/// The brightest a map is drawn, its shades kept to the end: a galaxy's middle is a hundred times
+/// as bright as the rest, and would be a flat white disc.
+pub fn soften(light: &mut [f32; 3]) {
+    const KNEE: f32 = 0.45;
+    const ROOM: f32 = 1.1;
+    let most = light[0].max(light[1]).max(light[2]);
+    if most > KNEE {
+        let over = most - KNEE;
+        let soft = KNEE + ROOM * over / (over + 2.5 * ROOM);
+        *light = light.map(|c| c * soft.min(most) / most);
+    }
+}
+
+/// How much of the light an eye used to the place lets through: all of it but where the whole sky
+/// shines, as in the middle of a galaxy, for its shape to be seen there too.
+pub fn eye(mean: f32) -> f32 {
+    (EASE / mean.max(EASE)).powf(0.85)
+}
+
 /// [`milkyway::sky_map`], from any galaxy, along its own axes ([`sky_axes`]).
 pub fn sky_map(viewer: [f64; 3], width: usize, height: usize) -> Vec<[f32; 3]> {
     let mut map = Vec::with_capacity(width * height);
@@ -68,13 +131,16 @@ pub fn sky_row(viewer: [f64; 3], width: usize, height: usize, row: usize, map: &
         None => return map.extend(std::iter::repeat_n([0.0; 3], width)),
     };
     let start = shape.within(viewer);
-    let v = (row as f64 + 0.5) / height as f64;
-    let fine = std::f64::consts::TAU / width as f64;
+    // (No finer than its rows, for clouds not to be drawn out into streaks.)
+    let quarter = |v: f64| latitude(v) * std::f64::consts::FRAC_PI_2;
+    let fine = quarter(row as f64 / height as f64) - quarter((row as f64 + 1.0) / height as f64);
+    let (up, flat) = quarter((row as f64 + 0.5) / height as f64).sin_cos();
     for i in 0..width {
         let u = (i as f64 + 0.5) / width as f64;
+        let (y, x) = ((u - 0.5) * std::f64::consts::TAU).sin_cos();
         let light = milkyway::look(
             start,
-            milkyway::map_direction(u, v),
+            [flat * x, flat * y, up],
             fine,
             &[],
             |p| emission(galaxy, shape, p),
@@ -234,6 +300,37 @@ mod tests {
         // Along its long way there is more to see than across it.
         assert!(light(24, 16) > 3.0 * light(16, 24), "{:?}", light(24, 16));
         assert!(light(24, 16) > 0.0 && middle < 40.0, "{middle}");
+    }
+
+    #[test]
+    fn a_latitude_is_found_again_on_the_map() {
+        for v in [0.0, 0.1, 0.4, 0.5, 0.8, 1.0] {
+            assert!((latitude_row(latitude(v)) - v).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn bright_places_keep_their_shades() {
+        let soft = |x: f32| {
+            let mut c = [x, x * 0.8, x * 0.5];
+            soften(&mut c);
+            assert!((c[1] / c[0] - 0.8).abs() < 1e-5);
+            c[0]
+        };
+        assert_eq!(soft(0.3), 0.3);
+        assert!(soft(1.0) < soft(3.0) && soft(3.0) < soft(30.0) && soft(300.0) < 1.6);
+    }
+
+    /// An eye is at ease under the Sun's sky, and dazzled in the middle of Andromeda.
+    #[test]
+    fn the_middle_of_a_galaxy_dazzles() {
+        let shape = Galaxy::Andromeda.shape().unwrap();
+        let sky = |viewer| mean(viewer, &sky_map(viewer, 64, 32), 64);
+        let ring = shape.out([36_000.0, 0.0, 0.0]);
+        let (sun, ring, middle) = (sky([0.0; 3]), sky(ring), sky(shape.centre));
+        println!("mean light: Sun {sun}, ring {ring}, middle {middle}");
+        assert!(eye(sun) == 1.0 && eye(ring) == 1.0, "{sun} {ring}");
+        assert!(eye(middle) < 0.5 && eye(middle) * middle > EASE, "{middle}");
     }
 
     #[test]

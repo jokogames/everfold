@@ -1085,7 +1085,8 @@ fn platform(
 /// `views:<file>`: from one view to the next, as the file says, a line each: a name, `walk`,
 /// `fly` (the Compas) or `ghost:<beacon>` (a spectator, from that beacon, by its number or its
 /// English name, `_` for a space; `ghost:town`, from the middle of the party city), x, y, z, yaw,
-/// pitch, and how long to wait before its picture, seconds. `mode:<0 to 2>` asks for that mode, its
+/// pitch, and how long to wait before its picture, seconds. (`gaze:<beacon>` is the same, but looks
+/// along x, y, z whatever turns there, its yaw and pitch meaning nothing.) `mode:<0 to 2>` asks for that mode, its
 /// numbers but the last meaning nothing.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn views(
@@ -1102,6 +1103,7 @@ pub fn views(
     ),
     connection: Option<Res<crate::net::Connection>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    camera: Query<&GlobalTransform, With<crate::sky::MainCamera>>,
     mut frames: Local<u32>,
     mut at: Local<(usize, f64, bool)>,
     mut list: Local<Option<Vec<(String, String, [f32; 6])>>>,
@@ -1139,6 +1141,17 @@ pub fn views(
         }
         return;
     };
+    if at.2
+        && how.starts_with("gaze:")
+        && let Ok(camera) = camera.single()
+    {
+        // What the view hangs in may turn: found from how the camera was last.
+        let look = rig.tilt * Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch);
+        let hangs = camera.rotation() * look.inverse();
+        let way = hangs.inverse() * Vec3::new(*x, *y, *z).normalize_or(Vec3::X);
+        rig.tilt = Quat::IDENTITY;
+        (rig.yaw, rig.pitch) = ((-way.x).atan2(-way.z), way.y.asin());
+    }
     // Another way of playing asked for, and nothing else.
     if let Some(mode) = how.strip_prefix("mode:")
         && !at.2
@@ -1157,7 +1170,8 @@ pub fn views(
         if compas.active {
             compas.active = false;
         }
-        if let Some(host) = how.strip_prefix("ghost:") {
+        let host = how.strip_prefix("ghost:");
+        if let Some(host) = host.or_else(|| how.strip_prefix("gaze:")) {
             let named = host.replace('_', " ");
             let id = host.parse().ok().or_else(|| {
                 let at = cosmos.nav.beacons.iter().position(|b| b.en == named);
