@@ -2141,7 +2141,13 @@ mod tests {
         .unwrap();
         let galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
         assert_eq!(galaxy.player_count(), 0);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // (Beside it, only the server's properties.)
+        let kept: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != crate::properties::FILE)
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
         std::fs::remove_dir_all(dir).ok();
     }
 

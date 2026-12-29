@@ -8,7 +8,9 @@
 //! - `sky`: the view tilted up, at the night sky over the deck.
 //! - `journal`: the journal open; `places`: the navigation open, on foot.
 //! - `build`: build mode, the Compas over the promenade, a small column of gold set before it.
-//! - `logic`: the same, before a row of logic voxels linked together and a door, its activator
+//! - `small`: build mode at the finest, before two globes of the same size: in cells, and in voxels
+//!   four times smaller.
+//! - `logic`: build mode, before a row of logic voxels linked together and a door, its activator
 //!   turned on (all taken away again on the server just before the picture).
 //!   `logic-near`: close by, a second row over it left unlinked, the lasers firing up.
 //! - `laser`: a ship in the hangar before a pulling laser (`laser-push`: a pushing one); how far
