@@ -59,13 +59,19 @@ fn veil(at: vec3<f32>, fine: bool) -> f32 {
     n += noise(q * 2.3 + 7.0) * 0.28;
     n += select(0.07, noise(q * 5.1 + 3.0) * 0.14, fine);
     if (fine && gas.lit.a > 0.5) {
-        // Finer than what is taken: wisps, for the eye only.
-        n += (noise(q * 13.0 + 5.0) - 0.5) * 0.06 + (noise(q * 31.0 + 9.0) - 0.5) * 0.03;
+        // Finer than what is taken: threads and shreds, for the eye only.
+        let thread = 1.0 - abs(noise(q * 9.0 + vec3(5.0 + bend * 2.0)) * 2.0 - 1.0);
+        n += (thread * thread - 0.42) * 0.13;
+        n += (noise(q * 19.0 + 5.0) - 0.5) * 0.06 + (noise(q * 41.0 + 9.0) - 0.5) * 0.035;
     }
     return smoothstep(0.5, 0.78, n) * clear;
 }
 
-fn globule(at: vec3<f32>) -> f32 {
+fn globule(place: vec3<f32>) -> f32 {
+    // (Their edges are torn, for the eye only: what is taken is a plain ball.)
+    let q = place * 0.0011;
+    let torn = vec3(noise(q + 3.0), noise(q + 17.0), noise(q + 41.0)) - 0.5;
+    let at = place + torn * 1100.0 + (noise(place * 0.0045) - 0.5) * 260.0;
     var most = 0.0;
     for (var k = 0; k < 5; k++) {
         let g = gas.globules[k];
@@ -113,8 +119,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         // How much of the star's light comes here, by what stands toward it.
         let shade = exp(-2.6 * (veil(at + gas.star.xyz * gas.seed.w * 0.16, false)) - 3.0 * globule(at + gas.star.xyz * 700.0));
-        let own = mix(gas.thin.rgb, gas.thick.rgb, smoothstep(0.15, 0.85, v)) * v * (1.0 - g * 0.9)
-            + gas.lit.rgb * (v * 0.6 + g * 0.35) * forward * shade;
+        // Thin parts shine by what lights them; the thick ones are dark within, lit on their edges.
+        let deep = smoothstep(0.55, 1.0, v);
+        let own = mix(gas.thin.rgb, gas.thick.rgb, smoothstep(0.1, 0.6, v)) * v * (1.0 - deep * 0.72) * (0.35 + 0.65 * shade) * (1.0 - g * 0.95)
+            + gas.lit.rgb * (v * 0.6 * (1.0 - deep * 0.5) + g * 0.12) * forward * shade;
         let stopped = 1.0 - exp(-(v * gas.thin.a + g * 9.0) * long_ / gas.seed.w * 3.0);
         light += left * stopped * own / max(v + g, 0.05);
         left *= 1.0 - stopped;

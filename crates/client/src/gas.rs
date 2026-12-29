@@ -13,6 +13,7 @@ use mmo_protocol::gas::{BILLOW, Banks, GLOBULES, REACH, banks};
 use mmo_protocol::nav::Frame;
 use mmo_protocol::nebulae::Glow;
 
+use crate::MainCamera;
 use crate::graphics::Graphics;
 use crate::space::Cosmos;
 use crate::system::Frames;
@@ -24,6 +25,7 @@ impl Plugin for GasPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "gas.wgsl");
         app.add_plugins(MaterialPlugin::<GasMaterial>::default())
+            .insert_resource(Clear(1.0))
             .add_systems(Update, settle.run_if(in_state(Screen::Playing)))
             .add_systems(
                 PostUpdate,
@@ -69,9 +71,14 @@ impl Material for GasMaterial {
     }
 }
 
+/// How much of the star's light comes through the gas to the eye, from 0 to 1: behind a bank, the
+/// visor has nothing to darken for.
+#[derive(Resource)]
+pub struct Clear(pub f32);
+
 /// The gas drawn now: of which system.
 #[derive(Component)]
-struct Gas(usize);
+struct Gas(usize, Banks);
 
 /// The light of a nebula's thin parts and thick ones, how much it stops, and what its dust sends
 /// back of the star's light.
@@ -79,9 +86,9 @@ fn light(glow: Glow) -> (Vec4, Vec3, Vec3) {
     match glow {
         // Oxygen shines teal where the gas is thin and hot, hydrogen red in the rest.
         Glow::Lit => (
-            Vec4::new(0.07, 0.17, 0.2, 2.2),
-            Vec3::new(0.62, 0.13, 0.16),
-            Vec3::new(0.4, 0.34, 0.34),
+            Vec4::new(0.05, 0.13, 0.16, 2.2),
+            Vec3::new(0.52, 0.075, 0.1),
+            Vec3::new(0.3, 0.2, 0.18),
         ),
         Glow::Mirror => (
             Vec4::new(0.03, 0.07, 0.17, 1.8),
@@ -156,7 +163,7 @@ fn settle(
         .expect("an indexed triangle list");
     commands.spawn((
         InGame,
-        Gas(system),
+        Gas(system, banks),
         Mesh3d(meshes.add(sphere)),
         MeshMaterial3d(materials.add(GasMaterial {
             gas: uniform(&banks, star),
@@ -172,12 +179,20 @@ fn settle(
 /// Each frame, the shader is told where the gas is in the scene, and how finely to draw it.
 fn follow(
     graphics: Res<Graphics>,
-    gas: Query<(&GlobalTransform, &MeshMaterial3d<GasMaterial>), With<Gas>>,
+    gas: Query<(&Gas, &GlobalTransform, &MeshMaterial3d<GasMaterial>)>,
+    eye: Query<&GlobalTransform, With<MainCamera>>,
     mut materials: ResMut<Assets<GasMaterial>>,
+    mut clear: ResMut<Clear>,
 ) {
     let (steps, fine) = graphics.gas_steps();
-    for (at, material) in &gas {
+    clear.0 = 1.0;
+    for (gas, at, material) in &gas {
         if let Some(mut material) = materials.get_mut(&material.0) {
+            if let Ok(eye) = eye.single() {
+                let from = at.affine().inverse().transform_point3(eye.translation());
+                let way = material.gas.star.truncate();
+                clear.0 = passing(&gas.1, from, way, material.gas.thin.w);
+            }
             material.gas.into = Mat4::from(at.affine().inverse());
             material.gas.thick.w = steps as f32;
             material.gas.lit.w = f32::from(u8::from(fine));
@@ -185,9 +200,38 @@ fn follow(
     }
 }
 
+/// How much light comes through the gas along a way, as the shader sums it.
+fn passing(banks: &Banks, from: Vec3, way: Vec3, stops: f32) -> f32 {
+    const STEPS: u16 = 32;
+    let along = from.dot(way);
+    let inside = along * along - from.length_squared() + REACH * REACH;
+    if inside <= 0.0 {
+        return 1.0;
+    }
+    let (first, last) = ((-along - inside.sqrt()).max(0.0), inside.sqrt() - along);
+    let step = (last - first).max(0.0) / f32::from(STEPS);
+    let depth: f32 = (0..STEPS)
+        .map(|k| {
+            let at = (from + way * (first + step * (f32::from(k) + 0.5))).to_array();
+            (banks.veil(at) * stops + banks.globule(at) * 9.0) * step / BILLOW * 3.0
+        })
+        .sum();
+    (-depth).exp()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_globule_hides_the_star() {
+        let banks = Banks::of(0);
+        let (at, radius) = banks.globules[0];
+        let at = Vec3::from_array(at);
+        let way = at.normalize();
+        assert!(passing(&banks, at - way * radius, way, 2.0) < 0.01);
+        assert_eq!(passing(&banks, way * REACH * 1.5, way, 2.0), 1.0);
+    }
 
     #[test]
     fn the_shader_is_the_protocols_gas() {
