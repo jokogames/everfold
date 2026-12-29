@@ -648,7 +648,8 @@ fn capture(
 }
 
 /// Out of the ship and back, a picture at each step: `suit` just out of the hangar, `suit-saturn`
-/// over its rings.
+/// over its rings. With `MMO_PILOT` set, the autopilot brings the player back: off to Saturn, asked
+/// for while afloat.
 #[allow(clippy::too_many_arguments)]
 fn spacewalk(
     mut commands: Commands,
@@ -659,6 +660,7 @@ fn spacewalk(
     mut rig: ResMut<crate::player::CameraRig>,
     mut suit: ResMut<crate::suit::Suit>,
     mut helm: Option<ResMut<crate::ship::Helm>>,
+    (cosmos, mut travel): (Res<crate::space::Cosmos>, ResMut<crate::travel::Autopilot>),
     players: Query<&Transform, With<Player>>,
     // Since when it lasts, and how many of its steps are done.
     mut walk: Local<(f64, usize)>,
@@ -722,6 +724,13 @@ fn spacewalk(
             "OUT" => rig.distance = 3.4,
             "PUSH" => keys.press(KeyCode::KeyS),
             "REST" => keys.release(KeyCode::KeyS),
+            "BACK" if std::env::var("MMO_PILOT").is_ok() => {
+                let named = |b: &mmo_protocol::nav::Beacon| b.name(false) == "Saturn";
+                if let Some(to) = cosmos.nav.beacons.iter().position(named) {
+                    let from = mmo_protocol::nav::Frame::Station;
+                    travel.engage_on_foot(&cosmos, to as u32, from, now);
+                }
+            }
             "BACK" => {
                 keys.release(KeyCode::KeyE);
                 keys.press(KeyCode::KeyE);
@@ -735,8 +744,13 @@ fn spacewalk(
             }
         }
     } else if helm.ship.is_some() || t > 60.0 {
+        // (With the autopilot, a while longer: it must fly on.)
+        if travel.engaged() && t < 40.0 {
+            return;
+        }
         let aboard = helm.ship.is_some();
         println!("suit: aboard again: {aboard}, after {:.1} s", t - 15.5);
+        println!("suit: autopilot: {:?}", travel.doing());
         scenario.step = 9;
     }
 }
