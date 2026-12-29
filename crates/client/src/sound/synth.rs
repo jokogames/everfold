@@ -266,6 +266,26 @@ pub fn step_ground(seed: u32) -> Clip {
     tape.done(0.42)
 }
 
+/// A pick on rock: the ring of its steel, and the rock that gives.
+pub fn strike(seed: u32) -> Clip {
+    let mut tape = Tape::new(0.42);
+    let pitch = 1.0 + seed as f32 * 0.07;
+    tape.noise(80 + seed, 0.7, true, |t| {
+        let falls = struck((t - 0.07).max(0.0), 0.03, 17.0);
+        (1_500.0 * pitch, struck(t, 0.001, 42.0) + falls * 0.35)
+    });
+    for (k, hertz) in [1_870.0, 3_140.0, 4_730.0].into_iter().enumerate() {
+        let quiet = 0.2 / (1.0 + k as f32);
+        tape.add(0.0, 0.4, k as f32 * 0.2 - 0.2, |t| {
+            sine(hertz * pitch, t) * struck(t, 0.001, 15.0 + 9.0 * k as f32) * quiet
+        });
+    }
+    tape.add(0.0, 0.2, 0.0, |t| {
+        sine(96.0 - 60.0 * t, t) * struck(t, 0.002, 24.0) * 0.8
+    });
+    tape.done(0.5)
+}
+
 /// Feet back on the ground after a jump.
 pub fn landing() -> Clip {
     let mut tape = Tape::new(0.4);

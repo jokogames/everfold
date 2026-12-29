@@ -413,7 +413,7 @@ the same instant (planets go at 30 km/s and more): see `space::ride_rails`.
 
 Then (protocol 14, 2026-12-16): relays round the portals (`nav::relays`, 36 of them, 40 km out; the
 autopilot goes round the ring to its face, `Phase::Round`). Bases on worlds (`Found`): a grid kept
-like a ship's, fixed in `Frame::Ground`, ten at most for each player; the ground itself is not dug.
+like a ship's, fixed in `Frame::Ground`, ten at most for each player.
 `lens.rs` and `lens.wgsl`: the Sun's glare, the visor and the tinted panes, over the whole picture.
 `graphics.rs`: every setting in one table (`SPECS`) with its presets, kept by `memory.rs`; read
 them through `Graphics`; `settings.rs` is their panel (O, and the menu). `context.rs`: the right
@@ -463,7 +463,20 @@ and `ghost.rs` (the spectator: a place in 64 bits in a frame of its own; nothing
 Captures: `--show market:<0 or 1>` with a trading post within reach, `views:` lines with
 `ghost:<beacon>` for `--name Observer`.
 
-Then (0.13.1, 2026-12-28): `mmo_protocol::givers`: who gives the quests, where
+Then (protocol 26, 2026-12-28): the ground is dug. `mmo_protocol::minerals`: what each world is
+made of (measured where it was, `WORLDS`), twenty minerals, near, middle and deep; none on the
+Earth and the Moon, which are not dug, no more than a city's ground or the station's own voxels
+(players take off only what players set). `mmo_protocol::dig`: the ground stays blocks until dug; what
+is kept and sent is strokes, balls of rock gone, by plot (one of the finest chunks), in any order and
+at no grain of their own; veins and lodes follow from the seed. The server (`galaxy/mining.rs`) checks
+reach, pace and place, and gives what was in the rock. The client's `dig/`: `mesh.rs` (surface nets
+on a 12.5 cm lattice, piece by piece in the background), `mod.rs` (the plots near, drawn instead of
+the terrain's chunks, `terrain::Covered`; `Digs::ground` and `solid` are what feet and the view
+meet), `tool.rs` (U: pick, hand laser), `ore.wgsl` (the veins' edges, drawn point by point). Capture
+`dig:<pick|laser|look|tunnel|down>[:<seconds>]`, a named player already on that world (`where_to_dig` in
+`dig.rs` prints places).
+
+Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before
 the giver); nothing is done nor paid that was not given, but what one sees counts. `givers.rs` on
@@ -473,7 +486,7 @@ it, finger held on it); any new block, button or gauge that is not obvious shoul
 French and English. Captures: `MMO_TIP=<start of a title>` points at one, `MMO_PRESS` has `IN` and
 `OUT` for the wheel.
 
-Then (protocol 25, 2026-12-28): voxels smaller than a cell. A cell of 25 cm is one voxel until someone
+Then (protocol 27, 2026-12-29): voxels smaller than a cell. A cell of 25 cm is one voxel until someone
 works on it finely, then a tree of eighths (`mmo_protocol::small`: `Node`, `Divided`): the grid has
 `SPLIT` there, and what the server does not know of the station is `KEPT`. On the server
 `galaxy/carving.rs` (`Carve`, `Carved`), on the client `voxel/small.rs` (rays, floors, faces) and

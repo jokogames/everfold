@@ -629,7 +629,7 @@ fn walk(
     mut rig: ResMut<CameraRig>,
     deck: Res<Deck>,
     mut autopilot: ResMut<Autopilot>,
-    underfoot: Res<Underfoot>,
+    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
     mut players: Query<(&mut Player, &mut Transform, &Footing)>,
     mut models: Query<&mut Transform, (With<Model>, Without<Player>)>,
     bodies: Query<&VoxelBody, With<Insides>>,
@@ -691,7 +691,7 @@ fn walk(
     }
     if let Some(site) = site {
         // Never inside the ground.
-        let top = site.height(at.x, at.z);
+        let top = digs.ground(site, at + Vec3::Y * STEP);
         if at.y < top - STEP {
             at.y = top;
         }
@@ -701,7 +701,9 @@ fn walk(
     let hits = |p: Vec3| match site {
         Some(site) => {
             let (lo, hi) = (p.xz() - RADIUS, p.xz() + RADIUS);
-            ground_under(site, lo, hi) > p.y + 0.02 || in_ships(p, &ships)
+            digs.footing(site, lo, hi, p.y + STEP + 0.03) > p.y + 0.02
+                || digs.in_rock(site, p, RADIUS)
+                || in_ships(p, &ships)
         }
         None if open || in_hall => in_ships(p, &ships),
         None => {
@@ -714,7 +716,7 @@ fn walk(
     };
     let floor = |(min, max): (Vec2, Vec2), from: f32, down_to: f32| match site {
         Some(site) => {
-            let ground = ground_under(site, min, max);
+            let ground = digs.footing(site, min, max, from + 0.02);
             on_ships(&ships, (min, max), from, down_to)
                 .chain((down_to..=from + 0.02).contains(&ground).then_some(ground))
                 .reduce(f32::max)
@@ -1008,7 +1010,7 @@ pub fn follow_camera(
     ),
     deck: Res<Deck>,
     stations: Query<&Transform, (With<Station>, Without<MainCamera>, Without<Player>)>,
-    underfoot: Res<Underfoot>,
+    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
     players: Query<(&Transform, &Footing, Option<&ChildOf>, &Player), Without<MainCamera>>,
     ships: Query<
         (&Transform, &Ship, Option<&ChildOf>, &VoxelBody),
@@ -1139,7 +1141,8 @@ pub fn follow_camera(
         // In a room, under its ceiling, above its floor: not inside a wall, a roof, the deck or
         // something standing on it.
         let inside = if let Some(site) = &underfoot.0 {
-            at.y > site.height(at.x, at.z) + 0.3
+            !digs.solid(site, at - Vec3::Y * 0.3)
+                && !digs.solid(site, at)
                 && caves.iter().all(|(body, place)| {
                     let local = place.compute_affine().inverse().transform_point3(at);
                     body.grid.at_point(local) == crate::voxel::AIR

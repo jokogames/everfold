@@ -77,6 +77,10 @@ impl Galaxy {
     /// A player changes a voxel smaller than a cell. In survival an ore opens a cell: what one
     /// then sets in it is free.
     pub fn carve_as(&mut self, name: &str, edit: SmallEdit) -> Carving {
+        // What the station was built of is nobody's to take: only what players set there.
+        if edit.ship.is_none() && edit.voxel == 0 && !self.set_by_someone(&edit) {
+            return Carving::Refused(Vec::new());
+        }
         let empty = self.voxel(edit.ship, edit.at) == 0;
         let ore = if empty {
             self.costs(name, edit.ship, edit.at, edit.voxel)
@@ -96,6 +100,18 @@ impl Galaxy {
             self.borrow(name, edit.at, was);
         }
         self.carve(edit)
+    }
+
+    /// Whether something players set is where a small voxel of the station is to change.
+    fn set_by_someone(&self, edit: &SmallEdit) -> bool {
+        match self.station_small.get(edit.at) {
+            Some(node) if edit.small.is_sane() => {
+                let parts = node.leaves_in(edit.small);
+                parts.iter().any(|(_, voxel)| ![0, KEPT].contains(voxel))
+            }
+            Some(_) => false,
+            None => self.voxel(None, edit.at) != 0,
+        }
     }
 
     fn may_carve(&self, edit: &SmallEdit) -> bool {
@@ -266,7 +282,10 @@ mod tests {
         let mine = [1, 0, 0];
         let one = edit(Some(id), mine, (2, [3, 0, 1]), 7);
         assert_eq!(galaxy.carve_as("Ada", one), Carving::Taken);
-        let deck = edit(None, [4, -1, 4], (2, [0, 3, 0]), 0);
+        let deck = edit(None, [4, -1, 4], (2, [0, 3, 0]), 9);
+        let built = SmallEdit { voxel: 0, ..deck };
+        let no = Carving::Refused(Vec::new());
+        assert_eq!(galaxy.carve_as("Ada", built), no);
         assert_eq!(galaxy.carve_as("Ada", deck), Carving::Taken);
         galaxy.save().unwrap();
         let mut again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
@@ -277,7 +296,7 @@ mod tests {
             let node = galaxy.ships[&id].small.get(mine).unwrap();
             assert_eq!(*node.part(one.small), Node::Full(7));
             let kept = galaxy.station_small.get([4, -1, 4]).unwrap();
-            assert_eq!(*kept.part(deck.small), Node::Full(0));
+            assert_eq!(*kept.part(deck.small), Node::Full(9));
             assert_eq!(kept.at_point([0.9; 3]), KEPT);
         }
         // Taken off again, nothing is left of it; a whole voxel over small ones is whole.

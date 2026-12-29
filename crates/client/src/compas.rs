@@ -14,6 +14,7 @@
 
 use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseScroll;
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use mmo_protocol::small::{Small, SmallEdit};
 use mmo_protocol::{ClientMessage, MAX_BASE_REACH, VoxelEdit};
@@ -48,6 +49,8 @@ pub struct CompasPlugin;
 impl Plugin for CompasPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RemoteEdits>()
+            .init_resource::<Placed>()
+            .add_systems(OnEnter(Screen::Playing), know_placed)
             .add_systems(
                 OnEnter(Screen::Playing),
                 (
@@ -204,6 +207,29 @@ impl From<VoxelEdit> for Remote {
 impl From<SmallEdit> for Remote {
     fn from(edit: SmallEdit) -> Self {
         Remote::Small(edit)
+    }
+}
+
+/// The station's voxels that players set: those alone may be taken off (the server says no to the
+/// others, for the places of the story are everyone's).
+#[derive(Resource, Default)]
+pub struct Placed(HashSet<[i32; 3]>);
+
+impl Placed {
+    fn heard(&mut self, at: [i32; 3], small: Small, voxel: Voxel) {
+        if voxel != AIR {
+            self.0.insert(at);
+        } else if small == Small::WHOLE {
+            self.0.remove(&at);
+        }
+        // (Small ones taken off: there may be others in the cell, and if not, nothing to take.)
+    }
+}
+
+fn know_placed(session: Res<crate::Session>, mut placed: ResMut<Placed>) {
+    placed.0.clear();
+    for edit in &session.welcome.station_edits {
+        placed.heard(edit.at, Small::WHOLE, edit.voxel);
     }
 }
 
@@ -456,7 +482,11 @@ pub fn act(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<crate::player::Mouse>,
     connection: Option<Res<Connection>>,
-    mut compas: ResMut<Compas>,
+    (mut compas, mut placed, mut autopilot): (
+        ResMut<Compas>,
+        ResMut<Placed>,
+        ResMut<crate::travel::Autopilot>,
+    ),
     mut bodies: Bodies,
     (time, underfoot, feet): (Res<Time>, Res<Underfoot>, Query<&Footing, With<Player>>),
     mut was_held: Local<bool>,
@@ -514,7 +544,7 @@ pub fn act(
             Ask::Take(piece) => piece.take(&target.grid),
             Ask::Fill(piece, paint) => piece.fill(&target.grid, paint),
         };
-        let mut back = Vec::new();
+        let (mut back, mut refused) = (Vec::new(), false);
         for (at, small, voxel) in changes {
             if base {
                 if at.abs().max_element() > MAX_BASE_REACH {
@@ -536,6 +566,13 @@ pub fn act(
             if before.iter().all(|(_, v)| *v == voxel) {
                 continue;
             }
+            if ship.is_none() {
+                if voxel == AIR && !placed.0.contains(&at.to_array()) {
+                    refused = true;
+                    continue;
+                }
+                placed.heard(at.to_array(), small, voxel);
+            }
             // (What was in many parts: emptied, then those that were there.)
             if before.len() > 1 {
                 back.push((at, small, AIR));
@@ -549,6 +586,16 @@ pub fn act(
                 target.carve(at, small, voxel);
             }
             send(at, small, voxel, ship);
+        }
+        if refused && back.is_empty() {
+            autopilot.notice = Some((
+                t(
+                    "The station itself cannot be taken apart",
+                    "La station elle-même ne se démonte pas",
+                )
+                .into(),
+                time.elapsed_secs_f64() + 2.5,
+            ));
         }
         if !undoing && !back.is_empty() {
             compas.undo.push((body, ship, back));
@@ -649,6 +696,7 @@ fn new_ship(
 /// Others' changes, as the server passes them on.
 pub fn apply_remote(
     mut remote: ResMut<RemoteEdits>,
+    mut placed: ResMut<Placed>,
     ships: Option<Res<ShipGrid>>,
     mut bodies: Bodies,
 ) {
@@ -660,6 +708,9 @@ pub fn apply_remote(
             Remote::Whole(e) => (e.at, e.voxel, e.ship, Small::WHOLE),
             Remote::Small(e) => (e.at, e.voxel, e.ship, e.small),
         };
+        if of.is_none() {
+            placed.heard(at, small, voxel);
+        }
         let at = IVec3::from_array(at);
         if voxel >= ships.core || !small.is_sane() {
             continue;

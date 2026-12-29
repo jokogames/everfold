@@ -29,6 +29,7 @@ use crate::properties::Properties;
 
 mod carving;
 mod lives;
+mod mining;
 mod platform;
 mod tractor;
 mod trade;
@@ -233,6 +234,9 @@ struct Saved {
     /// The ore taken out of the caves: each cave by its frame, and its cells.
     #[serde(default)]
     gathered: Vec<(Frame, Vec<[i32; 3]>)>,
+    /// The strokes given to the ground of the worlds, by plot.
+    #[serde(default)]
+    dug: Vec<(mmo_protocol::dig::Plot, Vec<mmo_protocol::dig::Stroke>)>,
     /// What is offered at the auctions.
     #[serde(default)]
     lots: Vec<Lot>,
@@ -302,6 +306,8 @@ pub struct Galaxy {
     circuits: BTreeMap<Option<u64>, Circuit>,
     /// The ore taken out of the caves, by cave.
     gathered: HashMap<Frame, BTreeSet<[i32; 3]>>,
+    /// What is dug of the ground of the worlds.
+    mining: mining::Mining,
     /// How fast lasers move the ships nobody flies ([`tractor`]).
     drifts: BTreeMap<u64, laser::V3>,
     /// How fast gyroscopes turn them, about their own axes.
@@ -450,6 +456,7 @@ impl Galaxy {
                             .into_iter()
                             .map(|(cave, cells)| (cave, cells.into_iter().collect()))
                             .collect(),
+                        mining: mining::Mining::load(saved.dug),
                         drifts: BTreeMap::new(),
                         spins: BTreeMap::new(),
                         hulls: HashMap::new(),
@@ -493,6 +500,7 @@ impl Galaxy {
             nav: Nav::new(),
             circuits: BTreeMap::new(),
             gathered: HashMap::new(),
+            mining: mining::Mining::default(),
             drifts: BTreeMap::new(),
             spins: BTreeMap::new(),
             hulls: HashMap::new(),
@@ -1981,6 +1989,7 @@ impl Galaxy {
                 .get(&None)
                 .map(Circuit::latched)
                 .unwrap_or_default(),
+            dug: self.mining.save(),
             gathered: self
                 .gathered
                 .iter()
