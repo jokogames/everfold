@@ -272,7 +272,10 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-28: The smallest voxel is four times smaller (6.25 cm), and the size is easy to change while
   building; the server's file of properties sets how small it may be, with as few limits as can be. To
   come: whole regions, a computer of logic blocks or a galaxy, inside one voxel one places, nested
-  without limit in principle.
+  without limit in principle. Step 2 (2026-12-29, protocol 32): the logic blocks that only work on
+  signals (`Kind::may_be_small`) are set at any size too; a block is named by its `logic::Spot`, a
+  cell or a part of one. Those that act on the world stay whole. Captures `gates`, `gates-or`,
+  `gates-switch`.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
