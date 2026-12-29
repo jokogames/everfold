@@ -47,6 +47,8 @@ pub struct Kit {
     pub tool: Option<Tool>,
     /// The ground here may be dug, and one is on foot.
     pub can: bool,
+    /// The same, or one builds: the depths wear a suit all the same.
+    pub down: bool,
     aim: Option<Aim>,
     /// Digging now.
     pub at_it: bool,
@@ -204,6 +206,7 @@ pub(super) fn start(
         },
         children![
             (
+                Digging,
                 Pickable::IGNORE,
                 Node {
                     ..ui::panel(UiRect::axes(Val::Px(12.0), Val::Px(5.0)))
@@ -253,6 +256,9 @@ const LAMP: f32 = 260_000.0;
 struct Of(Tool);
 #[derive(Component)]
 pub(super) struct Panel;
+/// What of the panel is not for one who builds.
+#[derive(Component)]
+pub(super) struct Digging;
 #[derive(Component)]
 struct Says;
 #[derive(Component)]
@@ -280,11 +286,12 @@ fn choose(
     walkers: Query<&Footing, With<Player>>,
     mut kit: ResMut<Kit>,
 ) {
-    let on_foot = helm.ship.is_none() && !ghost.on && !compas.is_some_and(|c| c.active);
+    let on_foot = helm.ship.is_none() && !ghost.on;
     let here = walkers.single().ok().map(|f| f.frame);
-    let can = on_foot && digs.site().is_some_and(|s| Some(s.frame) == here);
-    if kit.can != can {
-        kit.can = can;
+    let down = on_foot && digs.site().is_some_and(|s| Some(s.frame) == here);
+    let can = down && !compas.is_some_and(|c| c.active);
+    if (kit.can, kit.down) != (can, down) {
+        (kit.can, kit.down) = (can, down);
     }
     if !can {
         if kit.tool.is_some() {
@@ -608,13 +615,21 @@ fn say(
     mouse: Res<Mouse>,
     kit: ResMut<Kit>,
     mut panels: Query<&mut Visibility, With<Panel>>,
+    mut parts: Query<&mut Node, With<Digging>>,
     mut says: Query<&mut Text, (With<Says>, Without<Got>)>,
     mut gots: Query<&mut Text, (With<Got>, Without<Says>)>,
 ) {
     for mut panel in &mut panels {
         // (At a ship's controls, only what its laser got.)
-        let shown = kit.can || !kit.got.is_empty() || !kit.fresh.is_empty();
+        let shown = kit.down || !kit.got.is_empty() || !kit.fresh.is_empty();
         panel.set_if_neq(ui::shown(shown && !mouse.open));
+    }
+    let builds = kit.down && !kit.can;
+    let display = if builds { Display::None } else { Display::Flex };
+    for mut part in &mut parts {
+        if part.display != display {
+            part.display = display;
+        }
     }
     if !kit.can && kit.got.is_empty() && kit.fresh.is_empty() {
         return;

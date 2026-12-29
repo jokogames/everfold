@@ -86,6 +86,7 @@ fn start(
         commands.entity(panel).with_children(|panel| {
             panel
                 .spawn((
+                    super::tool::Digging,
                     Pickable::IGNORE,
                     Node {
                         column_gap: Val::Px(6.0),

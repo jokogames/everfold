@@ -275,7 +275,11 @@ fn toggle(
     players: Query<(&Player, &Transform, &crate::player::Footing)>,
     mut docked: Query<&mut Visibility, With<DockedCompas>>,
     helm: Option<Res<crate::ship::Helm>>,
-    (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
+    (ghost, suit, descent): (
+        Res<crate::ghost::Ghost>,
+        Res<crate::suit::Suit>,
+        Res<crate::dig::descent::Descent>,
+    ),
 ) {
     // (Who only looks on has none in hand; afloat, one's hands hold the thrusters.)
     let away = ghost.on && compas.active;
@@ -292,8 +296,13 @@ fn toggle(
     }
     compas.active = !compas.active;
     if compas.active {
-        compas.at =
-            body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * COMPAS_DOCK;
+        // (Down a hole there is no room to look over one's own back: from before the eyes.)
+        let from = if descent.depth > 1.0 {
+            Vec3::new(0.0, 0.62, -0.32)
+        } else {
+            COMPAS_DOCK
+        };
+        compas.at = body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * from;
     }
     compas.target = None;
     compas.ground = None;

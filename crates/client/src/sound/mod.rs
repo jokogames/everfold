@@ -542,7 +542,7 @@ struct Before {
 }
 
 /// What happens once.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn events(
     mut player: Speaker,
     journal: Option<Res<Journal>>,

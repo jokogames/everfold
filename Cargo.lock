@@ -3402,7 +3402,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-android"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "bevy",
  "mmo-client",
@@ -3410,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-bots"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -3423,7 +3423,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-client"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "bevy",
  "jni 0.21.1",
@@ -3442,7 +3442,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-protocol"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3450,7 +3450,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-server"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -3466,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "mmo-starmap"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "flate2",

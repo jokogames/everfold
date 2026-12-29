@@ -819,7 +819,7 @@ mod digger {
     use crate::line::Url;
     use mmo_protocol::dig::{Dug, Plot, Rock, Stroke, Tool};
     use mmo_protocol::minerals;
-    use mmo_protocol::nav::{conjugate, rotate};
+    use mmo_protocol::nav::{Site, conjugate, rotate};
     use mmo_protocol::orbit;
 
     /// WITH comes aboard the server at SERVER where their save has them, and digs straight ahead with
@@ -860,6 +860,7 @@ mod digger {
         };
         line.say(ClientMessage::Moved { place }).await.unwrap();
         let began = std::time::Instant::now();
+        let (mut asked, mut done) = (0, 0);
         while began.elapsed().as_secs() < 90 {
             let t = began.elapsed().as_secs_f64();
             let yaw = f64::from(place.heading) + (t * 1.3).sin() * 0.25;
@@ -870,11 +871,17 @@ mod digger {
                 .map(|k| into(orbit::add(eyes, orbit::scale(look, f64::from(k) * 0.08))))
                 .find(|at| dug.density_at(*at) > 0.0);
             if let Some(stroke) = met.and_then(|at| Stroke::new(at, tool)) {
+                asked += 1;
                 dug.strike(stroke);
                 line.say(ClientMessage::Dig { plot, stroke }).await.unwrap();
             }
             let until = Instant::now() + Duration::from_secs_f64(tool.pace());
-            while clock::timeout_at(until, line.hear()).await.is_ok() {}
+            while let Ok(Some(Ok(heard))) = clock::timeout_at(until, line.hear()).await {
+                done += i32::from(matches!(heard, ServerMessage::Dug { .. }));
+            }
+            if asked % 10 == 1 {
+                println!("{done} strokes out of {asked}, {met:?}");
+            }
         }
         line.hang_up().await;
     }

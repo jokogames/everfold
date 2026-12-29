@@ -350,7 +350,7 @@ fn breathe(
 ) {
     let now = time.elapsed_secs_f64();
     let depth = match (digs.site(), players.single()) {
-        (Some(site), Ok((at, footing))) if kit.can && footing.frame == site.frame => {
+        (Some(site), Ok((at, footing))) if kit.down && footing.frame == site.frame => {
             let at = at.translation;
             site.height(at.x, at.z) - at.y
         }
@@ -361,9 +361,9 @@ fn breathe(
         descent.left = 1.0;
         return;
     }
-    let near = kit.can && !descent.caches.is_empty();
+    let near = kit.down && !descent.caches.is_empty();
     let often = depth > perils::UNDER as f32 - 0.6 || descent.worn() || near;
-    if now < descent.next || (!often && !kit.can) {
+    if now < descent.next || (!often && !kit.down) {
         return;
     }
     descent.next = now + if often { perils::BREATH } else { 3.0 };
@@ -537,11 +537,11 @@ fn show(
     let pace = (time.delta_secs() * 4.0).min(1.0);
     let shown = descent.shown + (descent.left - descent.shown) * pace;
     descent.shown = shown;
-    let below = kit.can && descent.depth > perils::UNDER as f32;
+    let below = kit.down && descent.depth > perils::UNDER as f32;
     let hit = descent.hit.filter(|(_, at)| now - at < 1.6);
     let cracks = !descent.cracks.is_empty() && below;
     let by = hit.map(|(p, _)| p).or(descent.by.filter(|_| below));
-    let on = below || (kit.can && descent.worn());
+    let on = below || (kit.down && descent.worn());
     let display = if on { Display::Flex } else { Display::None };
     for mut row in &mut rows {
         if row.display != display {

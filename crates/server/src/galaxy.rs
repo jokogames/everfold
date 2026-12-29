@@ -2886,8 +2886,8 @@ mod tests {
         here.frame = site;
         here.from = [4.0, 0.0, 0.0];
         assert!(galaxy.found(alpha, "Alpha", site, 0, 0.0).is_none());
-        // (Nor far under one's feet.)
-        assert!(galaxy.found(alpha, "Alpha", site, 3, -50.0).is_none());
+        // (Nor deeper than one digs.)
+        assert!(galaxy.found(alpha, "Alpha", site, 3, -61.0).is_none());
         assert!(galaxy.found(alpha, "Alpha", site, 3, f32::NAN).is_none());
         let id = galaxy.found(alpha, "Alpha", site, 3, 0.0).unwrap();
         let edit = |at: [i32; 3], voxel: u8| VoxelEdit {

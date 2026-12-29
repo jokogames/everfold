@@ -370,7 +370,9 @@ fn spawn_player(
 /// open, and taken again after.
 #[derive(Resource, Default)]
 pub struct Mouse {
-    taken: bool,
+    pub taken: bool,
+    /// Held though the window is behind others (for the captures).
+    pub kept: bool,
     /// It turns the view now, and its buttons are for what is in the middle of it.
     pub held: bool,
     /// Something is open over the game.
@@ -406,7 +408,7 @@ fn grab_cursor(
     if click {
         mouse.taken = true;
     }
-    if !window.focused {
+    if !window.focused && !mouse.kept {
         mouse.taken = false;
     }
     // A click in the game, or Escape, also closes what is open over it.

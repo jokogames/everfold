@@ -550,13 +550,18 @@ mod tests {
             geode.mineral, geode.wide, geode.at
         );
         for (who, at, heading) in [
-            (var("WHO"), stand(0.62, 0.1), 1.09),
-            (var("WITH"), stand(-0.05, -0.25), 0.0),
+            (var("WHO"), stand(0.05, 0.6), 0.12),
+            (
+                var("WITH"),
+                stand(-0.35, -0.15),
+                std::f32::consts::FRAC_PI_2,
+            ),
         ] {
             println!("{who} at {at:?}");
             let site = Site::new(terrain, place.frame);
             let (position, turn) = site.point_of(frame, at).unwrap();
             let record = galaxy.players.get_mut(&who).unwrap();
+            record.ore = record.ore.max(500);
             record.place = Some(Place {
                 position,
                 heading: heading + turn,

@@ -255,6 +255,8 @@ fn dig(
     mut kit: ResMut<crate::dig::tool::Kit>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    others: Query<&GlobalTransform, With<crate::others::Other>>,
+    places: Query<&GlobalTransform, Without<crate::others::Other>>,
     mut began: Local<f64>,
 ) {
     use mmo_protocol::dig::Tool;
@@ -325,6 +327,18 @@ fn dig(
                 return;
             }
             if what == "watch" {
+                // At whoever is nearest, if anyone.
+                let Some(Ok(root)) = digs.root().map(|e| places.get(e)) else {
+                    return;
+                };
+                let back = root.affine().inverse();
+                let off = (others.iter())
+                    .map(|o| back.transform_point3(o.translation()) - here)
+                    .min_by(|a, b| a.length().total_cmp(&b.length()));
+                if let Some(off) = off {
+                    rig.yaw = (-off.x).atan2(-off.z);
+                    rig.pitch = (off.y - 0.4).atan2(off.xz().length());
+                }
                 return;
             }
             kit.alone = what != "look";
@@ -471,10 +485,17 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
-    mut buttons: ResMut<ButtonInput<MouseButton>>,
+    (mut buttons, mut mouse): (
+        ResMut<ButtonInput<MouseButton>>,
+        ResMut<crate::player::Mouse>,
+    ),
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
+    // (As if the window had the mouse: PUT and TAKE do nothing without it.)
+    if std::env::var_os("MMO_HOLD").is_some() && !mouse.kept {
+        (mouse.taken, mouse.kept) = (true, true);
+    }
     let t = now - *since.get_or_insert(now);
     if let Some(every) = std::env::var("MMO_EVERY")
         .ok()
