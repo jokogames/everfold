@@ -221,12 +221,34 @@ impl Plugin for CapturePlugin {
             ),
         )
         .add_systems(
+            PreUpdate,
+            point_at
+                .after(bevy::ui::UiSystems::Focus)
+                .after(crate::touch::Fingers),
+        )
+        .add_systems(
             PostUpdate,
             (watch, watch_drone)
                 .after(crate::player::follow_camera)
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(Screen::Playing)),
         );
+    }
+}
+
+/// `MMO_TIP`: whatever has a tooltip whose title starts with this is pointed at, as by a mouse.
+fn point_at(
+    mut tips: Query<(&crate::tips::Tip, &InheritedVisibility, &mut Interaction)>,
+    mut wanted: Local<Option<String>>,
+) {
+    let wanted = wanted.get_or_insert_with(|| std::env::var("MMO_TIP").unwrap_or_default());
+    if wanted.is_empty() {
+        return;
+    }
+    let found = (tips.iter_mut())
+        .find(|(tip, seen, _)| seen.get() && tip.title().starts_with(wanted.as_str()));
+    if let Some((.., mut interaction)) = found {
+        interaction.set_if_neq(Interaction::Hovered);
     }
 }
 
@@ -310,6 +332,7 @@ fn series(
                 keys.press(KeyCode::KeyP);
             }
             "W" => keys.press(KeyCode::KeyW),
+            "J" => keys.press(KeyCode::KeyJ),
             "H" => keys.press(KeyCode::KeyH),
             "SPACE" => keys.press(KeyCode::Space),
             "F9" => context.asked = windows.single().ok().map(|w| w.size() * 0.5),
@@ -2004,13 +2027,13 @@ fn scenario(
             autopilot.0 = route.first().copied();
             let heading = player.heading;
             rig.yaw += (heading - rig.yaw) * 0.1;
-            if journal.done(mmo_protocol::quests::REACH_SHIP) {
+            // (The quest was given by nobody: that one is there is enough.)
+            let foot = crate::journal::own_boarding_spot(&session);
+            if transform.translation.distance(foot) < 3.0 {
                 println!(
-                    "board: quest done after {:.1} s of running, at {:.1} m from the ramp's foot",
+                    "board: there after {:.1} s of running, at {:.1} m from the ramp's foot",
                     elapsed - *started,
-                    transform
-                        .translation
-                        .distance(crate::journal::own_boarding_spot(&session))
+                    transform.translation.distance(foot)
                 );
                 autopilot.0 = None;
                 wanted.step = 2;
@@ -2020,14 +2043,7 @@ fn scenario(
                 wanted.step = 3;
             }
         }
-        // A moment for the message, then the picture.
-        (Some("board"), 2)
-            if journal
-                .done_at
-                .is_some_and(|at| time.elapsed_secs_f64() - at > 1.0) =>
-        {
-            wanted.step = 3;
-        }
+        (Some("board"), 2) => wanted.step = 3,
         _ => {}
     }
 }
