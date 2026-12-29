@@ -32,8 +32,20 @@ fn luma(c: vec3<f32>) -> f32 {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(in.position.xy);
+    var at = vec2<i32>(in.position.xy);
     let most = vec2<i32>(textureDimensions(screen)) - 1;
+    // Between two faces that only touch, a lone pixel may show what lies behind: it takes after its
+    // neighbours, or it would come out as a dark speck.
+    let here = nearness(at, most);
+    let sides = vec4<f32>(
+        nearness(at + vec2<i32>(1, 0), most), nearness(at - vec2<i32>(1, 0), most),
+        nearness(at + vec2<i32>(0, 1), most), nearness(at - vec2<i32>(0, 1), most),
+    );
+    let least = min(min(sides.x, sides.y), min(sides.z, sides.w));
+    let greatest = max(max(sides.x, sides.y), max(sides.z, sides.w));
+    if least > here * 1.05 && greatest < least * 1.1 {
+        at.x += select(1, -1, at.x == most.x);
+    }
     let whole = textureLoad(screen, at, 0);
     let near = nearness(at, most);
     if near * SKY < 1.0 {
