@@ -196,7 +196,8 @@ fn build_chunk(terrain: Terrain, node: Node) -> ChunkMesh {
             let column = |k: u32, i: usize| i64::from(k * CHUNK) + i as i64 - 1;
             let (dir, top, ground) =
                 terrain.column(node.level, node.face, column(node.x, i), column(node.y, j));
-            let lifted = lift(node.level);
+            // (An asteroid is a lump as it is.)
+            let lifted = if terrain.small { 1.0 } else { lift(node.level) };
             columns.push((dvec(dir), top * lifted, ground));
         }
     }

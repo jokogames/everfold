@@ -82,7 +82,7 @@ impl Terrain {
     pub fn of(planet: &Planet) -> Self {
         let small = planet.radius < ROUND;
         let (relief, ocean) = match planet.kind {
-            _ if small => (planet.radius * 0.16, false),
+            _ if small => ((planet.radius * 0.28).min(3_500.0), false),
             PlanetKind::GasGiant => (0.0, false),
             PlanetKind::Viable => (8_000.0, true),
             PlanetKind::Rocky => (9_000.0, false),

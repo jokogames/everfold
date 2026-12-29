@@ -978,7 +978,7 @@ impl Nav {
                 let ground = Terrain::of(planet);
                 if ground.small {
                     // Near enough to fly down to it.
-                    let over = (planet.radius * 0.45).min(4_000.0);
+                    let over = (planet.radius * 0.45).min(2_500.0);
                     let far = planet.radius + ground.max_height() + over;
                     return lit_side(system.planet_state(i, t).position, far);
                 }
@@ -2245,7 +2245,14 @@ mod tests {
                     _ => continue,
                 };
                 let gap = orbit::sub(center, at);
-                assert!(orbit::length(gap) > radius * 2.0, "{}", beacon.en);
+                // (By an asteroid, near its ground: over its highest all the same.)
+                let (_, _, ground) = nav.body(id).unwrap();
+                let least = if ground.small {
+                    radius + ground.max_height() + 1_000.0
+                } else {
+                    radius * 2.0
+                };
+                assert!(orbit::length(gap) > least, "{}", beacon.en);
                 let (_, turn) = nav.frame_at(Frame::Beacon(id), t);
                 let ahead = rotate(turn, [0.0, 0.0, -1.0]);
                 assert!(

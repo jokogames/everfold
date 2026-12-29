@@ -105,10 +105,11 @@ impl Galaxy {
         let flown = self.pilots.iter().find(|(_, p)| *p == name);
         if tool == Tool::Ship {
             // From a ship flying over an asteroid or a comet.
-            let ship = self.ships.get(flown?.0)?;
+            let id = flown?.0;
+            let ship = self.ships.get(id)?;
             let frame = ship.place.frame;
             if !terrain.small
-                || self.flights.get(&ship.id).is_some_and(|f| f.arrives > now)
+                || self.flights.get(id).is_some_and(|f| f.arrives > now)
                 || !matches!(frame, Frame::Beacon(_) | Frame::Open { .. })
                 || self.nav.system_of(frame) != system
             {

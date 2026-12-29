@@ -642,7 +642,7 @@ fn blow_tails(
 /// Cones one in the other, each faint, thinning out to nothing: `long` and `wide` (at its start,
 /// at its end) in radii of the comet, `bend` a share of its length.
 fn tail_mesh(radius: f32, color: [f32; 3], long: f32, wide: [f32; 2], bend: f32) -> Mesh {
-    const SHELLS: usize = 9;
+    const SHELLS: usize = 32;
     const RINGS: usize = 28;
     const SIDES: usize = 40;
     let mut positions: Vec<[f32; 3]> = Vec::new();
@@ -654,7 +654,7 @@ fn tail_mesh(radius: f32, color: [f32; 3], long: f32, wide: [f32; 2], bend: f32)
         for ring in 0..=RINGS {
             let t = ring as f32 / RINGS as f32;
             let r = share * (wide[0] + (wide[1] - wide[0]) * t.powf(0.8)) * radius;
-            let thin = (1.0 - t).powi(2) * (t * 9.0).min(1.0) * (1.0 - share * 0.75) * 0.085;
+            let thin = (1.0 - t).powi(2) * (t * 9.0).min(1.0) * (1.0 - share * 0.75) * 0.024;
             for side in 0..SIDES {
                 let a = side as f32 / SIDES as f32 * std::f32::consts::TAU;
                 positions.push([

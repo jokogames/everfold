@@ -153,7 +153,7 @@ impl Tool {
     pub fn waste(self) -> u32 {
         match self {
             Tool::Pick | Tool::Laser => 1,
-            Tool::Ship => 9,
+            Tool::Ship => 20,
         }
     }
 }

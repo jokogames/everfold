@@ -477,7 +477,7 @@ Schwassmann-Wachmann are planets of the Sun like the others (`sol::FIRST_SMALL`,
 very end of `nav::beacons`); under `terrain::ROUND` a body is `small`: a lump (`Terrain::lump`), no
 air, no caves. A ship flies low over a small one (`ship::obstacles`), carried round with its ground
 (`dig/bore.rs`, `carry`: they turn in hours), and its laser digs there (`Tool::Ship`, wide, of which
-one part in nine is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
+one part in twenty is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
 `bore:<seconds>`, a named player already at the controls by one of them.
 
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where

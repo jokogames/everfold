@@ -107,6 +107,8 @@ impl Atmospheres<'_> {
         let Some((color, strength, height)) = air_of(planet) else {
             return Vec::new();
         };
+        // A comet's gas hides no star: a veil, seen on the dark.
+        let thick = if planet.radius < ROUND { 0.05 } else { 1.0 };
         let top = planet.radius + height * 7.0;
         // A little larger than the top: the shell's flat facets must not cut into the air.
         let shell = Sphere::new((top * 1.002) as f32)
@@ -124,7 +126,7 @@ impl Atmospheres<'_> {
                     center: Vec4::new(0.0, 0.0, 0.0, planet.radius as f32),
                     color: Vec4::new(color[0], color[1], color[2], strength),
                     sun: Vec4::new(1.0, 0.0, 0.0, top as f32),
-                    shape: Vec4::new(height as f32, side, 0.0, 0.0),
+                    shape: Vec4::new(height as f32, side, thick, 0.0),
                 };
                 (
                     Air,
