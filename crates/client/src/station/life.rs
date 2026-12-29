@@ -13,12 +13,17 @@ use mmo_protocol::deck::{Npc, Pose, Role};
 use super::deck::{self, CELL, Cell, Deck, HANGAR, Roof, Style, bounds, rooms};
 use super::{Insides, Station};
 use crate::InGame;
+use crate::lamps::Lamp;
 use crate::player::Player;
 use crate::ship::Helm;
 use crate::sky::MainCamera;
 
 /// Lights on at once at most: the nearest rooms' (WebGL2 holds no more, see [`crate::sky::WEB_CLUSTERS`]).
 pub const LIGHTS: usize = 56;
+/// Lights going out while others come on, over those, at most.
+const GOING_OUT: usize = 8;
+/// A light that is on is taken to be so much nearer, metres.
+const KEPT: f32 = 5.0;
 /// A room's name is shown over its door nearer than this, in metres, and this high.
 const NAME_RANGE: f32 = 15.0;
 const NAME_HEIGHT: f32 = 2.75;
@@ -224,9 +229,10 @@ pub fn spawn_lights(aboard: &mut ChildSpawnerCommands) {
     for light in lights() {
         aboard.spawn((
             RoomLight(light.room),
+            Lamp::out(light.intensity),
             PointLight {
                 color: light.color,
-                intensity: light.intensity,
+                intensity: 0.0,
                 range: light.range,
                 shadow_maps_enabled: false,
                 ..default()
@@ -246,7 +252,7 @@ pub fn near_lights(
     mut wait: Local<f32>,
     stations: Query<&GlobalTransform, With<Station>>,
     eyes: Query<&GlobalTransform, With<MainCamera>>,
-    mut lights: Query<(Entity, &RoomLight, &Transform, &mut Visibility)>,
+    mut lights: Query<(Entity, &RoomLight, &Transform, &PointLight, &mut Lamp)>,
 ) {
     *wait -= time.delta_secs();
     if *wait > 0.0 && !sight.is_changed() {
@@ -260,15 +266,17 @@ pub fn near_lights(
     let mut order: Vec<(Entity, f32)> = lights
         .iter()
         // (The halls of the giant station have their own.)
-        .filter(|(_, light, _, _)| sight.room(light.0) && !super::halls::within(eye))
-        .map(|(entity, light, at, _)| {
+        .filter(|(_, light, ..)| sight.room(light.0) && !super::halls::within(eye))
+        .map(|(entity, light, at, _, lamp)| {
             let room = &rooms()[light.0];
             // The room first, then the light itself.
             let mut far = room.distance([eye.x, eye.z]) * 4.0;
             if sight.everything() && light.0 == HANGAR {
                 far = 0.0;
             }
-            (entity, far + at.translation.distance(eye))
+            // (One that is on stays so a little longer: on a step back, it does not change again.)
+            let kept = if lamp.on { KEPT } else { 0.0 };
+            (entity, far + at.translation.distance(eye) - kept)
         })
         .collect();
     order.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -277,12 +285,17 @@ pub fn near_lights(
         .take(graphics.lamps())
         .map(|(e, _)| e)
         .collect();
-    for (entity, _, _, mut seen) in &mut lights {
-        seen.set_if_neq(if on.contains(&entity) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
+    // Those going out still count: the new ones wait for room.
+    let mut burning = lights.iter().filter(|l| l.3.intensity > 0.0).count();
+    for (entity, _, _, light, mut lamp) in &mut lights {
+        let mut wanted = on.contains(&entity);
+        if wanted && light.intensity <= 0.0 && !lamp.on {
+            wanted = burning < graphics.lamps() + GOING_OUT;
+            burning += usize::from(wanted);
+        }
+        if lamp.on != wanted {
+            lamp.on = wanted;
+        }
     }
 }
 
@@ -630,7 +643,7 @@ mod tests {
     #[test]
     fn every_light_fits_the_browsers_clusters() {
         // Even if every light on reached every cluster, WebGL2's index lists would hold them all.
-        assert!(LIGHTS * crate::sky::WEB_CLUSTERS as usize <= 16_384);
+        assert!((LIGHTS + GOING_OUT) * crate::sky::WEB_CLUSTERS as usize <= 16_384);
         // And the hangar's own all fit.
         let hangar = lights().iter().filter(|l| l.room == HANGAR).count();
         assert!(hangar < LIGHTS / 2, "{hangar}");

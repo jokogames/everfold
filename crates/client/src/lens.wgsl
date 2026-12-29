@@ -23,6 +23,9 @@ struct Lens {
 @group(0) @binding(1) var screen_sampler: sampler;
 @group(0) @binding(2) var<uniform> lens: Lens;
 
+// Brighter than this, less and less so.
+const KNEE: f32 = 0.7;
+
 fn at(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(screen, screen_sampler, uv, 0.0).rgb;
 }
@@ -76,11 +79,11 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let s = lens.star.xy;
         let radius = lens.star.z;
         let seen = star_seen(s, radius);
-        // The visor: never less dark than the star is bare.
-        let dark = max(lens.view.w, smoothstep(0.0, 0.3, seen));
         let d = distance(p, s);
         let beyond = max(d - radius, 0.0);
         let near = exp(-beyond / (0.24 + radius * 0.6));
+        // The visor: round the star, never less dark than it is bare.
+        let dark = max(lens.view.w, smoothstep(0.0, 0.3, seen) * near);
         // Great and near, the star's own face is to be seen, not its glare: the glass, however
         // dark, leaves it the brightest thing there is.
         let great = smoothstep(0.012, 0.04, radius);
@@ -107,6 +110,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // The small disc itself, whatever the strength of the glare.
         let disc = (1.0 - smoothstep(core * 0.75, core * 1.05, d)) * (1.0 - great);
         color = mix(color, vec3<f32>(0.4) + lens.color.rgb * 0.7, disc * seen);
+    }
+
+    // What is in full sunlight keeps its colours, not far brighter than what is under lamps.
+    let most = max(color.r, max(color.g, color.b));
+    if most > KNEE {
+        color *= (KNEE + (1.0 - KNEE) * (1.0 - exp((KNEE - most) / 0.9))) / most;
     }
 
     // The image as the player set it.

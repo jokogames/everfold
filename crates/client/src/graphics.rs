@@ -699,16 +699,17 @@ fn ambient(
     if loading.is_none() {
         budget.0 = graphics.triangles();
     }
-    let usual: f32 = graphics.pick(Param::Ambient, &[60.0, 110.0, 160.0, 230.0, 320.0]);
-    // On a world, the sky and the ground around light what the star does not.
+    let usual: f32 = graphics.pick(Param::Ambient, &[90.0, 150.0, 215.0, 290.0, 380.0]);
+    // On a world, the sky and the ground around light what the star does not. (Less than they truly
+    // would, and no place without any: from one to the next the light is not to jump.)
     let frame = match flown.single() {
         Ok(ship) => Some(ship.frame),
         Err(_) => feet.single().ok().map(|f| f.frame),
     };
     let outdoors = matches!(frame, Some(mmo_protocol::nav::Frame::Ground { .. }));
     let wanted = if outdoors { 1.0 } else { 0.0 };
-    *open += (wanted - *open) * (1.0 - (-time.delta_secs() * 0.8).exp());
-    ambient.brightness = usual * (1.0 + 3.2 * *open);
+    *open += (wanted - *open) * (1.0 - (-time.delta_secs() * 0.4).exp());
+    ambient.brightness = usual * (1.0 + 1.5 * *open);
     let (cold, plain) = (Vec3::new(0.6, 0.7, 1.0), Vec3::new(1.0, 0.95, 0.92));
     ambient.color = Color::srgb_from_array(cold.lerp(plain, *open).to_array());
 }
@@ -716,11 +717,12 @@ fn ambient(
 /// How strongly the star lights. Without its shadows it would light the station's inside through
 /// its hull: not aboard, then.
 fn sunlight(
+    time: Res<Time>,
     graphics: Res<Graphics>,
     helm: Option<Res<Helm>>,
     suit: Res<crate::suit::Suit>,
     feet: Query<&Footing, With<Player>>,
-    mut suns: Query<&mut DirectionalLight>,
+    mut suns: Query<(Ref<crate::system::Starlight>, &mut DirectionalLight)>,
 ) {
     let full = graphics.pick(
         Param::Sunlight,
@@ -736,10 +738,15 @@ fn sunlight(
     } else {
         full
     };
-    for mut sun in &mut suns {
-        if sun.illuminance != wanted {
-            sun.illuminance = wanted;
+    // Slowly from one to the other, as one steps in or out.
+    let k = 1.0 - (-1.8 * time.delta_secs()).exp();
+    for (star, mut sun) in &mut suns {
+        let left = wanted - sun.illuminance;
+        if left == 0.0 {
+            continue;
         }
+        let there = star.is_added() || left.abs() < full * 0.005;
+        sun.illuminance += if there { left } else { left * k };
     }
 }
 

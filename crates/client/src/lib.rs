@@ -26,6 +26,7 @@ mod hud;
 mod human;
 mod inventory;
 mod journal;
+mod lamps;
 mod landmark;
 mod lang;
 mod laser;
@@ -318,7 +319,7 @@ pub fn main() {
                 capture: silent,
             },
             settings::SettingsPlugin,
-            (lens::LensPlugin, toon::ToonPlugin),
+            (lens::LensPlugin, toon::ToonPlugin, lamps::LampsPlugin),
             context::ContextPlugin,
             fauna::FaunaPlugin,
             entry::EntryPlugin,
