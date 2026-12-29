@@ -168,7 +168,13 @@ impl Galaxy {
         self.dirty = true;
         let Some(id) = ship else {
             let was = self.station_edits.get(&at).copied().unwrap_or(KEPT);
-            match self.station_small.set(at, small, voxel, was) {
+            // (Taken off where the station is as it was built: so it is again, nothing to keep.)
+            let untouched = match self.station_small.get(at) {
+                Some(node) => node.leaves().iter().any(|(_, v)| *v == KEPT),
+                None => was == KEPT,
+            };
+            let left = if voxel == 0 && untouched { KEPT } else { voxel };
+            match self.station_small.set(at, small, left, was) {
                 KEPT => self.station_edits.remove(&at),
                 now => self.station_edits.insert(at, now),
             };
@@ -323,6 +329,10 @@ mod tests {
         let off = SmallEdit { voxel: 0, ..one };
         assert_eq!(again.carve_as("Ada", off), Carving::Taken);
         assert!(again.ships[&id].voxels.is_empty());
+        let off = SmallEdit { voxel: 0, ..deck };
+        assert_eq!(again.carve_as("Ada", off), Carving::Taken);
+        assert!(again.station_small.get(deck.at).is_none());
+        assert!(!again.station_edits.contains_key(&deck.at));
         again.carve_as("Ada", one);
         let whole = VoxelEdit {
             at: mine,
