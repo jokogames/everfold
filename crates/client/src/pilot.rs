@@ -83,6 +83,16 @@ fn spawn(mut commands: Commands, mut autopilot: ResMut<Autopilot>, icons: Res<Ic
         .with_children(|root| {
             root.spawn((
                 Chip,
+                crate::tips::Tip::new(
+                    t("Autopilot", "Pilote auto"),
+                    t(
+                        "Takes you to the place you chose, on foot then by ship. Again to stop it; \
+                         with nowhere chosen, it opens the navigation.",
+                        "Vous emmène au lieu choisi, à pied puis en vaisseau. Encore une fois pour \
+                         le couper ; sans lieu choisi, il ouvre la navigation.",
+                    ),
+                )
+                .key(CAP),
                 Button,
                 ui::Lights(ui::QUIET, ui::LIT),
                 Node {
