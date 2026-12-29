@@ -540,7 +540,7 @@ impl SkyStars {
 
 /// The sky from the shown system: every catalogued star bright enough from there, each a small
 /// square on the sky's sphere that the shader turns into a point of its brightness and colour.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw_stars(
     mut commands: Commands,
     cosmos: Res<crate::space::Cosmos>,

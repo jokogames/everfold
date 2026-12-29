@@ -128,10 +128,10 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                     let hold = crate::tips::Tip::new(
                         t("Hold", "Soute"),
                         t(
-                            "The raw ore mined with the laser. Unload it in the hangar or at a \
-                             trading post.",
-                            "Le minerai brut miné au laser. Il se décharge au hangar ou à un \
-                             comptoir.",
+                            "The raw ore mined with the laser, and the gas taken in nebulae. Unload \
+                             them in the hangar or at a trading post.",
+                            "Le minerai brut miné au laser, et le gaz récolté dans les nébuleuses. \
+                             Ils se déchargent au hangar ou à un comptoir.",
                         ),
                     );
                     desk.spawn((side.clone(), boost)).with_children(|left| {
