@@ -42,7 +42,7 @@
 //!
 //! `MMO_EVERY=<seconds>` in the environment, with any of them: a picture (`<file>-<n>.png`) every
 //! so often too, and with `MMO_PRESS=<seconds>:<key>,...`, keys pressed at those moments (F9 for a
-//! right click in the middle of the view).
+//! right click in the middle of the view; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -269,6 +269,7 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
@@ -387,6 +388,20 @@ fn series(
                         stroke(KeyCode::KeyA, Key::Character(letter.into()), Some(letter));
                     }
                 }
+            }
+            // What one builds with.
+            "PUT" | "TAKE" => {
+                let button = if key == "PUT" {
+                    MouseButton::Right
+                } else {
+                    MouseButton::Left
+                };
+                buttons.release(button);
+                buttons.press(button);
+            }
+            "BACK" => {
+                keys.release(KeyCode::Backspace);
+                keys.press(KeyCode::Backspace);
             }
             "GO" => context.pick(false),
             "FOLLOW" => context.pick(true),
@@ -1493,7 +1508,7 @@ fn scenario(
                 (compas, insides.single_mut(), &pilot.connection)
             {
                 transform.translation = Vec3::new(6.0, 0.0, -36.0);
-                compas.fly_out(Vec3::new(4.5, 1.9, -42.6));
+                compas.fly_out(Vec3::new(5.9, 1.9, -42.6));
                 compas.set_grain(2);
                 rig.yaw = 0.0;
                 rig.pitch = -0.22;

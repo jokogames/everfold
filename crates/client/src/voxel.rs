@@ -392,7 +392,7 @@ impl Grid {
                             let under = self.within(cell, Vec3::Y * (from + 1e-4)).y;
                             node.top_in(near(min, down_to), near(max, from + 1.0), under)
                         }),
-                        _ => Some(1.0).filter(|_| height((y + 1) as f32) <= from + 1e-4),
+                        _ => (height((y + 1) as f32) <= from + 1e-4).then_some(1.0),
                     };
                     if let Some(top) = top {
                         most = Some(most.map_or(top, |m| m.max(top)));
