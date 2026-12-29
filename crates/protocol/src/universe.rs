@@ -566,7 +566,8 @@ fn slot(beacon: u32) -> Option<(usize, u32)> {
     Some((SYSTEMS + (k / SLOTS) as usize, k % SLOTS))
 }
 
-fn first_beacon(system: usize) -> u32 {
+/// The beacon of the star of a system of here.
+pub fn first_beacon(system: usize) -> u32 {
     BEACONS + (system - SYSTEMS) as u32 * SLOTS
 }
 

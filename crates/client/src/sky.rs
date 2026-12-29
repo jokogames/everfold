@@ -16,7 +16,7 @@ use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, Tex
 use bevy::shader::ShaderRef;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 
-use mmo_protocol::{milkyway, nav, stars};
+use mmo_protocol::{afar, milkyway, nav, stars, universe};
 
 use crate::Screen;
 
@@ -38,8 +38,10 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "stars.wgsl");
         embedded_asset!(app, "glow.wgsl");
+        embedded_asset!(app, "galaxy.wgsl");
         app.add_plugins(MaterialPlugin::<StarsMaterial>::default())
-            .add_plugins(MaterialPlugin::<GlowMaterial>::default());
+            .add_plugins(MaterialPlugin::<GlowMaterial>::default())
+            .add_plugins(MaterialPlugin::<GalaxyMaterial>::default());
         // The Sun's shadows only keep it from lighting the deck through the hull: coarse will do.
         app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 1024 })
             .insert_resource(GlobalAmbientLight {
@@ -50,8 +52,12 @@ impl Plugin for SkyPlugin {
             .init_resource::<SkySeen>()
             .init_resource::<SkyStars>()
             .init_resource::<SkyGlow>()
+            .init_resource::<FarGalaxies>()
             .add_systems(Startup, (spawn_camera, spawn_glow))
-            .add_systems(Update, (draw_stars, (look_around, draw_faint).chain()))
+            .add_systems(
+                Update,
+                (draw_stars, (look_around, draw_faint).chain(), draw_galaxies),
+            )
             .add_systems(Update, drift_in_menu.run_if(in_state(Screen::Menu)))
             .add_systems(
                 Update,
@@ -296,27 +302,14 @@ struct SkyGlow {
     of: Option<([f64; 3], usize)>,
     making: Option<Making>,
     /// It changed: the faint stars are to be placed again.
-    faint: Option<GlowMap>,
+    faint: Option<([f64; 3], GlowMap)>,
 }
 
-/// From the game's frame to the galaxy's axes, as the shader wants it.
-fn galactic_axes() -> Mat4 {
-    let column = |g: [f64; 3]| {
-        let (l, b) = milkyway::galactic_coordinates(g);
-        let (l, b) = (l.to_radians(), b.to_radians());
-        Vec4::new(
-            (b.cos() * l.cos()) as f32,
-            (b.cos() * l.sin()) as f32,
-            b.sin() as f32,
-            0.0,
-        )
-    };
-    Mat4::from_cols(
-        column([1.0, 0.0, 0.0]),
-        column([0.0, 1.0, 0.0]),
-        column([0.0, 0.0, 1.0]),
-        Vec4::W,
-    )
+/// From the game's frame to the axes the map seen from there is drawn along, as the shader wants it.
+fn map_axes(viewer: [f64; 3]) -> Mat4 {
+    let axes = afar::sky_axes(viewer);
+    let column = |k: usize| Vec4::new(axes[0][k] as f32, axes[1][k] as f32, axes[2][k] as f32, 0.0);
+    Mat4::from_cols(column(0), column(1), column(2), Vec4::W)
 }
 
 /// The Milky Way's diffuse light, on a sphere behind the stars.
@@ -347,7 +340,7 @@ fn spawn_glow(
             map: images.add(dark.image()),
             light: Vec4::splat(GLOW * graphics.sky()),
             rush: Vec4::ZERO,
-            axes: galactic_axes(),
+            axes: map_axes([0.0; 3]),
         })),
         NoFrustumCulling,
         bevy::light::NotShadowCaster,
@@ -385,7 +378,7 @@ fn look_around(
         if sky.making.as_ref().is_none_or(|m| m.viewer != viewer) {
             let task = (!cfg!(target_arch = "wasm32")).then(|| {
                 AsyncComputeTaskPool::get()
-                    .spawn(async move { milkyway::sky_map(viewer, width, height) })
+                    .spawn(async move { afar::sky_map(viewer, width, height) })
             });
             sky.making = Some(Making {
                 viewer,
@@ -403,7 +396,7 @@ fn look_around(
             },
             None => {
                 let row = making.light.len() / width;
-                milkyway::sky_row(viewer, width, height, row, &mut making.light);
+                afar::sky_row(viewer, width, height, row, &mut making.light);
             }
         }
         if making.light.len() < width * height {
@@ -417,9 +410,10 @@ fn look_around(
     for glow in &glows {
         if let Some(mut material) = materials.get_mut(&glow.0) {
             material.map = images.add(map.clone().image());
+            material.axes = map_axes(viewer);
         }
     }
-    sky.faint = Some(map);
+    sky.faint = Some((viewer, map));
 }
 
 /// The stars too faint for the catalogue the game carries, as many as the settings ask for.
@@ -435,7 +429,7 @@ fn draw_faint(
     mut materials: ResMut<Assets<StarsMaterial>>,
     old: Query<Entity, With<FaintStars>>,
 ) {
-    let Some(map) = sky.faint.take() else {
+    let Some((viewer, map)) = sky.faint.take() else {
         return;
     };
     for entity in &old {
@@ -445,10 +439,17 @@ fn draw_faint(
     if count == 0 {
         return;
     }
+    // (Placed along the Milky Way's axes: turned to those of the galaxy one is in.)
+    let turn = map_axes(viewer).transpose() * map_axes([0.0; 3]);
+    let turn = Mat3::from_mat4(turn).as_dmat3();
     let mut squares = Squares::default();
     for star in milkyway::faint_stars(count, FAINTEST as f32, |u, v| map.light(u, v)) {
         let color = stars::bv_color(f64::from(star.bv));
-        squares.add(DVec3::from_array(star.direction), color, star.magnitude);
+        squares.add(
+            turn * DVec3::from_array(star.direction),
+            color,
+            star.magnitude,
+        );
     }
     commands.spawn((
         Sky,
@@ -462,6 +463,147 @@ fn draw_faint(
         bevy::light::NotShadowCaster,
         Transform::default(),
     ));
+}
+
+/// The material of a galaxy seen from afar: its picture, and how bright it is drawn.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct GalaxyMaterial {
+    #[texture(0)]
+    #[sampler(1)]
+    picture: Handle<Image>,
+    #[uniform(2)]
+    light: Vec4,
+    #[uniform(3)]
+    rush: Vec4,
+}
+
+impl Material for GalaxyMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://mmo_client/galaxy.wgsl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://mmo_client/galaxy.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Add
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+
+/// The points across a galaxy's picture.
+const PORTRAIT: usize = if cfg!(target_arch = "wasm32") {
+    128
+} else {
+    256
+};
+/// Farther than this from where they were drawn, light years, galaxies are drawn anew.
+const ANOTHER_VIEW: f64 = 2_000.0;
+
+/// The galaxies seen whole, from where they were drawn, and those still to draw.
+#[derive(Resource, Default)]
+struct FarGalaxies {
+    from: Option<[f64; 3]>,
+    making: Vec<(afar::Portrait, Vec<[f32; 3]>, Option<Task<Vec<[f32; 3]>>>)>,
+}
+
+/// A galaxy drawn on the sky.
+#[derive(Component)]
+struct FarGalaxy;
+
+/// The other galaxies on the sky, each a picture worked out from its shape and seen from where one
+/// is, in the background.
+fn draw_galaxies(
+    mut commands: Commands,
+    cosmos: Res<crate::space::Cosmos>,
+    graphics: Res<crate::graphics::Graphics>,
+    mut far: ResMut<FarGalaxies>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<GalaxyMaterial>>,
+    old: Query<Entity, With<FarGalaxy>>,
+) {
+    let viewer = nav::catalog_position(cosmos.shown);
+    let moved =
+        |from: [f64; 3]| DVec3::from_array(from).distance(DVec3::from_array(viewer)) > ANOTHER_VIEW;
+    if far.from.is_none_or(moved) {
+        far.from = Some(viewer);
+        for entity in &old {
+            commands.entity(entity).despawn();
+        }
+        far.making = afar::portraits(viewer)
+            .into_iter()
+            .map(|portrait| {
+                let task = (!cfg!(target_arch = "wasm32")).then(|| {
+                    AsyncComputeTaskPool::get().spawn(async move {
+                        let mut light = Vec::with_capacity(PORTRAIT * PORTRAIT);
+                        for row in 0..PORTRAIT {
+                            portrait.row(PORTRAIT, row, &mut light);
+                        }
+                        light
+                    })
+                });
+                (portrait, Vec::new(), task)
+            })
+            .collect();
+    }
+    let Some((portrait, light, task)) = far.making.last_mut() else {
+        return;
+    };
+    match task {
+        Some(task) => match block_on(future::poll_once(task)) {
+            Some(done) => *light = done,
+            None => return,
+        },
+        None => portrait.row(PORTRAIT, light.len() / PORTRAIT, light),
+    }
+    if light.len() < PORTRAIT * PORTRAIT {
+        return;
+    }
+    let picture = GlowMap::from_light(light, PORTRAIT).image();
+    let [way, right, up] = [portrait.way, portrait.right, portrait.up].map(DVec3::from_array);
+    let half = portrait.half;
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let places: Vec<[f32; 3]> = corners
+        .iter()
+        .map(|(x, y)| {
+            let to = way + right * (x * half) + up * (y * half);
+            (to.normalize() * STARS_RADIUS).as_vec3().to_array()
+        })
+        .collect();
+    let within: Vec<[f32; 2]> = corners
+        .iter()
+        .map(|(x, y)| [(*x as f32 + 1.0) * 0.5, (1.0 - *y as f32) * 0.5])
+        .collect();
+    let square = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, within)
+    .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+    commands.spawn((
+        Sky,
+        FarGalaxy,
+        Mesh3d(meshes.add(square)),
+        MeshMaterial3d(materials.add(GalaxyMaterial {
+            picture: images.add(picture),
+            light: Vec4::splat(GLOW * graphics.sky()),
+            rush: Vec4::ZERO,
+        })),
+        NoFrustumCulling,
+        bevy::light::NotShadowCaster,
+        Transform::default(),
+    ));
+    far.making.pop();
 }
 
 /// The squares stars are drawn on: four corners each, all at the star's place on the sky, its
@@ -510,7 +652,9 @@ const FAINTEST: f64 = 8.5;
 struct SkySeen(Option<usize>);
 
 /// The stars a click on the sky can pick: their way from the viewer (the game's frame, which is
-/// the scene's), how bright they look, their catalogue id; the viewer, light years from the Sun.
+/// the scene's), how bright they look, their catalogue id
+/// or, in another galaxy, their beacon ([`universe::BEACONS`] and on); the viewer, light years from
+/// the Sun.
 #[derive(Resource, Default)]
 pub struct SkyStars {
     pub viewer: [f64; 3],
@@ -549,7 +693,7 @@ fn draw_stars(
     graphics: Res<crate::graphics::Graphics>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StarsMaterial>>,
-    old: Query<Entity, (With<Sky>, Without<Glow>, Without<FaintStars>)>,
+    old: Query<Entity, With<CataloguedStars>>,
 ) {
     if seen.0 == Some(cosmos.shown) {
         return;
@@ -561,21 +705,41 @@ fn draw_stars(
     let catalog = stars::Catalog::parse(stars::BRIGHT).expect("the shipped catalogue is sound");
     let viewer = nav::catalog_position(cosmos.shown);
     let left_out = &nav::drawn_stars(cosmos.shown);
-    let mesh = star_mesh(&catalog, viewer, left_out);
     pickable.viewer = viewer;
-    pickable.stars = catalog
-        .stars()
-        .filter(|s| !left_out.contains(&s.id))
-        .filter_map(|s| {
-            let magnitude = s.magnitude_from(viewer);
-            let p = s.position_ly();
-            let way = DVec3::new(p[0] - viewer[0], p[1] - viewer[1], p[2] - viewer[2]);
-            (magnitude <= PICKED && way.length() > 1e-3)
-                .then(|| (way.normalize().as_vec3(), magnitude as f32, s.id))
-        })
-        .collect();
+    let mesh = if made_sky(viewer) {
+        // Another galaxy: its stars are worked out from its shape, each at its address.
+        let mut squares = Squares::default();
+        pickable.stars.clear();
+        for star in universe::seen_from(viewer, FAINTEST) {
+            let way = DVec3::from_array(star.way).normalize();
+            squares.add(way, star.color, star.magnitude as f32);
+            if star.magnitude <= PICKED
+                && let Some(system) = universe::number(star.address)
+            {
+                let id = universe::first_beacon(system);
+                pickable
+                    .stars
+                    .push((way.as_vec3(), star.magnitude as f32, id));
+            }
+        }
+        squares.mesh()
+    } else {
+        pickable.stars = catalog
+            .stars()
+            .filter(|s| !left_out.contains(&s.id))
+            .filter_map(|s| {
+                let magnitude = s.magnitude_from(viewer);
+                let p = s.position_ly();
+                let way = DVec3::new(p[0] - viewer[0], p[1] - viewer[1], p[2] - viewer[2]);
+                (magnitude <= PICKED && way.length() > 1e-3)
+                    .then(|| (way.normalize().as_vec3(), magnitude as f32, s.id))
+            })
+            .collect();
+        star_mesh(&catalog, viewer, left_out)
+    };
     commands.spawn((
         Sky,
+        CataloguedStars,
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(materials.add(StarsMaterial {
             light: Vec4::new(graphics.sky(), PIXEL_MAGNITUDE, 0.0, 0.0),
@@ -586,6 +750,15 @@ fn draw_stars(
         Transform::default(),
     ));
 }
+
+/// Whether the stars seen from there are none of the catalogue's.
+fn made_sky(viewer: [f64; 3]) -> bool {
+    universe::Galaxy::at(viewer) != Some(universe::Galaxy::MilkyWay)
+}
+
+/// The stars drawn one by one.
+#[derive(Component)]
+struct CataloguedStars;
 
 /// The squares of the stars seen from `viewer` (light years from the Sun), but those `left_out`:
 /// four corners each, all at the star's place on the sky, its colour and apparent magnitude in
@@ -616,7 +789,15 @@ fn sky_light(
     rush: Res<crate::relativity::Rush>,
     mut stars: ResMut<Assets<StarsMaterial>>,
     mut glow: ResMut<Assets<GlowMaterial>>,
+    mut galaxies: ResMut<Assets<GalaxyMaterial>>,
 ) {
+    let all: Vec<_> = galaxies.ids().collect();
+    for id in all {
+        if let Some(mut material) = galaxies.get_mut(id) {
+            material.light = Vec4::splat(GLOW * graphics.sky());
+            material.rush = rush.uniform();
+        }
+    }
     let all: Vec<_> = stars.ids().collect();
     for id in all {
         if let Some(mut material) = stars.get_mut(id) {
@@ -715,9 +896,19 @@ mod tests {
         assert!((l < 20.0 || l > 340.0) && b.abs() < 10.0, "l {l} b {b}");
     }
 
+    /// A map drawn along Andromeda's own axes, read the same way.
+    #[test]
+    fn the_shader_knows_another_galaxys_axes() {
+        let shape = universe::Galaxy::Andromeda.shape().unwrap();
+        let axes = map_axes(shape.centre);
+        let up = DVec3::from_array(shape.axes[2]).as_vec3();
+        assert!((axes * up.extend(0.0) - Vec4::Z).length() < 1e-5);
+        assert!(made_sky(shape.centre) && !made_sky([0.0; 3]));
+    }
+
     #[test]
     fn the_shader_knows_the_galaxys_axes() {
-        let axes = galactic_axes();
+        let axes = map_axes([0.0; 3]);
         for (u, v) in [(0.5, 0.5), (0.2, 0.3), (0.9, 0.7)] {
             let d = DVec3::from_array(milkyway::sky_map_direction(u, v)).as_vec3();
             let g = (axes * d.extend(0.0)).truncate();

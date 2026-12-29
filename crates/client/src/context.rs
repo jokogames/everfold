@@ -1085,6 +1085,8 @@ fn describe(thing: Thing, here: &Here, at: Vec2) -> Open {
                 }
             }
         }
+        // (Another galaxy's stars are beacons.)
+        Thing::Sky(id) if id >= mmo_protocol::universe::BEACONS => beacon(&mut open, id, here),
         Thing::Sky(id) => sky_star(&mut open, id, here),
         Thing::Surface(id, spot) => {
             beacon(&mut open, id, here);

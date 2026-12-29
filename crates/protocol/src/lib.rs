@@ -4,6 +4,7 @@
 //! The wire format of v0.1 is one JSON object per line over TCP: easy to read in a log, easy to
 //! change while the game takes shape. It will move to a binary encoding once the messages settle.
 
+pub mod afar;
 pub mod andromeda;
 pub mod caves;
 pub mod city;

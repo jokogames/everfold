@@ -333,7 +333,7 @@ pub fn look(
 const TORN: f64 = 0.7;
 
 /// How much more dust dims blue, green and red than green.
-const REDDENING: [f64; 3] = [1.34, 1.0, 0.74];
+pub(crate) const REDDENING: [f64; 3] = [1.34, 1.0, 0.74];
 
 /// How bright the bar and bulge are, against the disc at the centre.
 const BAR: f64 = 8.5;
@@ -388,11 +388,16 @@ pub const MAP_CROWD: f64 = 1.5;
 /// the galaxy's middle at u = 0.5; v from its north pole down to the south one, the rows closer to
 /// each other near the plane, where there is the most to see.
 pub fn sky_map_direction(u: f64, v: f64) -> [f64; 3] {
+    galactic_direction_to_game(map_direction(u, v))
+}
+
+/// The same, in the axes the map is drawn along.
+pub fn map_direction(u: f64, v: f64) -> [f64; 3] {
     let t = 1.0 - 2.0 * v;
     let up = MAP_CROWD * t / (1.0 + MAP_CROWD - t.abs());
     let lon = (u - 0.5) * std::f64::consts::TAU;
     let flat = (1.0 - up * up).max(0.0).sqrt();
-    galactic_direction_to_game([flat * lon.cos(), flat * lon.sin(), up])
+    [flat * lon.cos(), flat * lon.sin(), up]
 }
 
 /// A direction of the galaxy's axes (x from the Sun toward its middle, z its north) turned into the
