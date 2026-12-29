@@ -2079,6 +2079,7 @@ mod tests {
                 frame: Frame::Station,
             },
         ));
+        galaxy.quest_done("Alpha", "given-reach-ship");
         galaxy.quest_done("Alpha", "reach-ship");
         galaxy.quest_done("Alpha", "reach-ship");
         galaxy.save().unwrap();
@@ -2087,7 +2088,10 @@ mod tests {
         let a2 = again.arrive("Alpha", false).0;
         assert_eq!(a2.player_id, a.player_id);
         assert_eq!(a2.place, Some(place));
-        assert_eq!(a2.quests_done, vec!["reach-ship".to_string()]);
+        assert_eq!(
+            a2.quests_done,
+            vec!["given-reach-ship".to_string(), "reach-ship".to_string()]
+        );
         assert!(a2.universe_time >= 0.0);
         std::fs::remove_dir_all(dir).ok();
     }
@@ -2768,6 +2772,7 @@ mod tests {
             frame: Frame::Station,
         };
         assert!(galaxy.moved(alpha, "Alpha", place));
+        galaxy.quest_done("Alpha", "given-reach-ship");
         galaxy.quest_done("Alpha", "reach-ship");
         galaxy.edit(VoxelEdit {
             at: [1, 2, 3],
@@ -2784,7 +2789,10 @@ mod tests {
         let mut again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
         let welcome = again.arrive("Alpha", false).0;
         assert!(welcome.place.is_none() && welcome.station_edits.is_empty());
-        assert_eq!(welcome.quests_done, vec!["reach-ship".to_string()]);
+        assert_eq!(
+            welcome.quests_done,
+            vec!["given-reach-ship".to_string(), "reach-ship".to_string()]
+        );
         let aside = std::fs::read_to_string(dir.join("test.plan-1.json")).unwrap();
         assert_eq!(aside, older);
         std::fs::remove_dir_all(dir).ok();

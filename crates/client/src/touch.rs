@@ -88,6 +88,13 @@ pub struct Thumbs {
     pressed: Vec<Entity>,
 }
 
+impl Thumbs {
+    /// Whether a finger slides on the interface.
+    pub fn drags(&self) -> bool {
+        (self.fingers.iter()).any(|f| matches!(f.does, Role::Interface(_)) && f.strayed >= STILL)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Press {
     Key(KeyCode),
@@ -161,7 +168,7 @@ fn fingers(
     mut buttons: ResMut<ButtonInput<MouseButton>>,
     mut motion: ResMut<AccumulatedMouseMotion>,
     mut scroll: ResMut<AccumulatedMouseScroll>,
-    (nodes, clips, parents, pads): (
+    (nodes, clips, parents, pads, tips): (
         Query<(
             &ComputedNode,
             &UiGlobalTransform,
@@ -177,6 +184,7 @@ fn fingers(
             &UiGlobalTransform,
             &InheritedVisibility,
         )>,
+        Query<(), With<crate::tips::Tip>>,
     ),
     mut interactions: Query<(Entity, &mut Interaction)>,
 ) {
@@ -336,7 +344,10 @@ fn fingers(
                     }
                 }
                 hovered.extend(hits.iter().copied());
-                if ended.is_some() && finger.strayed < STILL {
+                // (Held on it, one was reading what it is: letting go does not press it.)
+                let read = time.elapsed_secs() - finger.since >= crate::tips::HOLD
+                    && hits.iter().any(|h| tips.contains(*h));
+                if ended.is_some() && finger.strayed < STILL && !read {
                     pressed.extend(hits.iter().copied());
                 }
             }

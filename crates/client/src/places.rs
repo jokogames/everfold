@@ -17,6 +17,7 @@ use crate::net::Connection;
 use crate::player::{Footing, Player};
 use crate::ship::{Helm, Helmed, Ship};
 use crate::space::{Cosmos, Origin, distance_text};
+use crate::tips::Tip;
 use crate::travel::{Autopilot, Course, Passage, set_off};
 use crate::typing::{Field, field, matches};
 use crate::ui::{self, ACCENT, BRIGHT, GO, Icon, Icons, SOFT, WARM};
@@ -183,8 +184,34 @@ fn spawn_panel(
             })
             .with_children(|tabs| {
                 for view in [View::Here, View::Kept, View::Stars] {
+                    let says = match view {
+                        View::Here => (
+                            t("Where you are", "Là où vous êtes"),
+                            t(
+                                "The places of this star's system, and how far they are.",
+                                "Les lieux du système de cette étoile, et leur distance.",
+                            ),
+                        ),
+                        View::Kept => (
+                            t("Kept places", "Lieux gardés"),
+                            t(
+                                "Those whose star you lit, wherever they are.",
+                                "Ceux dont vous avez allumé l'étoile, où qu'ils soient.",
+                            ),
+                        ),
+                        View::Stars => (
+                            t("All the stars", "Toutes les étoiles"),
+                            t(
+                                "Open one to see its worlds and go there. A quarter of them have a \
+                                 trading post.",
+                                "Ouvrez-en une pour voir ses mondes et y aller. Un quart d'entre \
+                                 elles ont un comptoir.",
+                            ),
+                        ),
+                    };
                     tabs.spawn((
                         TabButton(view),
+                        Tip::new(says.0, says.1),
                         Button,
                         Node {
                             padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
@@ -266,6 +293,13 @@ fn spawn_panel(
                     };
                     buttons.spawn((
                         Keep,
+                        Tip::new(
+                            t("Keep this place", "Garder ce lieu"),
+                            t(
+                                "It stays under Kept, for next time.",
+                                "Il reste dans les favoris, pour la prochaine fois.",
+                            ),
+                        ),
                         Button,
                         shape.clone(),
                         ui::Lights(Color::NONE, ui::FAINT),
@@ -287,6 +321,15 @@ fn spawn_panel(
                     let go = ui::ON;
                     buttons.spawn((
                         Engage,
+                        Tip::new(
+                            t("Take me there", "M'y emmener"),
+                            t(
+                                "The autopilot does it all, from where you stand: the walk to your \
+                                 ship, the way out, the journey.",
+                                "Le pilote auto s'occupe de tout, d'où que vous soyez : aller au \
+                                 vaisseau, sortir, voyager.",
+                            ),
+                        ),
                         Button,
                         Node {
                             flex_grow: 1.0,
@@ -306,6 +349,13 @@ fn spawn_panel(
                     ));
                     buttons.spawn((
                         Cancel,
+                        Tip::new(
+                            t("Stop", "Arrêter"),
+                            t(
+                                "The autopilot lets go, and the ship stops where it is.",
+                                "Le pilote auto rend la main, et le vaisseau s'arrête où il est.",
+                            ),
+                        ),
                         Button,
                         shape,
                         ui::Lights(Color::NONE, ui::FAINT),

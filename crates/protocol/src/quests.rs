@@ -3,7 +3,11 @@
 //! one table for the client and the server.
 //!
 //! A quest is done under its own id; what counts toward one that has several parts are marks, kept
-//! the same way ([`marks`]).
+//! the same way ([`counts`]).
+//!
+//! One starts with none. The thread and those on the side are asked for by people of the station
+//! ([`crate::givers`]); being given is a mark too ([`given`]), and nothing is done, nor paid, that
+//! was not given. Places worth seeing wait for now: nobody gives them, what one sees is kept.
 
 use crate::sights::{SIGHTS, WONDERS};
 
@@ -69,6 +73,8 @@ pub const POST_MARK: &str = "post-";
 pub const GROUND_MARK: &str = "ground-";
 /// The minerals held.
 pub const COLOR_MARK: &str = "color-";
+/// A quest given: this, and its id; the whole thread is given at once, with its first quest.
+pub const GIVEN_MARK: &str = "given-";
 
 pub const QUESTS: [Quest; 16] = [
     Quest {
@@ -405,6 +411,16 @@ pub fn quest(id: &str) -> Option<&'static Quest> {
     all().find(|q| q.id == id)
 }
 
+/// Whether a quest was given to who has these marks. (The first of the thread was everyone's
+/// before anyone gave it: who has done it has the thread.)
+pub fn given(quest: &Quest, has: impl Fn(&str) -> bool) -> bool {
+    match quest.kind {
+        Kind::Main => has(REACH_SHIP) || has(&format!("{GIVEN_MARK}{REACH_SHIP}")),
+        Kind::Side => has(&format!("{GIVEN_MARK}{}", quest.id)),
+        Kind::Interest => false,
+    }
+}
+
 /// Whether a mark counts toward a quest.
 pub fn counts(quest: &str, mark: &str) -> bool {
     match quest {
@@ -548,6 +564,18 @@ mod tests {
             assert!(all().filter(|q| q.kind == kind).count() >= 5);
         }
         assert_eq!(all().next().unwrap().id, REACH_SHIP);
+    }
+
+    #[test]
+    fn nothing_is_given_at_first() {
+        assert!(all().all(|q| !given(q, |_| false)));
+        let thread = |mark: &str| mark == "given-reach-ship";
+        assert!(all().all(|q| given(q, thread) == (q.kind == Kind::Main)));
+        // Who set out before anyone gave anything goes on.
+        let before = |mark: &str| mark == REACH_SHIP;
+        assert!(given(quest(SEED).unwrap(), before));
+        assert!(!given(quest(FIRST_ORE).unwrap(), before));
+        assert!(given(quest(LOT).unwrap(), |m| m == "given-first-lot"));
     }
 
     #[test]

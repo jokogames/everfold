@@ -336,6 +336,8 @@ mod tests {
             assert!(welcome.quests_done.is_empty() && out.is_some());
             let (me, _) = galaxy.come_aboard("Testing3", false);
             let mine = galaxy.new_ship("Testing3", pad(4.0)).unwrap();
+            let given = &mut galaxy.players.get_mut("Testing3").unwrap().quests_done;
+            given.push("given-reach-ship".into());
             galaxy.quest_done("Testing3", "reach-ship");
             assert_eq!(galaxy.players["Testing3"].photons, 150);
             galaxy
@@ -430,6 +432,8 @@ mod tests {
         // Creative: free.
         assert_eq!(galaxy.set_mode("Alpha", Mode::Creative), Some(Vec::new()));
         galaxy.edit_as("Alpha", voxel([9, 0, 0], 3, None)).unwrap();
+        let given = &mut galaxy.players.get_mut("Alpha").unwrap().quests_done;
+        given.push("given-first-drone".into());
         assert!(galaxy.new_drone_as("Alpha", pad(6.0)).is_some());
         assert_eq!(
             (ore(&galaxy), galaxy.players["Alpha"].photons),

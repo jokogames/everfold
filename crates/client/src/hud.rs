@@ -56,7 +56,6 @@ impl Plugin for HudPlugin {
                     toast,
                     room_title.run_if(crate::loading::loaded),
                     open_panels,
-                    name_on_hover,
                     fill_journal,
                     (click_cards, leave_quests),
                     scroll_cards,
@@ -147,6 +146,15 @@ fn spawn_plate(mut commands: Commands, session: Res<Session>, icons: Res<Icons>)
             ));
             plate.spawn((
                 PlatePurse,
+                crate::tips::Tip::new(
+                    t("Photons and raw ore", "Photons et minerai brut"),
+                    t(
+                        "Photons are the money: quests and trade bring some. Raw ore, mined with \
+                         the ship's laser, is what one builds with.",
+                        "Les photons sont la monnaie : les quêtes et le commerce en rapportent. Le \
+                         minerai brut, miné au laser du vaisseau, sert à construire.",
+                    ),
+                ),
                 Node {
                     margin: UiRect::left(Val::Px(6.0)),
                     ..row(5.0)
@@ -429,6 +437,12 @@ fn news(
                     title: t(quest.title.0, quest.title.1).to_string(),
                     color: ACCENT,
                 },
+                Said::Given(quest) => Toast {
+                    icon: face_of(quest.id),
+                    kicker: t("NEW QUEST", "NOUVELLE QUÊTE"),
+                    title: t(quest.title.0, quest.title.1).to_string(),
+                    color: ACCENT,
+                },
             };
             if !quiet {
                 toasts.say(toast);
@@ -681,8 +695,31 @@ fn great_button(
     cap: &str,
     height: f32,
 ) -> impl Bundle {
+    let says = match opens {
+        Opens::Navigation => t(
+            "Every place one can go to, and how far it is.",
+            "Tous les lieux où aller, et leur distance.",
+        ),
+        Opens::Journal => t(
+            "The quests you were given, and what they bring.",
+            "Les quêtes qu'on vous a confiées, et ce qu'elles rapportent.",
+        ),
+        Opens::Settings => t(
+            "The picture, the sound, the mouse.",
+            "L'image, le son, la souris.",
+        ),
+        Opens::Help => t(
+            "What each key does, where you are now.",
+            "Ce que fait chaque touche, là où vous êtes.",
+        ),
+        Opens::Menu => t(
+            "How one plays (survival, creative, spectator), the main menu, the way out.",
+            "La façon de jouer (survie, créatif, spectateur), le menu principal, la sortie.",
+        ),
+    };
     (
         opens,
+        crate::tips::Tip::new(name, says),
         Button,
         Lights(BUTTON, BUTTON_LIT),
         Node {
@@ -699,46 +736,12 @@ fn great_button(
         },
         BackgroundColor(BUTTON),
         BorderColor::all(ACCENT.with_alpha(EDGE)),
-        children![
-            icon(icons, face, height * 0.55, ACCENT),
-            // Its name shows only while the mouse is over it.
-            (
-                ButtonName,
-                label(name, 13.0, 600, BRIGHT),
-                Node {
-                    display: Display::None,
-                    ..default()
-                },
-            ),
-            ui::small_key(cap),
-        ],
+        children![icon(icons, face, height * 0.55, ACCENT), ui::small_key(cap),],
     )
 }
 
-#[derive(Component)]
-struct ButtonName;
-
 /// The buttons' edges, faint unless open.
 const EDGE: f32 = 0.22;
-
-/// A button's name, while the mouse is over it.
-#[allow(clippy::type_complexity)]
-fn name_on_hover(
-    buttons: Query<(&Interaction, &Children), (With<Opens>, Changed<Interaction>)>,
-    mut names: Query<&mut Node, With<ButtonName>>,
-) {
-    for (interaction, children) in &buttons {
-        for child in children.iter() {
-            if let Ok(mut node) = names.get_mut(child) {
-                node.display = if *interaction == Interaction::None {
-                    Display::None
-                } else {
-                    Display::Flex
-                };
-            }
-        }
-    }
-}
 
 /// The buttons and their keys; the journal and the navigation take each other's place.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -866,6 +869,15 @@ fn face_of(id: &str) -> Icon {
 fn leave_button(tall: f32) -> impl Bundle {
     (
         LeaveQuests,
+        crate::tips::Tip::new(
+            t("Quests or not", "Quêtes ou non"),
+            t(
+                "None has to be done. Left aside, they show nowhere until you take them up again; \
+                 nothing is lost.",
+                "Aucune n'est obligatoire. Mises de côté, elles ne se montrent plus, jusqu'à ce \
+                 que vous les repreniez ; rien n'est perdu.",
+            ),
+        ),
         Button,
         Lights(Color::NONE, BUTTON_LIT),
         BackgroundColor(Color::NONE),
@@ -1107,8 +1119,8 @@ fn quest_button(
     }
 }
 
-/// The journal's cards: the quests by their kind, then the way back to one's ship. Again when the
-/// thread has gone on.
+/// The journal's cards: the quests given, by their kind, then the way back to one's ship. Again
+/// when there is another.
 fn fill_journal(
     mut commands: Commands,
     journal: Option<Res<Journal>>,
@@ -1119,19 +1131,48 @@ fn fill_journal(
     let (Some(journal), Ok((list, filled))) = (journal, lists.single()) else {
         return;
     };
-    let thread = journal.shown(Kind::Main).len();
-    if filled && *told == thread {
+    let kinds = [Kind::Main, Kind::Side, Kind::Interest];
+    let count = kinds.iter().map(|k| journal.shown(*k).len()).sum();
+    if filled && *told == count {
         return;
     }
-    *told = thread;
+    *told = count;
     let mut list = commands.entity(list);
     list.despawn_related::<Children>();
     list.with_children(|list| {
+        if count == 0 {
+            let first = mmo_protocol::givers::GIVERS[mmo_protocol::givers::THREAD_GIVER].name;
+            let words = if crate::lang::french() {
+                format!(
+                    "Aucune quête, et rien ne presse. {first}, à l'entrée du hangar, a quelque \
+                     chose à vous demander. D'autres aussi, dans la station : un signe flotte \
+                     au-dessus d'eux."
+                )
+            } else {
+                format!(
+                    "No quest, and no hurry. {first}, by the entrance of the hangar, has something \
+                     to ask you. So have others about the station: a sign floats over them."
+                )
+            };
+            list.spawn((
+                label(words, 14.0, 400, BRIGHT),
+                Node {
+                    margin: UiRect::vertical(Val::Px(4.0)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+        }
         for (kind, name) in [
             (Kind::Main, t("MAIN STORY", "TRAME PRINCIPALE")),
             (Kind::Side, t("SIDE QUESTS", "QUÊTES SECONDAIRES")),
             (Kind::Interest, t("WORTH SEEING", "QUÊTES D'INTÉRÊT")),
         ] {
+            // (Where one is in the thread first.)
+            let mut shown = journal.shown(kind);
+            if shown.is_empty() {
+                continue;
+            }
             list.spawn((
                 kicker(name, ACCENT),
                 Node {
@@ -1139,8 +1180,6 @@ fn fill_journal(
                     ..default()
                 },
             ));
-            let mut shown = journal.shown(kind);
-            // (Where one is in the thread first.)
             if kind == Kind::Main {
                 shown.reverse();
             }
@@ -1714,11 +1753,15 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 t("Nearer, farther", "Se rapprocher, s'éloigner"),
             ),
             (
-                vec!["1–9", t("Shift", "Maj"), t("Wheel", "Molette")],
+                vec!["1–9"],
                 t(
                     "Material in hand, on the belt",
                     "Matière en main, sur la barre",
                 ),
+            ),
+            (
+                vec![t("Shift", "Maj"), t("Wheel", "Molette")],
+                t("Along the belt", "Parcourir la barre"),
             ),
             (vec!["I"], t("All the materials", "Toutes les matières")),
             (
@@ -1880,11 +1923,13 @@ fn spawn_marker(mut commands: Commands, icons: Res<Icons>) {
 }
 
 /// The marker of what is followed: the player's ship while they are on foot, then where the
-/// mining quest leads. At the screen's edge, an arrow toward it, when it is out of the view.
+/// mining quest leads; and who has the thread to give, as long as nobody took it. At the screen's
+/// edge, an arrow toward it, when it is out of the view.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn marker(
     journal: Option<Res<Journal>>,
     (session, ghost): (Res<Session>, Res<Ghost>),
+    (deck, talk): (Res<crate::station::Deck>, Res<crate::givers::Talk>),
     icons: Res<Icons>,
     toasts: Res<Toasts>,
     trail: Res<Trail>,
@@ -1907,10 +1952,19 @@ fn marker(
     else {
         return;
     };
-    let followed = journal.and_then(|j| j.followed);
+    let followed = journal.as_ref().and_then(|j| j.followed);
     let on_foot = helm.is_none_or(|h| h.ship.is_none());
+    let thread = (stations.single().ok())
+        .filter(|_| on_foot && feet.single().is_ok_and(|f| f.frame == Frame::Station))
+        .filter(|_| journal.as_deref().is_some_and(crate::givers::thread_waits))
+        .map(|station| {
+            let at = deck.givers[mmo_protocol::givers::THREAD_GIVER].at;
+            station.transform_point(Vec3::new(at[0], 1.9, at[1]))
+        });
     let target = match followed {
-        _ if ghost.on => None,
+        _ if ghost.on || talk.open => None,
+        None if thread.is_some() && talk.near.is_some() => None,
+        None if thread.is_some() => thread.map(|at| (at, t("Main thread", "Trame principale"))),
         Some(_) if on_foot => ships
             .iter()
             .find(|(ship, _)| ship.waits_for(&session.name))
@@ -1944,10 +1998,20 @@ fn marker(
         seen.set_if_neq(Visibility::Hidden);
         return;
     };
+    let size = window.size();
+    // A giver of quests close by and in the view: their own sign says it.
+    let own_sign = followed.is_none()
+        && thread.is_some_and(|at| at.distance(eye.translation()) < 15.0)
+        && camera
+            .world_to_viewport(eye, target)
+            .is_ok_and(|p| p.cmpge(Vec2::splat(20.0)).all() && p.cmple(size - 20.0).all());
+    if own_sign {
+        seen.set_if_neq(Visibility::Hidden);
+        return;
+    }
     seen.set_if_neq(Visibility::Inherited);
     // (Over it: the view's up is not always the scene's.)
     let world = target + eye.up() * 1.5;
-    let size = window.size();
     let local = eye.affine().inverse().transform_point3(world);
     let inside = (Vec2::new(90.0, 110.0), size - Vec2::new(90.0, 190.0));
     let on_screen = (local.z < -0.1)
@@ -1973,7 +2037,8 @@ fn marker(
     }
     turn.rotation = Rot2::radians(angle);
     let straight = eye.translation().distance(world);
-    let far = trail.left.filter(|_| on_foot).unwrap_or(straight);
+    let along = trail.left.filter(|_| on_foot && followed.is_some());
+    let far = along.unwrap_or(straight);
     set_text_in(&mut texts.p0(), name);
     set_text_in(&mut texts.p1(), &distance_text(f64::from(far)));
 }
