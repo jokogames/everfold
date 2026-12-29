@@ -484,6 +484,10 @@ fn receive(
     let Some(connection) = connection else {
         return;
     };
+    // While the station is built, what the server says waits: nothing is there yet to hear it.
+    if *screen.get() == Screen::Loading {
+        return;
+    }
     for event in connection.drain() {
         match event {
             NetEvent::Message(ServerMessage::Welcome(welcome)) => {

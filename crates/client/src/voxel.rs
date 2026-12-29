@@ -229,13 +229,33 @@ impl Grid {
     pub fn shape(&mut self, min: Vec3, max: Vec3, mut what: impl FnMut(Vec3) -> Option<Voxel>) {
         let lo = ((min - self.origin) / self.scale - 0.5).ceil().as_ivec3();
         let hi = ((max - self.origin) / self.scale - 0.5).floor().as_ivec3();
+        let (origin, scale) = (self.origin, self.scale);
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let p = IVec3::new(x, y, z);
-                    if let Some(v) = what(self.center(p)) {
-                        self.set(p, v);
+                let mut from = lo.x;
+                // A chunk is looked for once for each row of it, not for each voxel.
+                while from <= hi.x {
+                    let (key, first) = split(IVec3::new(from, y, z));
+                    let to = hi.x.min((key.x + 1) * CHUNK - 1);
+                    let mut chunk = self.chunks.get_mut(&key);
+                    for x in from..=to {
+                        let p = IVec3::new(x, y, z);
+                        let Some(v) = what(origin + (p.as_vec3() + 0.5) * scale) else {
+                            continue;
+                        };
+                        if !self.small.is_empty() {
+                            self.small.remove(&p);
+                        }
+                        // (Air makes no chunk.)
+                        if chunk.is_none() && v != AIR {
+                            let empty = || Box::new([AIR; CHUNK_VOLUME]);
+                            chunk = Some(self.chunks.entry(key).or_insert_with(empty));
+                        }
+                        if let Some(chunk) = &mut chunk {
+                            chunk[first + (x - from) as usize] = v;
+                        }
                     }
+                    from = to + 1;
                 }
             }
         }
@@ -1071,16 +1091,17 @@ pub fn redraw_bodies(
 /// A grid's meshes, shown under an entity spawned under `parent`, a few each frame; casting
 /// shadows or not (shadows are drawn again for every cascade: only what must hide the Sun casts
 /// them).
-pub fn spawn_grid(
+pub fn show_grid(
     parent: &mut ChildSpawnerCommands,
     grid: Grid,
+    meshes: Vec<(Finish, Mesh)>,
     queue: &mut MeshQueue,
     shadows: bool,
 ) {
     let holder = parent
         .spawn((Transform::default(), Visibility::default()))
         .id();
-    for (finish, mesh) in grid.meshes() {
+    for (finish, mesh) in meshes {
         queue.0.push_back((holder, finish, mesh, shadows));
     }
     // Kept, for what flies into it.

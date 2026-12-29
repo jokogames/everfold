@@ -28,7 +28,7 @@ use mmo_protocol::city::{
 };
 
 use super::futurist::Paints;
-use crate::voxel::{Grid, MeshQueue, hash, spawn_grid};
+use crate::voxel::{Finish, Grid, MeshQueue, hash, show_grid};
 
 /// A habitat ring: its number in [`city::RINGS`], and how far it has turned (radians).
 #[derive(Component)]
@@ -44,27 +44,54 @@ const NAVE: Vec2 = Vec2::from_array(city::NAVE);
 #[derive(Component)]
 pub struct Outside;
 
-pub fn spawn_outside(aboard: &mut ChildSpawnerCommands, queue: &mut MeshQueue) {
+pub fn spawn_outside(aboard: &mut ChildSpawnerCommands, made: Vec<Made>, queue: &mut MeshQueue) {
     aboard
         .spawn((Outside, Transform::default(), Visibility::default()))
-        .with_children(|aboard| spawn_parts(aboard, queue));
+        .with_children(|aboard| spawn_parts(aboard, made, queue));
 }
 
-fn spawn_parts(aboard: &mut ChildSpawnerCommands, queue: &mut MeshQueue) {
-    // The hull hides the Sun from the deck: it alone casts shadows.
-    spawn_grid(aboard, hull(), queue, true);
-    let parts = [near(), middle(), grand(), giants(), far()];
-    let lifts = lifts(&parts);
-    for grid in parts.into_iter().chain([lifts]) {
-        spawn_grid(aboard, grid, queue, false);
-    }
+/// A piece of it made: its voxels, and their meshes.
+pub struct Made {
+    pub grid: Grid,
+    pub meshes: Vec<(Finish, Mesh)>,
+}
 
-    // The rings, turning as fast as gives their rim the pull of the Earth: ω² r = g.
-    // Both face the spaceport's mouth (their axis along z).
-    // The arch has no spokes: they would sweep through the deck.
-    for (i, (spokes, voxel)) in [(false, 16.0), (true, 32.0)].into_iter().enumerate() {
-        let (_, radius) = city::RINGS[i];
-        let ring = ring(radius, spokes, voxel);
+/// The rings: whether they have spokes, and the size of their voxels. The arch has none: they
+/// would sweep through the deck.
+const RINGS: [(bool, f32); 2] = [(false, 16.0), (true, 32.0)];
+/// The pieces that keep still: the hull, all that stands round it, near and far, the lifts.
+const STILL: usize = 7;
+/// How many pieces the station outside is made in.
+pub const PIECES: usize = STILL + RINGS.len();
+
+/// The voxels of one of the pieces, those before it made.
+pub fn piece(n: usize, before: &[Made]) -> Grid {
+    match n {
+        0 => hull(),
+        1 => near(),
+        2 => middle(),
+        3 => grand(),
+        4 => giants(),
+        5 => far(),
+        6 => lifts(&before.iter().map(|made| &made.grid).collect::<Vec<_>>()),
+        _ => {
+            let i = n - STILL;
+            let ((spokes, voxel), (_, radius)) = (RINGS[i], city::RINGS[i]);
+            ring(radius, spokes, voxel)
+        }
+    }
+}
+
+fn spawn_parts(aboard: &mut ChildSpawnerCommands, made: Vec<Made>, queue: &mut MeshQueue) {
+    for (n, Made { grid, meshes }) in made.into_iter().enumerate() {
+        if n < STILL {
+            // The hull hides the Sun from the deck: it alone casts shadows.
+            show_grid(aboard, grid, meshes, queue, n == 0);
+            continue;
+        }
+        // The rings, turning as fast as gives their rim the pull of the Earth: ω² r = g.
+        // Both face the spaceport's mouth (their axis along z).
+        let i = n - STILL;
         aboard
             .spawn((
                 Spin {
@@ -74,22 +101,19 @@ fn spawn_parts(aboard: &mut ChildSpawnerCommands, queue: &mut MeshQueue) {
                 Transform::default(),
                 Visibility::default(),
             ))
-            .with_children(|turning| spawn_grid(turning, ring, queue, false));
+            .with_children(|turning| show_grid(turning, grid, meshes, queue, false));
     }
 }
 
 /// The ground of each terrace of the station, and of the lift there.
-fn grounds(parts: &[Grid]) -> Vec<Option<Vec3>> {
-    let hull = hull();
+fn grounds(parts: &[&Grid]) -> Vec<Option<Vec3>> {
     city::terraces()
         .iter()
         .map(|t| {
             let at = Vec3::from(t.at);
             let under =
-                |g: &Grid| g.floor_under(at.xz() - 0.3, at.xz() + 0.3, at.y + 0.5, at.y - 14.0);
-            parts
-                .iter()
-                .chain([&hull])
+                |g: &&Grid| g.floor_under(at.xz() - 0.3, at.xz() + 0.3, at.y + 0.5, at.y - 14.0);
+            (parts.iter())
                 .filter_map(under)
                 .reduce(f32::max)
                 .map(|y| at.with_y(y))
@@ -98,7 +122,7 @@ fn grounds(parts: &[Grid]) -> Vec<Option<Vec3>> {
 }
 
 /// The lifts of the terraces, each standing on its ground.
-fn lifts(parts: &[Grid]) -> Grid {
+fn lifts(parts: &[&Grid]) -> Grid {
     let mut grid = Grid::new(0.25);
     let p = Paints::new(&mut grid);
     for at in grounds(parts).into_iter().flatten() {
@@ -781,8 +805,10 @@ mod tests {
     #[test]
     fn one_can_stand_on_every_terrace() {
         let parts = [near(), middle(), grand(), giants(), far()];
+        let hull = hull();
+        let all: Vec<&Grid> = parts.iter().chain([&hull]).collect();
         let mut bad = Vec::new();
-        for (t, ground) in city::terraces().iter().zip(grounds(&parts)) {
+        for (t, ground) in city::terraces().iter().zip(grounds(&all)) {
             let Some(ground) = ground else {
                 bad.push(format!("{}: no ground", t.en));
                 continue;

@@ -14,6 +14,7 @@ use std::f32::consts::TAU;
 use crate::Screen;
 use crate::menu::{ACCENT, FAINT};
 use crate::player::CameraRig;
+use crate::station::{Deck, Works};
 use crate::voxel::{MeshBudget, MeshQueue, VoxelBody};
 
 /// Triangles handed to the GPU each frame while loading: nobody is playing, so more than in game,
@@ -30,7 +31,9 @@ const STUCK_FRAMES: u32 = 30;
 /// Past this, the screen goes whatever is left: never stuck on a driver that keeps compiling.
 const GIVE_UP_SECONDS: f64 = 90.0;
 const FADE_SECONDS: f64 = 0.8;
-/// Shares of the bar: building, then the turn, then the last pipelines.
+/// Shares of the bar: the station built, then its meshes sent (from one to the other), then the
+/// turn, then the last pipelines.
+const WORKS_SHARE: f32 = 0.55;
 const BUILD_SHARE: f32 = 0.7;
 const SWEEP_SHARE: f32 = 0.25;
 
@@ -131,6 +134,7 @@ fn start(
         frames: 0,
         started: time.elapsed_secs_f64(),
     });
+    commands.insert_resource(Works::default());
     budget.0 = LOADING_TRIANGLES_PER_FRAME;
     commands
         .spawn((
@@ -203,13 +207,36 @@ pub fn sky() -> impl Bundle {
     )
 }
 
-/// On the loading screen for a frame or two, so it is drawn before the station is built.
-fn board(mut loading: ResMut<Loading>, mut next: ResMut<NextState<Screen>>) {
+/// On the loading screen, drawn first, while the station is built a piece at a time.
+fn board(
+    mut loading: ResMut<Loading>,
+    mut works: ResMut<Works>,
+    deck: Res<Deck>,
+    mut next: ResMut<NextState<Screen>>,
+    mut bars: Query<&mut Node, With<Bar>>,
+    mut steps: Query<&mut Text, With<Step>>,
+) {
     loading.frames += 1;
-    if loading.frames >= 2 {
+    if loading.frames < 3 {
+        return;
+    }
+    works.advance(&deck);
+    for mut bar in &mut bars {
+        bar.width = Val::Percent(100.0 * WORKS_SHARE * works.share());
+    }
+    for mut text in &mut steps {
+        if text.0.is_empty() {
+            text.0 = building().to_string();
+        }
+    }
+    if works.done() {
         loading.frames = 0;
         next.set(Screen::Playing);
     }
+}
+
+fn building() -> &'static str {
+    t("Building the station", "Construction de la station")
 }
 
 /// The bar's fill, 0 to 1, from the phase, the work left and the turn's progress.
@@ -221,7 +248,7 @@ fn fraction(phase: Phase, work: usize, most_work: usize, turned: f32) -> f32 {
             } else {
                 1.0 - work.min(most_work) as f32 / most_work as f32
             };
-            BUILD_SHARE * built
+            WORKS_SHARE + (BUILD_SHARE - WORKS_SHARE) * built
         }
         Phase::Sweep { .. } => BUILD_SHARE + SWEEP_SHARE * turned.clamp(0.0, 1.0),
         Phase::Settle { calm, .. } => {
@@ -348,7 +375,7 @@ fn show(
         bar.width = Val::Percent(100.0 * fill);
     }
     let step = match loading.phase {
-        Phase::Build => t("Building the station", "Construction de la station"),
+        Phase::Build => building(),
         Phase::Sweep { .. } => t("Preparing the shaders", "Préparation des shaders"),
         Phase::Settle { .. } => t("Final preparations", "Derniers préparatifs"),
     };
@@ -394,6 +421,7 @@ fn forget(
         commands.entity(screen).despawn();
     }
     commands.remove_resource::<Loading>();
+    commands.remove_resource::<Works>();
     commands.remove_resource::<Arrived>();
     budget.0 = graphics.triangles();
 }
@@ -474,10 +502,10 @@ mod tests {
     }
 
     #[test]
-    fn no_work_seen_is_an_empty_bar() {
-        assert_eq!(fraction(Phase::Build, 0, 0, 0.0), 0.0);
-        // More work than ever seen (it grew since) is not below empty.
-        assert_eq!(fraction(Phase::Build, 50, 10, 0.0), 0.0);
+    fn no_work_seen_leaves_the_bar_where_the_station_took_it() {
+        assert_eq!(fraction(Phase::Build, 0, 0, 0.0), WORKS_SHARE);
+        // More work than ever seen (it grew since) does not take the bar back.
+        assert_eq!(fraction(Phase::Build, 50, 10, 0.0), WORKS_SHARE);
     }
 
     #[test]
