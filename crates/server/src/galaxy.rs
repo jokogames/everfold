@@ -67,7 +67,7 @@ fn any_design(id: u64) -> Design {
 }
 
 /// A ship as it is kept.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Clone, Debug)]
 struct ShipRecord {
     name: String,
     owner: String,

@@ -25,10 +25,6 @@ pub struct Hit {
 type Plane = (usize, bool, u16, u8, Voxel, [u8; 4]);
 
 impl Grid {
-    pub fn divided(&self, cell: IVec3) -> Option<&Node> {
-        self.small.get(&cell)
-    }
-
     /// A cell given its parts, air too: it is one voxel if they are all alike.
     pub fn divide(&mut self, cell: IVec3, node: Node) {
         match node {
