@@ -57,12 +57,13 @@ fn vertex(v: Vertex) -> Out {
     var clip = mesh_position_local_to_clip(world_from_local, vec4<f32>(place, 1.0));
     let flux = pow(10.0, -0.4 * (v.star.w - light.y)) * light.x * bright;
     // Pixels from the centre to the square's edge; the point's own falloff fits within.
-    let radius = clamp(1.6 * pow(max(flux, 1e-6), 0.2), 1.6, 9.0);
-    let peak = flux * 2.6 / (radius * radius);
+    let radius = clamp(1.25 * pow(max(flux, 1e-6), 0.17), 1.25, 7.0);
+    let peak = flux * 2.0 / (radius * radius);
     clip = vec4<f32>(clip.xy + v.corner * radius * 2.0 / view.viewport.zw * clip.w, clip.zw);
     out.clip = clip;
     out.corner = v.corner;
-    out.color = v.star.rgb * shifted * min(peak, 40.0);
+    // (Their colours deeper than an eye sees them: as a long exposure does.)
+    out.color = pow(v.star.rgb, vec3<f32>(1.6)) * shifted * min(peak, 40.0);
     return out;
 }
 

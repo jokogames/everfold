@@ -464,6 +464,10 @@ pub fn beacons() -> Vec<Beacon> {
         let planet = crate::sol::FIRST_SMALL + i;
         all.push(beacon(en, fr, SOL, Anchor::Planet(planet)));
     }
+    // The named clouds of gas.
+    for (k, n) in crate::nebulae::nebulae().iter().enumerate() {
+        all.push(beacon(n.en, n.fr, first_nebula() + k, Anchor::Star));
+    }
     all
 }
 
@@ -598,6 +602,7 @@ pub fn systems() -> Vec<StarSystem> {
     let mut all = vec![crate::sol::sol(), proxima()];
     all.extend(crate::reach::reachable().iter().map(|r| r.system.clone()));
     all.extend(crate::exotic::exotics().iter().map(|e| e.system.clone()));
+    all.extend(crate::nebulae::nebulae().iter().map(crate::nebulae::system));
     for (i, s) in all.iter_mut().enumerate() {
         s.index = i as u64;
     }
@@ -607,6 +612,11 @@ pub fn systems() -> Vec<StarSystem> {
 /// The first system number of the rare things'.
 pub fn first_exotic() -> usize {
     crate::reach::FIRST + crate::reach::reachable().len()
+}
+
+/// The first system number of the named clouds of gas ([`crate::nebulae`]).
+pub fn first_nebula() -> usize {
+    first_exotic() + crate::exotic::exotics().len()
 }
 
 /// The beacons that came after the platform's: the rare things of the sky, then the other stars of
@@ -2173,6 +2183,9 @@ pub fn catalog_position(system: usize) -> [f64; 3] {
         .and_then(|k| crate::exotic::exotics().get(k))
     {
         return e.position;
+    }
+    if let Some(n) = crate::nebulae::of(system) {
+        return n.from_sun();
     }
     let id = catalog_star(system);
     crate::stars::Catalog::parse(crate::stars::BRIGHT)

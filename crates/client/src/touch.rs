@@ -778,7 +778,8 @@ fn offer(
         landed: ship.is_some_and(|(s, _)| matches!(s.frame, Frame::Ground { .. })),
         warping: ship.is_some_and(|(s, _)| s.warp.is_some()),
         steered: autopilot.engaged(),
-        mines: bore.near
+        mines: helm.gas.is_some()
+            || bore.near
             || ship.is_some_and(|(s, at)| crate::ship::may_mine(s.frame, at.translation)),
         asks: asked(KeyCode::KeyE),
         // (Elsewhere, the button of the quest's card.)

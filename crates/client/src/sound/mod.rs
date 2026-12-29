@@ -488,6 +488,9 @@ fn flight(
     let rushing = boosted;
     want(Rush, if rushing { 0.5 } else { 0.0 }, 1.0);
     let wind = if on_world { 0.3 } else { 0.75 * air };
+    // (Gas rushing into the scoop, by how thick it is.)
+    let scoop = helm.scooping.map_or(0.0, |(_, rate)| 0.2 + 0.1 * rate);
+    let wind = wind.max(scoop);
     want(Wind, wind, 1.0 + 0.5 * air);
     want(Station, if aboard { 0.14 } else { 0.0 }, 1.0);
     let burns = kit.at_it && kit.tool == Some(mmo_protocol::dig::Tool::Laser);

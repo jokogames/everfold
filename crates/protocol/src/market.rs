@@ -43,9 +43,14 @@ pub enum Good {
     Platinum,
     Iridium,
     Diamond,
+    // What ships take in the clouds between the stars (`gas`).
+    Hydrogen,
+    Oxygen,
+    Stardust,
+    Organics,
 }
 
-pub const GOODS: [Good; 21] = [
+pub const GOODS: [Good; 25] = [
     Good::Ore,
     Good::Iron,
     Good::Copper,
@@ -67,6 +72,10 @@ pub const GOODS: [Good; 21] = [
     Good::Platinum,
     Good::Iridium,
     Good::Diamond,
+    Good::Hydrogen,
+    Good::Oxygen,
+    Good::Stardust,
+    Good::Organics,
 ];
 
 impl Good {
@@ -84,7 +93,25 @@ impl Good {
         MINERALS.into_iter().find(|m| m.good() == self)
     }
 
+    /// Of the gas between the stars: its two names and its colour.
+    fn gas(self) -> Option<(&'static str, &'static str, [f32; 3])> {
+        Some(match self {
+            Good::Hydrogen => ("Hydrogen", "Hydrogène", [0.95, 0.35, 0.42]),
+            Good::Oxygen => ("Oxygen", "Oxygène", [0.3, 0.85, 0.8]),
+            Good::Stardust => ("Stardust", "Poussière d'étoiles", [0.85, 0.7, 0.5]),
+            Good::Organics => (
+                "Interstellar molecules",
+                "Molécules interstellaires",
+                [0.62, 0.45, 0.9],
+            ),
+            _ => return None,
+        })
+    }
+
     pub fn name(self, french: bool) -> &'static str {
+        if let Some((en, fr, _)) = self.gas() {
+            return if french { fr } else { en };
+        }
         match self.mineral() {
             Some(mineral) => mineral.name(french),
             None if french => "Minerai brut",
@@ -93,6 +120,9 @@ impl Good {
     }
 
     pub fn color(self) -> [f32; 3] {
+        if let Some((_, _, color)) = self.gas() {
+            return color;
+        }
         self.mineral().map_or([0.55, 0.45, 0.4], |m| m.look().color)
     }
 
@@ -120,6 +150,10 @@ impl Good {
             Good::Platinum => 130.0,
             Good::Iridium => 170.0,
             Good::Diamond => 260.0,
+            Good::Hydrogen => 3.0,
+            Good::Oxygen => 11.0,
+            Good::Stardust => 7.0,
+            Good::Organics => 32.0,
         }
     }
 

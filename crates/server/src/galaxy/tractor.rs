@@ -16,7 +16,7 @@ use mmo_protocol::rules::{
     self, ASTEROID_CENTER, ASTEROID_RADIUS, ASTEROID_RELIEF, HANGAR_HEIGHT, HANGAR_X, HANGAR_Z,
     MOUTH_Z, distance,
 };
-use mmo_protocol::{ServerMessage, ShipPlace, quests};
+use mmo_protocol::{ServerMessage, ShipPlace};
 
 use super::{Galaxy, ShipRecord};
 
@@ -731,12 +731,9 @@ impl Galaxy {
             }
         } else if unloads && hold >= 1.0 && rules::in_hangar(place.position) {
             let owner = ship.owner.clone();
-            if let Some(record) = self.players.get_mut(&owner) {
-                ship.hold = 0.0;
-                record.ore += hold as u64;
-                let ore = record.ore;
-                self.dirty = true;
-                self.achieve(&owner, quests::FIRST_ORE);
+            if self.players.contains_key(&owner) {
+                let brought = ship.empty();
+                let ore = self.brought(&owner, brought).unwrap_or_default();
                 told.push(has(0));
                 told.push(ServerMessage::Delivered { owner, ore });
             }
