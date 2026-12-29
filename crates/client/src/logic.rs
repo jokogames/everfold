@@ -8,12 +8,12 @@
 use std::collections::{BTreeSet, HashMap};
 
 use bevy::prelude::*;
-use mmo_protocol::logic::{self, Cell, FIRST, KINDS, Kind, LAST};
+use mmo_protocol::logic::{self, Cell, FIRST, KINDS, Kind, LAST, Spot};
 use mmo_protocol::nav::Frame;
 use mmo_protocol::{ClientMessage, ServerMessage, platform};
 
 use crate::Session;
-use crate::compas::{Bodies, Compas, meet};
+use crate::compas::{Aim, Bodies, Compas, meet};
 use crate::device::{ScreenMaterial, link_color};
 use crate::lang::t;
 use crate::net::Connection;
@@ -81,28 +81,28 @@ pub fn choices(grid: &Grid) -> Vec<Voxel> {
 /// What the logic of each grid is, as the server tells it (the station's grid is `None`).
 #[derive(Resource, Default)]
 pub struct Wiring {
-    links: HashMap<Option<u64>, BTreeSet<(Cell, Cell)>>,
+    links: HashMap<Option<u64>, BTreeSet<(Spot, Spot)>>,
     /// Looks still to be put on the voxels: a grid not drawn yet waits for it, a while.
-    pending: Vec<(Option<u64>, Cell, bool, f64)>,
+    pending: Vec<(Option<u64>, Spot, bool, f64)>,
     /// The doors open: their paints, to close them again.
     open: HashMap<(Option<u64>, Cell), Voxel>,
     /// The gate picked as a parent in build mode.
-    parent: Option<(Option<u64>, IVec3)>,
+    parent: Option<(Option<u64>, Spot)>,
     /// The lasers on, as last told ([`crate::laser`]).
     pub firing: BTreeSet<(Option<u64>, Cell)>,
 }
 
 impl Wiring {
-    fn is_linked(&self, ship: Option<u64>, from: IVec3, to: IVec3) -> bool {
+    fn is_linked(&self, ship: Option<u64>, from: Spot, to: Spot) -> bool {
         self.links
             .get(&ship)
-            .is_some_and(|l| l.contains(&(from.to_array(), to.to_array())))
+            .is_some_and(|l| l.contains(&(from, to)))
     }
 
     fn lit(
         &mut self,
         ship: Option<u64>,
-        cells: impl IntoIterator<Item = Cell>,
+        cells: impl IntoIterator<Item = Spot>,
         on: bool,
         now: f64,
     ) {
@@ -221,7 +221,7 @@ fn start(session: Res<Session>, time: Res<Time>, mut wiring: ResMut<Wiring>) {
 }
 
 /// A ship's links: of Special's platform, only what was changed of them is told.
-fn links_of(ship: &mmo_protocol::Ship) -> BTreeSet<(Cell, Cell)> {
+fn links_of(ship: &mmo_protocol::Ship) -> BTreeSet<(Spot, Spot)> {
     if ship.platform {
         platform::changed(&[], &ship.links).1.into_iter().collect()
     } else {
@@ -271,18 +271,25 @@ fn apply(time: Res<Time>, mut wiring: ResMut<Wiring>, mut bodies: Bodies) {
     }
     let now = time.elapsed_secs_f64();
     let pending = std::mem::take(&mut wiring.pending);
-    for (ship, cell, on, until) in pending {
+    for (ship, spot, on, until) in pending {
         let Some((_, mut body, _, _)) = bodies
             .iter_mut()
             .find(|(_, _, _, s)| s.map(|s| s.id) == ship)
         else {
             if until > now {
-                wiring.pending.push((ship, cell, on, until));
+                wiring.pending.push((ship, spot, on, until));
             }
             continue;
         };
-        let at = IVec3::from_array(cell);
-        let voxel = body.grid.get(at);
+        let (cell, at) = (spot.cell, IVec3::from_array(spot.cell));
+        let voxel = body.grid.at_spot(spot);
+        if !spot.is_whole() {
+            let look = logic::look(voxel, on);
+            if Kind::of(voxel).is_some() && look != voxel {
+                body.carve(at, spot.small, look);
+            }
+            continue;
+        }
         if let Some(kind) = Kind::of(voxel).filter(|k| *k != Kind::Shutter) {
             if on && kind.shines() {
                 wiring.firing.insert((ship, cell));
@@ -325,32 +332,31 @@ fn link(
     if !keys.just_pressed(KeyCode::KeyV) {
         return;
     }
-    let Some((body, ship, cell)) = compas.aimed() else {
+    let aimed = compas.aimed().and_then(|aim| {
+        let (_, body, _, _) = bodies.get(aim.body).ok()?;
+        Some((&body.grid, aim.ship, aim.spot(&body.grid)))
+    });
+    let Some((grid, ship, spot)) = aimed else {
         wiring.parent = None;
         return;
     };
-    let paint = |cell| {
-        bodies
-            .get(body)
-            .map_or(AIR, |(_, b, _, _)| b.grid.get(cell))
-    };
-    let speaks = Kind::of(paint(cell)).is_some_and(Kind::speaks);
+    let speaks = Kind::of(grid.at_spot(spot)).is_some_and(Kind::speaks);
     match wiring.parent {
-        Some(parent) if parent == (ship, cell) => wiring.parent = None,
-        Some((grid, from)) if grid == ship => {
+        Some(parent) if parent == (ship, spot) => wiring.parent = None,
+        Some((of, from)) if of == ship => {
             // (Refused, the hint says why.)
-            let there = wiring.is_linked(ship, from, cell);
-            if (there || logic::may_link(paint(from), paint(cell)))
+            let there = wiring.is_linked(ship, from, spot);
+            if (there || logic::may_link(grid.at_spot(from), grid.at_spot(spot)))
                 && let Some(connection) = &connection
             {
                 connection.send(ClientMessage::Link {
                     ship,
-                    from: from.to_array(),
-                    to: cell.to_array(),
+                    from,
+                    to: spot,
                 });
             }
         }
-        _ if speaks => wiring.parent = Some((ship, cell)),
+        _ if speaks => wiring.parent = Some((ship, spot)),
         _ => wiring.parent = None,
     }
 }
@@ -369,17 +375,22 @@ fn press(
     mut at_one: ResMut<Aimed>,
 ) {
     let building = compas.as_ref().is_some_and(|c| c.active);
-    let is_switch = |body: Entity, cell: IVec3| {
-        bodies
-            .get(body)
-            .is_ok_and(|(_, b, _, _)| Kind::of(b.grid.get(cell)) == Some(Kind::Activator))
+    // The activator aimed at, and its middle.
+    let switch = |aim: Aim| {
+        let (_, body, at, _) = bodies.get(aim.body).ok()?;
+        let spot = aim.spot(&body.grid);
+        let is = Kind::of(body.grid.at_spot(spot)) == Some(Kind::Activator);
+        is.then(|| {
+            let middle = at.transform_point(body.grid.spot_box(spot).0);
+            (aim.ship, spot, middle)
+        })
     };
     let aimed = if building {
         compas
             .as_ref()
             .and_then(|c| c.aimed())
-            .filter(|(body, _, cell)| is_switch(*body, *cell))
-            .map(|(_, ship, cell)| (ship, cell))
+            .and_then(switch)
+            .map(|(ship, spot, _)| (ship, spot))
     } else if let (None, Ok((at, footing))) = (helm.ship, players.single()) {
         let look = Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch) * Vec3::NEG_Z;
         let eyes = at.translation + Vec3::Y * 1.6;
@@ -391,13 +402,9 @@ fn press(
             rig.distance + PRESS_REACH,
             footing.frame,
         )
-        .filter(|aim| {
-            is_switch(aim.body, aim.cell)
-                && bodies.get(aim.body).is_ok_and(|(_, b, t, _)| {
-                    t.transform_point(b.grid.center(aim.cell)).distance(eyes) < PRESS_REACH
-                })
-        })
-        .map(|aim| (aim.ship, aim.cell))
+        .and_then(switch)
+        .filter(|(_, _, middle)| middle.distance(eyes) < PRESS_REACH)
+        .map(|(ship, spot, _)| (ship, spot))
     } else {
         None
     };
@@ -409,13 +416,10 @@ fn press(
             Visibility::Hidden
         });
     }
-    if let (Some((ship, cell)), true, Some(connection)) =
+    if let (Some((ship, at)), true, Some(connection)) =
         (aimed, keys.just_pressed(KeyCode::KeyE), &connection)
     {
-        connection.send(ClientMessage::Press {
-            ship,
-            at: cell.to_array(),
-        });
+        connection.send(ClientMessage::Press { ship, at });
     }
 }
 
@@ -524,19 +528,23 @@ fn draw(
             };
             if let Some(links) = wiring.links.get(&grid) {
                 for (from, to) in links {
-                    let (from, to) = (IVec3::from_array(*from), IVec3::from_array(*to));
-                    let (a, b) = (body.grid.center(from), body.grid.center(to));
+                    let ((a, _), (b, side)) = (body.grid.spot_box(*from), body.grid.spot_box(*to));
                     if !(near(a) || near(b)) {
                         continue;
                     }
-                    let lit = body.grid.get(from);
+                    let lit = body.grid.at_spot(*from);
                     let Some(kind) = Kind::of(lit) else {
                         continue;
                     };
                     let mesh = &beams.links[kind.index()][logic::is_lit(lit) as usize];
                     // The line, and a thicker end where it comes to the child.
-                    let way = (b - a).normalize_or_zero() * body.grid.scale;
-                    for (from, to, width) in [(a, b, 0.018), (b - way * 1.1, b - way * 0.5, 0.05)] {
+                    let way = (b - a).normalize_or_zero() * side;
+                    // (As thin as the child is small.)
+                    let thin = side / body.grid.scale;
+                    for (from, to, width) in [
+                        (a, b, 0.018 * thin),
+                        (b - way * 1.1, b - way * 0.5, 0.05 * thin),
+                    ] {
                         commands.spawn((
                             LinkBeam,
                             ChildOf(entity),
@@ -548,12 +556,12 @@ fn draw(
                     }
                 }
             }
-            if let Some((g, cell)) = wiring.parent
+            if let Some((g, spot)) = wiring.parent
                 && g == grid
             {
-                let c = body.grid.center(cell);
+                let (c, side) = body.grid.spot_box(spot);
                 // A frame of light round it, its edges.
-                let r = body.grid.scale * 0.58;
+                let r = side * 0.58;
                 for axis in 0..3 {
                     for (u, v) in [(-r, -r), (r, -r), (r, r), (-r, r)] {
                         let mut a = Vec3::ZERO;
@@ -567,7 +575,7 @@ fn draw(
                             ChildOf(entity),
                             Mesh3d(beams.frame.clone()),
                             MeshMaterial3d(beams.parent.clone()),
-                            along(c + a, c + b, body.grid.scale * 0.05),
+                            along(c + a, c + b, side * 0.05),
                             bevy::light::NotShadowCaster,
                         ));
                     }
@@ -581,18 +589,19 @@ fn draw(
         .map(|k| k.name(crate::lang::french()));
     // With a parent picked, what V would do of the voxel aimed at.
     let pair = wiring.parent.zip(compas.aimed()).and_then(|(parent, aim)| {
-        let (_, body, _, _) = bodies.get(aim.0).ok()?;
-        let paint = body.grid.get(aim.2);
-        Some(if parent == (aim.1, aim.2) {
+        let (_, body, _, _) = bodies.get(aim.body).ok()?;
+        let spot = aim.spot(&body.grid);
+        let paint = body.grid.at_spot(spot);
+        Some(if parent == (aim.ship, spot) {
             t("V: let this block go", "V : lâcher ce bloc")
-        } else if parent.0 != aim.1 {
+        } else if parent.0 != aim.ship {
             t(
                 "Not on the same ship: no link possible",
                 "Pas sur le même vaisseau : aucun lien possible",
             )
-        } else if wiring.is_linked(aim.1, parent.1, aim.2) {
+        } else if wiring.is_linked(aim.ship, parent.1, spot) {
             t("V: unlink", "V : délier")
-        } else if logic::may_link(body.grid.get(parent.1), paint) {
+        } else if logic::may_link(body.grid.at_spot(parent.1), paint) {
             t("V: link", "V : relier")
         } else {
             t(

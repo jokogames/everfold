@@ -1082,7 +1082,7 @@ fn platform(
             for cell in *pressed {
                 connection.send(mmo_protocol::ClientMessage::Press {
                     ship: Some(platform.id),
-                    at: *cell,
+                    at: (*cell).into(),
                 });
             }
         }
@@ -1260,7 +1260,7 @@ fn drone(
     if scenario.step == 1 && elapsed > 6.0 {
         connection.send(mmo_protocol::ClientMessage::Press {
             ship: Some(ship.id),
-            at: mmo_protocol::drone::SWITCH,
+            at: mmo_protocol::drone::SWITCH.into(),
         });
         scenario.step = 2;
     }
@@ -1594,6 +1594,66 @@ fn scenario(
             }
             wanted.step = 1;
         }
+        (Some("gates"), 0) if elapsed > 1.0 => {
+            // A board of small gates, line after line: a switch, and what it goes through.
+            use mmo_protocol::logic::{Kind, Spot};
+            use mmo_protocol::small::{Small, SmallEdit};
+            if let (Some(mut compas), Ok(mut body), Some(connection)) =
+                (compas, insides.single_mut(), &pilot.connection)
+            {
+                transform.translation = Vec3::new(9.0, 0.0, -36.0);
+                compas.fly_out(Vec3::new(5.5, 1.55, -45.0));
+                compas.set_grain(2);
+                rig.yaw = 0.0;
+                rig.pitch = -0.1;
+                let spot = |x: u16, y: u16| Spot {
+                    cell: [20 + i32::from(x / 4), 5 + i32::from(y / 4), -186],
+                    small: Small {
+                        grain: 2,
+                        at: [x % 4, y % 4, 3],
+                    },
+                };
+                let kinds = [
+                    Kind::Activator,
+                    Kind::Or,
+                    Kind::Not,
+                    Kind::And,
+                    Kind::Xor,
+                    Kind::Delay,
+                    Kind::Pulse,
+                    Kind::Or,
+                ];
+                for y in 0..8 {
+                    for x in 0..16 {
+                        let kind = kinds[usize::from(if x == 0 { 0 } else { 1 + (x + y) % 7 })];
+                        let Spot { cell, small } = spot(x, y);
+                        body.carve(IVec3::from_array(cell), small, kind.paint());
+                        connection.send(mmo_protocol::ClientMessage::Carve {
+                            edit: SmallEdit {
+                                at: cell,
+                                small,
+                                voxel: kind.paint(),
+                                ship: None,
+                            },
+                        });
+                    }
+                    for x in 1..16 {
+                        connection.send(mmo_protocol::ClientMessage::Link {
+                            ship: None,
+                            from: spot(x - 1, y),
+                            to: spot(x, y),
+                        });
+                    }
+                    if y % 2 == 0 {
+                        connection.send(mmo_protocol::ClientMessage::Press {
+                            ship: None,
+                            at: spot(0, y),
+                        });
+                    }
+                }
+            }
+            wanted.step = 1;
+        }
         (Some("small"), 0) if elapsed > 1.0 => {
             // Two globes of the same size, in cells and in voxels four times smaller; the second
             // told to the server, piece by piece, as a player would set it.
@@ -1726,8 +1786,8 @@ fn scenario(
             {
                 connection.send(mmo_protocol::ClientMessage::Link {
                     ship: None,
-                    from: [12, 13, -376],
-                    to: [12, 12, -376],
+                    from: [12, 13, -376].into(),
+                    to: [12, 12, -376].into(),
                 });
                 wanted.step = 2;
             }
@@ -1817,11 +1877,14 @@ fn scenario(
                 for (from, to) in links {
                     connection.send(mmo_protocol::ClientMessage::Link {
                         ship: None,
-                        from,
-                        to,
+                        from: from.into(),
+                        to: to.into(),
                     });
                 }
-                connection.send(mmo_protocol::ClientMessage::Press { ship: None, at: a });
+                connection.send(mmo_protocol::ClientMessage::Press {
+                    ship: None,
+                    at: a.into(),
+                });
                 *route = voxels
                     .iter()
                     .map(|(at, _)| IVec3::from_array(*at).as_vec3())

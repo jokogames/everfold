@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use mmo_protocol::caves::{self, Ore};
-use mmo_protocol::logic::{self, Circuit};
+use mmo_protocol::logic::{self, Circuit, Spot};
 use mmo_protocol::market::{self, Good, Lot};
 use mmo_protocol::modes;
 use mmo_protocol::nav::{self, Anchor, Frame, Nav, Warp, Way};
@@ -228,9 +228,9 @@ struct Saved {
     next_ship: u64,
     /// The station's logic: its links, and the activators on.
     #[serde(default)]
-    station_links: Vec<([i32; 3], [i32; 3])>,
+    station_links: Vec<(Spot, Spot)>,
     #[serde(default)]
-    station_latched: Vec<[i32; 3]>,
+    station_latched: Vec<Spot>,
     /// The ore taken out of the caves: each cave by its frame, and its cells.
     #[serde(default)]
     gathered: Vec<(Frame, Vec<[i32; 3]>)>,
@@ -273,9 +273,9 @@ struct SavedShip {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     small: small::Packed,
     #[serde(default)]
-    links: Vec<([i32; 3], [i32; 3])>,
+    links: Vec<(Spot, Spot)>,
     #[serde(default)]
-    latched: Vec<[i32; 3]>,
+    latched: Vec<Spot>,
 }
 
 pub struct Galaxy {
@@ -382,19 +382,21 @@ impl Galaxy {
                     let mut circuits = BTreeMap::new();
                     circuits.insert(
                         None,
-                        Circuit::new(
+                        Circuit::read(
                             saved.station_edits.iter().map(|e| (e.at, e.voxel)),
-                            saved.station_links.iter().copied(),
-                            saved.station_latched.iter().copied(),
+                            &Divided::new(&saved.station_small),
+                            &saved.station_links,
+                            &saved.station_latched,
                         ),
                     );
                     for (&id, ship) in &saved.ships {
                         circuits.insert(
                             Some(id),
-                            Circuit::new(
+                            Circuit::read(
                                 ship.voxels.iter().copied(),
-                                ship.links.iter().copied(),
-                                ship.latched.iter().copied(),
+                                &Divided::new(&ship.small),
+                                &ship.links,
+                                &ship.latched,
                             ),
                         );
                     }
@@ -1023,20 +1025,30 @@ impl Galaxy {
         .unwrap_or(0)
     }
 
+    /// The same for a block, small or not.
+    fn block_at(&self, ship: Option<u64>, at: Spot) -> u8 {
+        let whole = self.voxel(ship, at.cell);
+        if whole != small::SPLIT {
+            return if at.is_whole() { whole } else { 0 };
+        }
+        let divided = match ship {
+            None => Some(&self.station_small),
+            Some(id) => self.ships.get(&id).map(|s| &s.small),
+        };
+        divided
+            .and_then(|d| d.get(at.cell)?.voxel(at.small))
+            .filter(|(small, _)| *small == at.small)
+            .map_or(0, |(_, paint)| paint)
+    }
+
     /// A link of a grid's logic made or taken away: whether it is there now, `None` if refused.
-    pub fn link(
-        &mut self,
-        presence: u64,
-        ship: Option<u64>,
-        from: [i32; 3],
-        to: [i32; 3],
-    ) -> Option<bool> {
+    pub fn link(&mut self, presence: u64, ship: Option<u64>, from: Spot, to: Spot) -> Option<bool> {
         if !self.at_grid(presence, ship) {
             return None;
         }
         // (One that is there may always be taken away.)
         let there = self.circuits.get(&ship)?.linked(from, to);
-        if !there && !logic::may_link(self.voxel(ship, from), self.voxel(ship, to)) {
+        if !there && !logic::may_link(self.block_at(ship, from), self.block_at(ship, to)) {
             return None;
         }
         let made = self.circuits.get_mut(&ship)?.link(from, to)?;
@@ -1089,7 +1101,7 @@ impl Galaxy {
     }
 
     /// E on an activator: whether it was one.
-    pub fn press(&mut self, presence: u64, ship: Option<u64>, at: [i32; 3]) -> bool {
+    pub fn press(&mut self, presence: u64, ship: Option<u64>, at: Spot) -> bool {
         if !self.at_grid(presence, ship) {
             return false;
         }

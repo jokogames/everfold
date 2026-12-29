@@ -6,9 +6,11 @@ use std::collections::BTreeMap;
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use mmo_protocol::small::{KEPT, Node, SPLIT, Small};
+use mmo_protocol::small::{FINEST, KEPT, Node, SPLIT, Small, gates};
 
-use super::{AIR, CHUNK, CHUNK_VOLUME, Faces, Finish, GLOW, Grid, Voxel, VoxelBody};
+use mmo_protocol::logic::Spot;
+
+use super::{AIR, CHUNK, CHUNK_VOLUME, Faces, Finish, GLOW, Grid, Voxel, VoxelBody, device};
 
 /// What a ray meets.
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +70,40 @@ impl Grid {
         }
     }
 
+    /// The voxel, small or not, that has a point in it: `at` in cells.
+    pub fn leaf(&self, cell: IVec3, at: Vec3) -> (Small, Voxel) {
+        let Some(node) = self.small.get(&cell) else {
+            return (Small::WHOLE, self.get(cell));
+        };
+        let n = f32::from(1u16 << FINEST);
+        let within = ((at - cell.as_vec3()) * n).floor();
+        let at = within.clamp(Vec3::ZERO, Vec3::splat(n - 1.0)).to_array();
+        node.voxel(Small {
+            grain: FINEST,
+            at: at.map(|c| c as u16),
+        })
+        .unwrap_or((Small::WHOLE, AIR))
+    }
+
+    /// What is exactly there: nothing where the voxel is larger, or divided.
+    pub fn at_spot(&self, spot: Spot) -> Voxel {
+        let cell = IVec3::from_array(spot.cell);
+        match self.small.get(&cell) {
+            None if spot.is_whole() => self.get(cell),
+            None => AIR,
+            Some(node) => node
+                .voxel(spot.small)
+                .filter(|(small, _)| *small == spot.small)
+                .map_or(AIR, |(_, paint)| paint),
+        }
+    }
+
+    /// Its middle, in the grid's frame, and its side, metres.
+    pub fn spot_box(&self, spot: Spot) -> (Vec3, f32) {
+        let middle = self.origin + Vec3::from_array(spot.middle()) * self.scale;
+        (middle, spot.small.corner().1 * self.scale)
+    }
+
     /// A point (in the grid's frame) from a cell's corner, the cell being 1.
     pub fn within(&self, cell: IVec3, p: Vec3) -> Vec3 {
         (p - self.origin) / self.scale - cell.as_vec3()
@@ -122,7 +158,33 @@ impl Grid {
             let cell = key * CHUNK + local;
             if let Some(node) = self.small.get(&cell) {
                 self.mesh_cell(cell, node, out);
+                self.small_devices(cell, node, false, out);
             }
+        }
+    }
+
+    /// The active blocks of a divided cell: all of them, or their screens.
+    pub(super) fn small_devices(
+        &self,
+        cell: IVec3,
+        node: &Node,
+        screens: bool,
+        out: &mut HashMap<Finish, Faces>,
+    ) {
+        let hides =
+            |v: Voxel| v != AIR && !matches!(self.finish(v), Finish::Glass | Finish::Screen);
+        let empty = |v: Voxel| v == AIR || self.finish(v) == Finish::Glass;
+        for (spot, paint) in gates(cell.to_array(), node) {
+            let at = IVec3::from_array(spot.small.at.map(i32::from));
+            let near = device::SIDES_OF.map(|n| self.part(cell, spot.small.grain, at + n));
+            // (An active block fills little of its cell, but not of a small one's.)
+            let open = near.each_ref().map(|part| part.any(&empty));
+            if near.iter().all(|part| part.all(&hides)) || open == [false; 6] {
+                continue;
+            }
+            let (center, scale) = self.spot_box(spot);
+            let place = device::Place { center, scale };
+            device::draw_small(out, place, paint, self.color(paint), open, screens);
         }
     }
 
@@ -230,6 +292,10 @@ impl Part<'_> {
             Part::Of(node) => node.all(is),
         }
     }
+
+    fn any(&self, is: &impl Fn(Voxel) -> bool) -> bool {
+        !self.all(&|v| !is(v))
+    }
 }
 
 /// Where a ray enters a cube, and by which face (none from inside).
@@ -257,14 +323,25 @@ fn enters(from: Vec3, dir: Vec3, corner: Vec3, side: f32) -> Option<(f32, IVec3)
 impl VoxelBody {
     /// Part of a cell changed.
     pub fn carve(&mut self, cell: IVec3, small: Small, voxel: Voxel) {
+        let spot = Spot {
+            cell: cell.to_array(),
+            small,
+        };
+        let was = self.grid.at_spot(spot);
         self.grid.carve(cell, small, voxel);
-        self.touched(cell);
+        // (Only turned on or off: its look alone.)
+        if device::same_block(was, voxel) {
+            self.relit(cell, voxel);
+        } else {
+            self.touched(cell);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mmo_protocol::logic::{Kind, look};
 
     fn grid() -> (Grid, Voxel, Voxel) {
         let mut grid = Grid::new(0.25);
@@ -308,6 +385,52 @@ mod tests {
         assert!(grid.solid_in(near(0.04).0, near(0.04).1));
         assert_eq!(grid.at_point(Vec3::splat(slot)), AIR);
         assert_eq!(grid.at_point(Vec3::splat(0.01)), a);
+    }
+
+    #[test]
+    fn small_active_blocks_are_told_apart_and_drawn() {
+        let (mut grid, _, _) = grid();
+        crate::logic::paints(&mut grid);
+        let (gate, lit) = (Kind::And.paint(), look(Kind::And.paint(), true));
+        for x in 0..2 {
+            for y in 0..2 {
+                for z in 0..2 {
+                    grid.carve(IVec3::ZERO, small([x, y, z]), gate);
+                }
+            }
+        }
+        // Eight alike are eight still.
+        let spot = |at| Spot {
+            cell: [0; 3],
+            small: small(at),
+        };
+        assert_eq!(grid.at_spot(spot([1, 1, 1])), gate);
+        let coarse = Small {
+            grain: 1,
+            at: [0; 3],
+        };
+        let one = Spot {
+            cell: [0; 3],
+            small: coarse,
+        };
+        assert_eq!(grid.at_spot(one), AIR);
+        assert_eq!(
+            grid.leaf(IVec3::ZERO, Vec3::splat(0.3)),
+            (small([1, 1, 1]), gate)
+        );
+        let (middle, side) = grid.spot_box(spot([1, 0, 0]));
+        assert!((middle.x - 0.09375).abs() < 1e-6 && side == 0.0625);
+        // Each shows its three open sides, on or off.
+        let screens = |grid: &Grid| {
+            let mut out = HashMap::new();
+            grid.small_devices(IVec3::ZERO, &grid.node(IVec3::ZERO), true, &mut out);
+            let mesh = out.remove(&Finish::Screen).unwrap().build();
+            mesh.indices().unwrap().len() / 6
+        };
+        assert_eq!(screens(&grid), 24);
+        grid.carve(IVec3::ZERO, small([1, 1, 1]), lit);
+        assert_eq!(screens(&grid), 24);
+        assert_eq!(grid.at_spot(spot([1, 1, 1])), lit);
     }
 
     #[test]

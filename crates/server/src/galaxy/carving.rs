@@ -3,8 +3,8 @@
 //! know nothing of it. Of the station, the server knows only what was changed: a part of a cell
 //! nobody touched is [`KEPT`].
 
-use mmo_protocol::logic::{Cell, Kind};
-use mmo_protocol::small::{KEPT, Node, SPLIT, SmallEdit};
+use mmo_protocol::logic::{Cell, Kind, Spot, unlit};
+use mmo_protocol::small::{KEPT, Node, SPLIT, Small, SmallEdit};
 use mmo_protocol::{MAX_BASE_REACH, MAX_SHIP_REACH, ServerMessage, VoxelEdit};
 
 use super::{Galaxy, MAX_EDIT_REACH, MAX_PAINT};
@@ -48,11 +48,12 @@ impl Galaxy {
         match was {
             Some((SPLIT, Some(node))) => {
                 self.station_edits.insert(at, SPLIT);
-                if let Some(circuit) = self.circuits.get_mut(&None) {
-                    circuit.set(at, 0);
-                }
+                self.rewire(None, at, Small::WHOLE, 0);
                 let mut told = vec![whole(0)];
                 told.extend(carved(at, None, &node));
+                for (small, paint) in node.leaves() {
+                    self.rewire(None, at, small, paint);
+                }
                 self.station_small.put(at, node);
                 told
             }
@@ -66,9 +67,7 @@ impl Galaxy {
             }
             None => {
                 self.station_edits.remove(&at);
-                if let Some(circuit) = self.circuits.get_mut(&None) {
-                    circuit.set(at, 0);
-                }
+                self.rewire(None, at, Small::WHOLE, 0);
                 vec![whole(0)]
             }
         }
@@ -76,7 +75,8 @@ impl Galaxy {
 
     /// A player changes a voxel smaller than a cell. In survival an ore opens a cell: what one
     /// then sets in it is free.
-    pub fn carve_as(&mut self, name: &str, edit: SmallEdit) -> Carving {
+    pub fn carve_as(&mut self, name: &str, mut edit: SmallEdit) -> Carving {
+        edit.voxel = unlit(edit.voxel);
         // What the station was built of is nobody's to take: only what players set there.
         if edit.ship.is_none() && edit.voxel == 0 && !self.set_by_someone(&edit) {
             return Carving::Refused(Vec::new());
@@ -148,9 +148,13 @@ impl Galaxy {
             && (1..=self.properties.grain).contains(&edit.small.grain)
             && edit.at.iter().all(|c| c.abs() <= reach)
             && edit.voxel <= MAX_PAINT
-            // (Active blocks are whole.)
-            && Kind::of(edit.voxel).is_none()
+            // (Not all active blocks may be small, and none is cut.)
+            && Kind::of(edit.voxel).is_none_or(Kind::may_be_small)
             && Kind::of(here).is_none()
+            && divided
+                .get(edit.at)
+                .and_then(|node| node.voxel(edit.small))
+                .is_none_or(|(there, paint)| there == edit.small || Kind::of(paint).is_none())
             && room
     }
 
@@ -168,6 +172,7 @@ impl Galaxy {
                 KEPT => self.station_edits.remove(&at),
                 now => self.station_edits.insert(at, now),
             };
+            self.rewire(None, at, small, voxel);
             return Carving::Taken;
         };
         let Some(record) = self.ships.get_mut(&id) else {
@@ -184,7 +189,20 @@ impl Galaxy {
             self.circuits.remove(&Some(id));
             return Carving::Removed;
         }
+        self.rewire(ship, at, small, voxel);
         Carving::Taken
+    }
+
+    /// A grid's logic told of a voxel changed.
+    fn rewire(&mut self, ship: Option<u64>, at: Cell, small: Small, voxel: u8) {
+        if Kind::of(voxel).is_none() && !self.circuits.contains_key(&ship) {
+            return;
+        }
+        let circuit = self.circuits.entry(ship).or_default();
+        circuit.set(Spot { cell: at, small }, voxel);
+        if circuit.is_empty() {
+            self.circuits.remove(&ship);
+        }
     }
 
     /// What is where a refused change was to be. (Of what was never changed of the station, the
@@ -207,7 +225,10 @@ impl Galaxy {
             return vec![ServerMessage::Edited { edit }];
         }
         let leaves = match divided {
-            Some(node) => node.leaves_in(edit.small),
+            Some(node) => match node.voxel(edit.small) {
+                Some((gate, paint)) if Kind::of(paint).is_some() => vec![(gate, paint)],
+                _ => node.leaves_in(edit.small),
+            },
             None => vec![(edit.small, whole)],
         };
         leaves
@@ -244,7 +265,6 @@ mod tests {
     use super::*;
     use crate::galaxy::ShipEdit;
     use mmo_protocol::ShipPlace;
-    use mmo_protocol::small::Small;
 
     fn galaxy(name: &str) -> (std::path::PathBuf, Galaxy) {
         let dir = std::env::temp_dir().join(format!("mmo-small-{name}-{}", std::process::id()));
@@ -338,7 +358,7 @@ mod tests {
         // Neither the core, nor active blocks, nor nonsense.
         for refused in [
             edit(Some(id), [0; 3], (1, [0; 3]), 7),
-            edit(Some(id), [2, 0, 0], (1, [0; 3]), Kind::And.paint()),
+            edit(Some(id), [2, 0, 0], (1, [0; 3]), Kind::Thruster.paint()),
             edit(Some(id), [2, 0, 0], (1, [2, 0, 0]), 7),
             edit(Some(id), [2, 0, 0], (0, [0; 3]), 7),
             edit(Some(id), [2, 0, 0], (1, [0; 3]), KEPT),
@@ -346,6 +366,49 @@ mod tests {
             let outcome = galaxy.carve_as("Ada", refused);
             assert!(matches!(outcome, Carving::Refused(_)), "{refused:?}");
         }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn small_gates_are_linked_kept_and_never_cut() {
+        let (dir, mut galaxy) = galaxy("gates");
+        galaxy.arrive("Ada", true);
+        let id = a_ship(&mut galaxy);
+        let cell = [1, 0, 0];
+        let (switch, gate) = ((2, [0; 3]), (2, [1, 0, 0]));
+        let set = |galaxy: &mut Galaxy, small, kind: Kind| {
+            galaxy.carve_as("Ada", edit(Some(id), cell, small, kind.paint()))
+        };
+        assert_eq!(set(&mut galaxy, switch, Kind::Activator), Carving::Taken);
+        assert_eq!(set(&mut galaxy, gate, Kind::Not), Carving::Taken);
+        let spot = |small: (u8, [u16; 3])| Spot {
+            cell,
+            small: edit(None, cell, small, 0).small,
+        };
+        let (from, to) = (spot(switch), spot(gate));
+        assert_eq!(galaxy.block_at(Some(id), to), Kind::Not.paint());
+        assert_eq!(galaxy.block_at(Some(id), spot((1, [0; 3]))), 0);
+        let circuit = galaxy.circuits.get_mut(&Some(id)).unwrap();
+        assert_eq!(circuit.link(from, to), Some(true));
+        assert!(circuit.press(from));
+        for _ in 0..3 {
+            circuit.step();
+        }
+        assert!(!circuit.is_on(to));
+        // Not a part of one.
+        let cut = edit(Some(id), cell, (3, [0; 3]), 0);
+        galaxy.properties.grain = 3;
+        let refused = galaxy.carve_as("Ada", cut);
+        assert!(matches!(refused, Carving::Refused(told) if told.len() == 1));
+        galaxy.save().unwrap();
+        let mut again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let circuit = &again.circuits[&Some(id)];
+        assert_eq!(circuit.links(), vec![(from, to)]);
+        assert!(circuit.is_on(from));
+        // Taken off, all together: nothing of them is left.
+        let off = edit(Some(id), cell, (1, [0; 3]), 0);
+        assert_eq!(again.carve_as("Ada", off), Carving::Taken);
+        assert!(!again.circuits.contains_key(&Some(id)));
         std::fs::remove_dir_all(&dir).ok();
     }
 
