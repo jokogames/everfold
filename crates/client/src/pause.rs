@@ -69,7 +69,7 @@ fn escape(
     context: Res<crate::context::Context>,
     belt: Res<crate::inventory::Belt>,
     lift: Res<crate::station::lift::Lift>,
-    counter: Res<crate::market::Counter>,
+    (counter, talk): (Res<crate::market::Counter>, Res<crate::givers::Talk>),
 ) {
     // (Not while it is held: the keys forgotten below would seem pressed anew.)
     let pressed = typed
@@ -82,6 +82,7 @@ fn escape(
         || belt.open
         || lift.open
         || counter.open
+        || talk.open
         || typing.0.is_some();
     let was = pause.open;
     if pressed && !other {
@@ -151,8 +152,26 @@ fn modes(panel: &mut ChildSpawnerCommands, icons: &Icons, now: Mode) {
                     Mode::Spectator => Icon::Eye,
                 };
                 let color = if on { ACCENT } else { SOFT };
+                let says = match mode {
+                    Mode::Survival => t(
+                        "One mines and trades, and building takes ore. The quests pay in photons.",
+                        "On mine, on commerce, et construire demande du minerai. Les quêtes \
+                         rapportent des photons.",
+                    ),
+                    Mode::Creative => t(
+                        "Building takes nothing, but nothing is sold or bought.",
+                        "Construire ne coûte rien, mais rien ne se vend ni ne s'achète.",
+                    ),
+                    Mode::Spectator => t(
+                        "Unseen, through walls, and as fast as one likes: one looks and changes \
+                         nothing.",
+                        "Invisible, à travers les murs et aussi vite qu'on veut : on regarde, sans \
+                         rien changer.",
+                    ),
+                };
                 line.spawn((
                     Does::Play(mode),
+                    crate::tips::Tip::new(mode.name(french()), says),
                     Button,
                     Lights(rest, ui::LIT),
                     BackgroundColor(rest),

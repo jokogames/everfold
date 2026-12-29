@@ -17,6 +17,7 @@ mod device;
 mod entry;
 mod fauna;
 mod ghost;
+mod givers;
 mod graphics;
 mod hud;
 mod human;
@@ -51,6 +52,7 @@ mod station;
 mod suit;
 mod system;
 mod terrain;
+mod tips;
 mod touch;
 mod town;
 mod trail;
@@ -336,6 +338,8 @@ pub fn main() {
                 ghost::GhostPlugin,
                 market::MarketPlugin,
                 suit::SuitPlugin,
+                givers::GiversPlugin,
+                tips::TipsPlugin,
             ),
         ))
         .add_systems(OnExit(Screen::Playing), end_session);

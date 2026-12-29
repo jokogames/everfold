@@ -389,7 +389,7 @@ fn grab_cursor(
     mut belt: ResMut<crate::inventory::Belt>,
     lift: Res<crate::station::lift::Lift>,
     pause: Res<crate::pause::Pause>,
-    mut counter: ResMut<crate::market::Counter>,
+    (mut counter, mut talk): (ResMut<crate::market::Counter>, ResMut<crate::givers::Talk>),
     mut mouse: ResMut<Mouse>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
@@ -422,6 +422,9 @@ fn grab_cursor(
         if counter.open {
             counter.open = false;
         }
+        if talk.open {
+            talk.open = false;
+        }
     }
     let open = journal.open
         || places.open
@@ -430,6 +433,7 @@ fn grab_cursor(
         || belt.open
         || lift.open
         || counter.open
+        || talk.open
         || pause.open;
     let fingers = crate::touch::on();
     let held = (mouse.taken || fingers) && !alt && !open;

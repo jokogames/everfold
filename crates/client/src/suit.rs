@@ -900,6 +900,16 @@ fn spawn_panel(mut commands: Commands, icons: Res<Icons>) {
                         ..ui::panel(UiRect::axes(Val::Px(18.0), Val::Px(8.0)))
                     },
                     ui::paper(ACCENT),
+                    crate::tips::Tip::new(
+                        t("In the suit", "En combinaison"),
+                        t(
+                            "Your speed, and how far your ship's hull is. The suit flies back to \
+                             it by itself when asked: one is never lost.",
+                            "Votre vitesse, et la distance de la coque du vaisseau. La combinaison \
+                             y revient toute seule si on le demande : on n'est jamais perdu.",
+                        ),
+                    )
+                    .key("E"),
                 ))
                 .with_children(|desk| {
                     desk.spawn(icon(&icons, Icon::Person, 20.0, ACCENT));

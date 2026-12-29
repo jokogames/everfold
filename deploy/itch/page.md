@@ -28,7 +28,7 @@
 
 **In the browser, you play alone**, and your galaxy is kept in this browser. **The downloads for Windows, Linux and Android play online**, in the galaxy everyone shares. Pick a name and board. The two galaxies are apart: what you build in one is not in the other.
 
-**Controls:** W A S D to walk, mouse to look, E to use, B to build, J for the journal, Tab for the navigation. Hold Alt to free the mouse, then right click anything to head there. On a phone, two thumbs are enough.
+**Controls:** W A S D to walk, mouse to look, wheel to draw the view nearer or farther, E to use, B to build, P for the autopilot, J for the journal, Tab for the navigation. Hold Alt to free the mouse, then right click anything to head there. On a phone, two thumbs are enough.
 
 **The game is in development:** expect changes. On Windows and Linux, the itch app keeps it up to date. If you download it by hand, come back here for new versions.
 
@@ -44,7 +44,7 @@
 
 **Dans le navigateur, tu joues seul**, et ta galaxie est gardée dans ce navigateur. **Les versions à télécharger, pour Windows, Linux et Android, se jouent en ligne**, dans la galaxie que tout le monde partage. Choisis un nom et embarque. Les deux galaxies sont séparées : ce que tu construis dans l'une n'est pas dans l'autre.
 
-**Commandes :** Z Q S D pour marcher, la souris pour regarder, E pour utiliser, B pour construire, J pour le journal, Tab pour la navigation. Maintiens Alt pour libérer la souris, puis fais un clic droit sur n'importe quoi pour t'y diriger. Sur téléphone, deux pouces suffisent.
+**Commandes :** Z Q S D pour marcher, la souris pour regarder, la molette pour rapprocher ou éloigner la vue, E pour utiliser, B pour construire, P pour le pilote auto, J pour le journal, Tab pour la navigation. Maintiens Alt pour libérer la souris, puis fais un clic droit sur n'importe quoi pour t'y diriger. Sur téléphone, deux pouces suffisent.
 
 **Le jeu est en développement :** il va changer. Sous Windows et Linux, l'application itch le garde à jour. Si tu le télécharges à la main, repasse ici pour les nouvelles versions.
 

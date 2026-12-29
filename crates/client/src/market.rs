@@ -22,6 +22,7 @@ use crate::space::Cosmos;
 use crate::station::Station;
 use crate::station::futurist::Paints;
 use crate::system::Frames;
+use crate::tips::Tip;
 use crate::ui::{self, ACCENT, BRIGHT, GO, Icon, Icons, Lights, SOFT, WARM};
 use crate::voxel::{Finish, Grid, MeshQueue, Solid, Voxel, hash};
 use crate::{InGame, Screen, Session};
@@ -375,6 +376,135 @@ fn press(
 }
 
 /// A button: its words, and whether it does anything now.
+/// What is said of a button pointed at: what it does, or why it does nothing now.
+fn tip_of(does: Does, can: bool) -> Tip {
+    let (title, text) = match does {
+        Does::Tab(false) => (
+            t("Market", "Marché"),
+            t(
+                "Sold to the post and bought from it at once, at the price of this star.",
+                "On vend au comptoir et on lui achète tout de suite, au prix de cette étoile.",
+            ),
+        ),
+        Does::Tab(true) => (
+            t("Auctions", "Enchères"),
+            t(
+                "Between players: one sets one's own price, and is paid when someone takes the \
+                 lot, even while away.",
+                "Entre joueurs : chacun fixe son prix, et touche ses photons quand quelqu'un prend \
+                 le lot, même absent.",
+            ),
+        ),
+        Does::Unload => (
+            t("Unload", "Décharger"),
+            t(
+                "The ore of your ship's hold becomes yours, to sell or to build with.",
+                "Le minerai de la soute devient le vôtre, à vendre ou pour construire.",
+            ),
+        ),
+        Does::Amount(_) => (
+            t("How many at a time", "Combien à la fois"),
+            t(
+                "For each sale, each purchase and each lot.",
+                "Pour chaque vente, chaque achat et chaque lot.",
+            ),
+        ),
+        Does::Sell(..) if can => (
+            t("Sell", "Vendre"),
+            t(
+                "What you get is after the +. Another star may give more.",
+                "Ce que vous touchez est après le +. Une autre étoile donne peut-être plus.",
+            ),
+        ),
+        Does::Sell(..) => (
+            t("Not now", "Pas maintenant"),
+            t(
+                "You do not have that many, or you are playing in creative.",
+                "Vous n'en avez pas autant, ou vous jouez en créatif.",
+            ),
+        ),
+        Does::Buy(..) if can => (
+            t("Buy", "Acheter"),
+            t(
+                "What you pay is after the −: a little more than the post gives for it.",
+                "Ce que vous payez est après le − : un peu plus que ce que le comptoir en donne.",
+            ),
+        ),
+        Does::Buy(..) | Does::Take(_) if !can => (
+            t("Not now", "Pas maintenant"),
+            t(
+                "Not enough photons, no room for more, or you are playing in creative.",
+                "Pas assez de photons, plus de place, ou vous jouez en créatif.",
+            ),
+        ),
+        Does::NextGood => (
+            t("What to sell", "Quoi vendre"),
+            t(
+                "Press for the next good.",
+                "Appuyez pour la matière suivante.",
+            ),
+        ),
+        Does::Cheaper | Does::Dearer => (
+            t("Your price", "Votre prix"),
+            t(
+                "In photons, for the whole lot. Cheaper goes faster.",
+                "En photons, pour tout le lot. Moins cher part plus vite.",
+            ),
+        ),
+        Does::Offer(..) if can => (
+            t("Put up for sale", "Mettre en vente"),
+            t(
+                "The lot leaves your stock until someone takes it, or you take it back. Every \
+                 post shows it.",
+                "Le lot quitte vos réserves jusqu'à ce que quelqu'un le prenne, ou que vous le \
+                 retiriez. Tous les comptoirs l'affichent.",
+            ),
+        ),
+        Does::Offer(..) => (
+            t("Not now", "Pas maintenant"),
+            t(
+                "You do not have that many, or you are playing in creative.",
+                "Vous n'en avez pas autant, ou vous jouez en créatif.",
+            ),
+        ),
+        Does::Withdraw(_) => (
+            t("Take back", "Retirer"),
+            t(
+                "The lot is no longer for sale and comes back to you whole.",
+                "Le lot n'est plus en vente et vous revient en entier.",
+            ),
+        ),
+        Does::Take(_) => (
+            t("Buy the lot", "Acheter le lot"),
+            t(
+                "All of it, at the price asked, paid to its seller.",
+                "En entier, au prix demandé, versé à qui le vend.",
+            ),
+        ),
+        _ => ("", ""),
+    };
+    Tip::new(title, text)
+}
+
+/// Where a good is found.
+fn tip_of_good(good: Good) -> Tip {
+    let text = if good == Good::Ore {
+        t(
+            "Mined with the ship's laser in the asteroids, and what one builds with. The number \
+             in gold is the price of one.",
+            "Se mine au laser du vaisseau dans les astéroïdes, et sert à construire. Le nombre \
+             doré est le prix d'une unité.",
+        )
+    } else {
+        t(
+            "Found in the caves of the worlds, on foot. The number in gold is the \
+             price of one.",
+            "Se trouve à pied dans les grottes des mondes. Le nombre doré est le prix d'une unité.",
+        )
+    };
+    Tip::new(good.name(french()), text)
+}
+
 fn button(does: Does, words: String, wide: f32, color: Color, can: bool) -> impl Bundle {
     // (What is picked is in the accent's colour.)
     let rest = match can {
@@ -399,6 +529,7 @@ fn button(does: Does, words: String, wide: f32, color: Color, can: bool) -> impl
         BackgroundColor(rest),
         BorderColor::all(ink.with_alpha(0.3)),
         Pressable(does, can),
+        tip_of(does, can),
         children![(Pickable::IGNORE, ui::label(words, 13.0, 600, ink))],
     )
 }
@@ -632,6 +763,7 @@ fn goods(list: &mut ChildSpawnerCommands, built: &Built, now: f64) {
         let can_sell = built.pays && has >= sells;
         let can_buy = built.pays && costs <= purse.photons && has + buys <= good.most();
         list.spawn((
+            tip_of_good(good),
             Node {
                 padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
                 border_radius: ui::corners(8.0),

@@ -844,6 +844,8 @@ pub struct Deck {
     pub doors: Vec<Door>,
     pub props: Vec<Prop>,
     pub npcs: Vec<Npc>,
+    /// Among them, who gives the quests, in the order of [`crate::givers::GIVERS`].
+    pub givers: Vec<Npc>,
     /// The ground one cannot walk through: rectangles on the deck, in metres.
     obstacles: Vec<([f32; 2], [f32; 2])>,
     /// For each cell, the obstacles within a metre of it.
@@ -869,6 +871,7 @@ impl Deck {
             doors: Vec::new(),
             props: Vec::new(),
             npcs: Vec::new(),
+            givers: Vec::new(),
             obstacles: Vec::new(),
             near: vec![Vec::new(); (size[0] * size[1]) as usize],
             reached: Vec::new(),
@@ -920,7 +923,71 @@ impl Deck {
         let entrance = [rules::ENTRANCE[0], rules::ENTRANCE[2]];
         let ways = deck.ways(entrance, None);
         deck.reached = ways.iter().map(Option::is_some).collect();
+        for giver in &crate::givers::GIVERS {
+            let npc = deck.place(giver, &clear);
+            deck.givers.push(npc);
+            deck.npcs.push(npc);
+        }
         deck
+    }
+
+    /// Where a giver of quests stands: the first beside who arrives, the others the nearest they can
+    /// to where they would be, clear of all, with room before them, looking toward a door.
+    fn place(&self, giver: &crate::givers::Giver, clear: &[([f32; 2], [f32; 2])]) -> Npc {
+        let look = |at: [f32; 2], to: [f32; 2]| heading_along([to[0] - at[0], to[1] - at[1]]);
+        let npc = |at, heading| Npc {
+            at,
+            heading,
+            role: giver.role,
+            pose: Pose::Talking,
+        };
+        if giver.room == Kind::Hangar {
+            // (Ahead, on their right: in the view at once, off the way to the ships.)
+            let arrival = [rules::ARRIVAL[0], rules::ARRIVAL[2]];
+            let at = [arrival[0] + 2.3, arrival[1] - 4.4];
+            return npc(at, look(at, arrival));
+        }
+        let room = (rooms().iter().position(|r| r.kind == giver.room)).expect("a room of the kind");
+        let ([x0, z0], [x1, z1]) = rooms()[room].bounds();
+        let wanted = [
+            (x0 + x1) / 2.0 + giver.at[0] * (x1 - x0),
+            (z0 + z1) / 2.0 + giver.at[1] * (z1 - z0),
+        ];
+        let door = (self.doors.iter())
+            .filter(|d| d.sides.contains(&(room as u8)))
+            .map(|d| d.at)
+            .min_by(|a, b| {
+                let far = |d: &[f32; 2]| (d[0] - wanted[0]).hypot(d[1] - wanted[1]);
+                far(a).total_cmp(&far(b))
+            })
+            .unwrap_or(wanted);
+        let mut spots: Vec<[f32; 2]> = Vec::new();
+        for i in 1..((x1 - x0) * 2.0) as i32 {
+            for k in 1..((z1 - z0) * 2.0) as i32 {
+                spots.push([x0 + i as f32 * 0.5, z0 + k as f32 * 0.5]);
+            }
+        }
+        let far = |p: &[f32; 2]| (p[0] - wanted[0]).hypot(p[1] - wanted[1]);
+        spots.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        let good = |p: &[f32; 2]| {
+            let heading = look(*p, door);
+            let ahead = [p[0] - heading.sin() * 1.5, p[1] - heading.cos() * 1.5];
+            let there = |p: [f32; 2]| {
+                let cell = cell_of(p);
+                self.index(cell[0], cell[1])
+                    .is_some_and(|i| self.reached[i])
+                    && self.room_index(p[0], p[1]) == Some(room)
+            };
+            there(*p)
+                && there(ahead)
+                && self.walkable(p[0], p[1], 0.8)
+                && self.walkable(ahead[0], ahead[1], 0.4)
+                && !clear
+                    .iter()
+                    .any(|c| (0..2).all(|k| p[k] > c.0[k] && p[k] < c.1[k]))
+        };
+        let at = spots.into_iter().find(good).unwrap_or(wanted);
+        npc(at, look(at, door))
     }
 
     fn index(&self, x: i32, z: i32) -> Option<usize> {
