@@ -86,6 +86,13 @@ enum Sound {
     Landing,
     /// A pick on rock.
     Strike(u8),
+    /// Gas out of its pocket, rock cracking, rock falling, a blow to the suit.
+    Burst,
+    Crack,
+    Fall,
+    Alarm,
+    /// A pulse sent through the rock.
+    Ping,
     Click,
     Open,
     Close,
@@ -112,7 +119,7 @@ enum Sound {
 use Sound::*;
 
 /// In the order they are made: what is heard first, first.
-const ALL: [Sound; 30] = [
+const ALL: [Sound; 35] = [
     Click,
     Chords,
     StepDeck(0),
@@ -141,6 +148,11 @@ const ALL: [Sound; 30] = [
     Strike(0),
     Strike(1),
     Strike(2),
+    Crack,
+    Fall,
+    Burst,
+    Alarm,
+    Ping,
     Laser,
     Line,
 ];
@@ -155,6 +167,11 @@ impl Sound {
             StepDeck(k) => synth::step_deck(k.into()),
             StepGround(k) => synth::step_ground(k.into()),
             Strike(k) => synth::strike(k.into()),
+            Burst => synth::burst(),
+            Crack => synth::crack(),
+            Fall => synth::fall(),
+            Alarm => synth::alarm(),
+            Ping => synth::ping(),
             Landing => synth::landing(),
             Click => synth::click(),
             Open => synth::panel(true),
@@ -510,36 +527,54 @@ fn flight(
 /// What was so at the last frame.
 #[derive(Default)]
 struct Before {
-    panels: [bool; 2],
+    panels: [bool; 3],
     done: Option<f64>,
     engaged: bool,
     flying: bool,
     warp: Option<Way>,
     hold: u32,
     struck: u32,
+    below: [u32; 4],
+    failing: bool,
+    pings: u32,
+    bettered: u32,
     started: bool,
 }
 
 /// What happens once.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn events(
     mut player: Speaker,
     journal: Option<Res<Journal>>,
     panel: Res<NavPanel>,
     autopilot: Res<Autopilot>,
-    (helm, kit): (Res<Helm>, Res<crate::dig::tool::Kit>),
+    (helm, kit, descent, scanner, tools): (
+        Res<Helm>,
+        Res<crate::dig::tool::Kit>,
+        Res<crate::dig::descent::Descent>,
+        Res<crate::dig::scanner::Scanner>,
+        Res<crate::dig::workshop::Tools>,
+    ),
     flown: Query<&Ship, With<Helmed>>,
     mut before: Local<Before>,
 ) {
     let ship = flown.single().ok();
     let is = Before {
-        panels: [panel.open, journal.as_ref().is_some_and(|j| j.open)],
+        panels: [
+            panel.open,
+            journal.as_ref().is_some_and(|j| j.open),
+            tools.open,
+        ],
         done: journal.and_then(|j| j.done_at),
         engaged: autopilot.engaged(),
         flying: helm.ship.is_some(),
         warp: ship.and_then(|s| s.warp).map(|w| w.way),
         hold: ship.map_or(0, |s| s.hold),
         struck: kit.given,
+        below: descent.heard,
+        failing: descent.failing(),
+        pings: scanner.sent,
+        bettered: tools.bettered,
         started: true,
     };
     let was = std::mem::replace(&mut *before, is);
@@ -580,6 +615,23 @@ fn events(
     }
     if is.struck != was.struck && kit.tool == Some(mmo_protocol::dig::Tool::Pick) {
         player.play(Strike((is.struck % 3) as u8), 0.5);
+    }
+    for (k, (sound, loud)) in [(Burst, 0.8), (Crack, 0.7), (Fall, 0.8), (Alarm, 0.4)]
+        .into_iter()
+        .enumerate()
+    {
+        if is.below[k] > was.below[k] {
+            player.play(sound, loud);
+        }
+    }
+    if is.pings > was.pings {
+        player.play(Ping, 0.5);
+    }
+    if is.bettered > was.bettered {
+        player.play(Chime, 0.6);
+    }
+    if is.failing && !was.failing {
+        player.play(Alarm, 0.5);
     }
     // The hold unloaded.
     if was.hold > 0 && is.hold == 0 && is.flying && was.flying {

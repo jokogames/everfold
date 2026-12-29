@@ -688,8 +688,9 @@ fn ambient(
     loading: Option<Res<crate::loading::Loading>>,
     flown: Query<&crate::ship::Ship, With<crate::ship::Helmed>>,
     feet: Query<&Footing, With<Player>>,
+    descent: Res<crate::dig::descent::Descent>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    mut open: Local<f32>,
+    (mut open, mut under): (Local<f32>, Local<f32>),
     mut budget: ResMut<crate::voxel::MeshBudget>,
 ) {
     if loading.is_none() {
@@ -704,7 +705,14 @@ fn ambient(
     let outdoors = matches!(frame, Some(mmo_protocol::nav::Frame::Ground { .. }));
     let wanted = if outdoors { 1.0 } else { 0.0 };
     *open += (wanted - *open) * (1.0 - (-time.delta_secs() * 0.8).exp());
-    ambient.brightness = usual * (1.0 + 3.2 * *open);
+    // Down in the rock, hardly any of it comes.
+    let deep = if outdoors {
+        ((descent.depth - 1.5) / 7.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    *under += (deep - *under) * (1.0 - (-time.delta_secs() * 1.5).exp());
+    ambient.brightness = usual * (1.0 + 3.2 * *open) * (1.0 - 0.88 * *under);
     let (cold, plain) = (Vec3::new(0.6, 0.7, 1.0), Vec3::new(1.0, 0.95, 0.92));
     ambient.color = Color::srgb_from_array(cold.lerp(plain, *open).to_array());
 }

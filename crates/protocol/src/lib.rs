@@ -15,6 +15,7 @@ pub mod drive;
 pub mod drone;
 pub mod exotic;
 pub mod gas;
+pub mod gear;
 pub mod givers;
 pub mod laser;
 pub mod logic;
@@ -27,6 +28,7 @@ pub mod nav;
 pub mod nebulae;
 pub mod orbit;
 pub mod packed;
+pub mod perils;
 pub mod platform;
 pub mod powers;
 pub mod procgen;
@@ -48,7 +50,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 35;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -180,10 +182,12 @@ pub enum ClientMessage {
         spot: Option<[f32; 3]>,
     },
     /// The first voxel of a new base, set on the ground of a world near the player: its frame is
-    /// that of the ground under it. Everyone is told with [`ServerMessage::ShipAdded`].
+    /// that of the ground under it, `height` how far over that ground's blocks it stands (below zero in
+    /// a hole dug there). Everyone is told with [`ServerMessage::ShipAdded`].
     Found {
         frame: nav::Frame,
         voxel: u8,
+        height: f32,
     },
     Climb {
         ship: u64,
@@ -240,6 +244,13 @@ pub enum ClientMessage {
     /// [`ServerMessage::Holes`]).
     Holes {
         tile: dig::Tile,
+    },
+    /// Told every [`perils::BREATH`] by who may be under the ground of a world, or whose suit is
+    /// worn (answered by [`ServerMessage::Suit`]).
+    Breathe,
+    /// One of the player's tools bettered, for what [`gear::price`] says.
+    Better {
+        piece: gear::Piece,
     },
 }
 
@@ -467,6 +478,8 @@ pub enum ServerMessage {
     Dug {
         plot: dig::Plot,
         stroke: dig::Stroke,
+        /// Whose, by their presence; 0 for rock that fell.
+        by: u64,
     },
     /// What the player's last stroke brought them (sent to them alone).
     Haul { got: Vec<(market::Good, u64)> },
@@ -475,6 +488,27 @@ pub enum ServerMessage {
         tile: dig::Tile,
         plots: Vec<(dig::Plot, Vec<dig::Stroke>)>,
     },
+    /// What is left of the player's suit, 0 to 1, what wears it, and what just hit it (sent to them
+    /// alone, as all that is under the ground).
+    Suit {
+        left: f32,
+        by: Option<perils::Peril>,
+        hit: Option<perils::Peril>,
+    },
+    /// A pocket of gas opened, in a plot's frame: how wide it is.
+    Burst {
+        plot: dig::Plot,
+        at: [f32; 3],
+        wide: f32,
+    },
+    /// Rock cracks overhead: it falls in [`perils::CRACKS`].
+    Cracks { plot: dig::Plot, at: [f32; 3] },
+    /// Their suit gone, the player was brought back up there.
+    Fainted { place: Place },
+    /// What the player digs with now (sent to them alone).
+    Gear { gear: gear::Gear },
+    /// All they left at the bottom of the worlds.
+    Caches { caches: Vec<perils::Cache> },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -540,6 +574,12 @@ pub struct Welcome {
     /// Whether they left the quests aside.
     #[serde(default)]
     pub quests_ignored: bool,
+    /// What they left at the bottom of the worlds, to be fetched.
+    #[serde(default)]
+    pub caches: Vec<perils::Cache>,
+    /// What they dig with.
+    #[serde(default)]
+    pub gear: gear::Gear,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

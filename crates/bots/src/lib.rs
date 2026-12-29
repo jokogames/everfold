@@ -816,3 +816,77 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "online"))]
+mod digger {
+    use super::*;
+    use crate::line::Url;
+    use mmo_protocol::dig::{Dug, Plot, Rock, Stroke, Tool};
+    use mmo_protocol::minerals;
+    use mmo_protocol::nav::{Site, conjugate, rotate};
+    use mmo_protocol::orbit;
+
+    /// WITH comes aboard the server at SERVER where their save has them, and digs straight ahead with
+    /// the laser (or the PICK) for a minute and a half: someone to look at while trying the game.
+    #[tokio::test]
+    #[ignore = "digs beside a player who tries the game"]
+    async fn someone_digs() {
+        let var = |name| std::env::var(name).unwrap();
+        let mut line = Url(var("SERVER")).open().await.unwrap();
+        let hello = ClientMessage::Hello {
+            protocol: PROTOCOL_VERSION,
+            name: var("WITH"),
+            bot: false,
+        };
+        line.say(hello).await.unwrap();
+        let place = loop {
+            if let ServerMessage::Welcome(welcome) = line.hear().await.unwrap().unwrap() {
+                break welcome.place.unwrap();
+            }
+        };
+        let nav = Nav::new();
+        let first = Plot::of(place.frame).unwrap();
+        let (_, _, terrain) = nav.body(first.body).unwrap();
+        let makeup = minerals::makeup(&nav, first.body).unwrap();
+        let site = Site::new(terrain, place.frame);
+        let [x, _, z] = place.position;
+        let plot = Plot::of(site.frame_under(x, z)).unwrap();
+        let mut dug = Dug::new(Rock::new(&terrain, &makeup, plot), |_| None);
+        let (foot, turn) = site.placed();
+        let (there, turned) = Site::new(terrain, plot.frame()).placed();
+        let into = |at: [f64; 3]| {
+            let out = orbit::add(foot, rotate(turn, at));
+            rotate(conjugate(turned), orbit::sub(out, there))
+        };
+        let tool = match std::env::var("PICK") {
+            Ok(_) => Tool::Pick,
+            Err(_) => Tool::Laser,
+        };
+        line.say(ClientMessage::Moved { place }).await.unwrap();
+        let began = std::time::Instant::now();
+        let (mut asked, mut done) = (0, 0);
+        while began.elapsed().as_secs() < 90 {
+            let t = began.elapsed().as_secs_f64();
+            let yaw = f64::from(place.heading) + (t * 1.3).sin() * 0.25;
+            let up = (t * 0.9).cos() * 0.2;
+            let look = [-yaw.sin(), up, -yaw.cos()];
+            let eyes = orbit::add(place.position.map(f64::from), [0.0, 1.5, 0.0]);
+            let met = (1..60)
+                .map(|k| into(orbit::add(eyes, orbit::scale(look, f64::from(k) * 0.08))))
+                .find(|at| dug.density_at(*at) > 0.0);
+            if let Some(stroke) = met.and_then(|at| Stroke::new(at, tool)) {
+                asked += 1;
+                dug.strike(stroke);
+                line.say(ClientMessage::Dig { plot, stroke }).await.unwrap();
+            }
+            let until = Instant::now() + Duration::from_secs_f64(tool.pace());
+            while let Ok(Some(Ok(heard))) = clock::timeout_at(until, line.hear()).await {
+                done += i32::from(matches!(heard, ServerMessage::Dug { .. }));
+            }
+            if asked % 10 == 1 {
+                println!("{done} strokes out of {asked}, {met:?}");
+            }
+        }
+        line.hang_up().await;
+    }
+}

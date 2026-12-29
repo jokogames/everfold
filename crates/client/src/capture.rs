@@ -102,7 +102,8 @@ fn destination(scenario: &str) -> &str {
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
 /// stars; the beacon picked, else the first bookmark), `menu:x,y` or
 /// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
-/// trading post within reach; 1 the auctions).
+/// trading post within reach; 1 the auctions), `workshop` (where tools are bettered), `scan` (a pulse of
+/// the scanner).
 #[derive(Resource)]
 pub struct Show(pub Option<String>);
 
@@ -242,7 +243,7 @@ impl Plugin for CapturePlugin {
     }
 }
 
-/// `dig:<pick|laser|look|tunnel|down>[:<seconds>]`: by the nearest lode (a named player already on its world),
+/// `dig:<pick|laser|look|tunnel|down|here|beam|watch>[:<seconds>]`: by the nearest lode (a named player already on its world),
 /// digging into it for so long, the hole then looked at; or its mound only seen. `tunnel` walks on
 /// into what it digs, `down` digs at its own feet: where one stands is printed.
 #[allow(clippy::too_many_arguments)]
@@ -254,6 +255,8 @@ fn dig(
     mut kit: ResMut<crate::dig::tool::Kit>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    others: Query<&GlobalTransform, With<crate::others::Other>>,
+    places: Query<&GlobalTransform, Without<crate::others::Other>>,
     mut began: Local<f64>,
 ) {
     use mmo_protocol::dig::Tool;
@@ -280,6 +283,21 @@ fn dig(
             else {
                 return;
             };
+            if what == "watch" {
+                (*began, wanted.step) = (now + 3.0, 1);
+                return;
+            }
+            if matches!(what, "here" | "beam") {
+                let tool = if what == "here" {
+                    Tool::Pick
+                } else {
+                    Tool::Laser
+                };
+                kit.tool = Some(tool);
+                *began = now + 3.0;
+                wanted.step = 1;
+                return;
+            }
             let off = if what == "look" { 6.5 } else { 1.2 };
             let stand = middle + Vec3::Z * (lode.wide as f32 + off);
             at.translation = stand.with_y(site.height(stand.x, stand.z));
@@ -308,8 +326,29 @@ fn dig(
                 println!("dig: done, at {here:?}");
                 return;
             }
+            if what == "watch" {
+                // At whoever is nearest, if anyone.
+                let Some(Ok(root)) = digs.root().map(|e| places.get(e)) else {
+                    return;
+                };
+                let back = root.affine().inverse();
+                let off = (others.iter())
+                    .map(|o| back.transform_point3(o.translation()) - here)
+                    .min_by(|a, b| a.length().total_cmp(&b.length()));
+                if let Some(off) = off {
+                    rig.yaw = (-off.x).atan2(-off.z);
+                    rig.pitch = (off.y - 0.4).atan2(off.xz().length());
+                }
+                return;
+            }
             kit.alone = what != "look";
             let round = t * 2.3;
+            if matches!(what, "here" | "beam") {
+                // Straight on, then overhead.
+                rig.pitch = if t < 14.0 { -0.05 } else { 0.95 };
+                rig.pitch += (round * 0.73).cos() * 0.12;
+                return;
+            }
             rig.yaw = round.sin() * 0.3;
             rig.pitch = -0.3 + (round * 0.73).cos() * 0.32;
             match what {
@@ -446,10 +485,17 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
-    mut buttons: ResMut<ButtonInput<MouseButton>>,
+    (mut buttons, mut mouse): (
+        ResMut<ButtonInput<MouseButton>>,
+        ResMut<crate::player::Mouse>,
+    ),
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
+    // (As if the window had the mouse: PUT and TAKE do nothing without it.)
+    if std::env::var_os("MMO_HOLD").is_some() && !mouse.kept {
+        (mouse.taken, mouse.kept) = (true, true);
+    }
     let t = now - *since.get_or_insert(now);
     if let Some(every) = std::env::var("MMO_EVERY")
         .ok()
@@ -493,6 +539,10 @@ fn series(
                 keys.press(key);
             }
             "G" => keys.press(KeyCode::KeyG),
+            "B" => keys.press(KeyCode::KeyB),
+            "C" => keys.press(KeyCode::KeyC),
+            "L" => keys.press(KeyCode::KeyL),
+            "U" => keys.press(KeyCode::KeyU),
             // Three notches of the wheel.
             "IN" | "OUT" => {
                 let Ok((window, _)) = windows_of.single() else {
@@ -719,6 +769,10 @@ fn open_over(
     mut context: ResMut<crate::context::Context>,
     mut pause: ResMut<crate::pause::Pause>,
     mut counter: ResMut<crate::market::Counter>,
+    (mut tools, mut scanner): (
+        ResMut<crate::dig::workshop::Tools>,
+        ResMut<crate::dig::scanner::Scanner>,
+    ),
     (compas, mut belt, players, mut places): (
         Option<ResMut<crate::compas::Compas>>,
         ResMut<crate::inventory::Belt>,
@@ -742,6 +796,8 @@ fn open_over(
             settings.open = true;
         }
         ("pause", _) => pause.open = true,
+        ("workshop", _) => tools.open = true,
+        ("scan", _) => scanner.asked = true,
         ("market", tab) => {
             if !counter.show(tab.first() == Some(&1.0)) {
                 return;
@@ -1591,6 +1647,7 @@ fn build_house(
         connection.send(mmo_protocol::ClientMessage::Found {
             frame: site.frame_under(door.x, door.y),
             voxel: 1,
+            height: 0.0,
         });
         return;
     }
