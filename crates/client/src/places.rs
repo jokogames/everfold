@@ -5,6 +5,10 @@
 //! click on one looks into it). A search goes over them all, whatever the tab. At the bottom, the
 //! place picked: what it is, how far, the way there (ultra-boost, portal, leap between the stars,
 //! landing), its bookmark and the autopilot. A right click on a place goes there at once.
+//!
+//! The fourth tab is the players ([`crate::people`]): one's friends, who is there, the bots, each
+//! with their portrait; the search finds those who are away too. Picked, someone takes the card:
+//! a friend or not, and the way to them ([`crate::join`]).
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec3;
@@ -13,7 +17,9 @@ use mmo_protocol::ClientMessage;
 use mmo_protocol::nav::{self, Anchor, Frame, LIGHT_YEAR, Leg, PORTALS, SOL};
 
 use crate::lang::{french, t};
+use crate::join::Join;
 use crate::net::Connection;
+use crate::people::{self, Group, Listed, People};
 use crate::player::{Footing, Player};
 use crate::ship::{Helm, Helmed, Ship};
 use crate::space::{Cosmos, Origin, distance_text};
@@ -46,6 +52,7 @@ pub enum View {
     Here,
     Kept,
     Stars,
+    People,
 }
 
 /// Whether the navigation is open, what it shows, and the place picked in it.
@@ -53,6 +60,8 @@ pub enum View {
 pub struct NavPanel {
     pub open: bool,
     pub picked: Option<u32>,
+    /// Someone picked: the card is theirs, not a place's.
+    pub person: Option<String>,
     /// The places the player keeps, in the order they were added.
     pub bookmarks: Vec<u32>,
     pub view: View,
@@ -63,6 +72,24 @@ pub struct NavPanel {
     since_refresh: f32,
 }
 
+impl NavPanel {
+    pub fn on_people(&self) -> bool {
+        self.view == View::People
+    }
+
+    /// Turned to the players' page, or away from it, as it is opened.
+    pub fn show_people(&mut self, people: bool) {
+        if people {
+            self.view = View::People;
+        } else if self.on_people() {
+            self.view = View::Here;
+        }
+        if !people {
+            self.person = None;
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct Made {
     view: View,
@@ -70,12 +97,15 @@ struct Made {
     search: String,
     here: usize,
     kept: Vec<u32>,
+    people: Vec<Listed>,
 }
 
 /// How many places are kept at most.
 const BOOKMARKS: usize = 40;
 /// How many of each are found by a search at most.
 const FOUND: usize = 60;
+/// How many players at most, found from a page of places.
+const FOUND_PEOPLE: usize = 8;
 
 #[derive(Component)]
 struct PanelRoot;
@@ -132,6 +162,7 @@ fn spawn_panel(
     panel.bookmarks.clone_from(&session.welcome.bookmarks);
     panel.made = None;
     panel.browsed = None;
+    panel.person = None;
     let root = commands
         .spawn((
             InGame,
@@ -170,7 +201,10 @@ fn spawn_panel(
                     },
                     children![(
                         Search,
-                        field(t("Search a place…", "Rechercher un lieu…"), Val::Px(220.0))
+                        field(
+                            t("A place, a player…", "Un lieu, un joueur…"),
+                            Val::Px(220.0)
+                        )
                     )],
                 ));
                 if crate::touch::on() {
@@ -183,7 +217,7 @@ fn spawn_panel(
                 ..default()
             })
             .with_children(|tabs| {
-                for view in [View::Here, View::Kept, View::Stars] {
+                for view in [View::Here, View::Kept, View::Stars, View::People] {
                     let says = match view {
                         View::Here => (
                             t("Where you are", "Là où vous êtes"),
@@ -208,13 +242,22 @@ fn spawn_panel(
                                  elles ont un comptoir.",
                             ),
                         ),
+                        View::People => (
+                            t("The players", "Les joueurs"),
+                            t(
+                                "Your friends, who is here and where. The search finds those who \
+                                 are away too.",
+                                "Vos amis, qui est là et où. La recherche trouve aussi les \
+                                 absents.",
+                            ),
+                        ),
                     };
                     tabs.spawn((
                         TabButton(view),
                         Tip::new(says.0, says.1),
                         Button,
                         Node {
-                            padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                            padding: UiRect::axes(Val::Px(9.0), Val::Px(6.0)),
                             border: UiRect::bottom(Val::Px(2.0)),
                             border_radius: BorderRadius::top(Val::Px(6.0)),
                             ..default()
@@ -294,10 +337,12 @@ fn spawn_panel(
                     buttons.spawn((
                         Keep,
                         Tip::new(
-                            t("Keep this place", "Garder ce lieu"),
+                            t("Keep it", "Garder"),
                             t(
-                                "It stays under Kept, for next time.",
-                                "Il reste dans les favoris, pour la prochaine fois.",
+                                "A place stays under Bookmarks for next time, a player among your \
+                                 friends.",
+                                "Un lieu reste dans les favoris pour la prochaine fois, un joueur \
+                                 parmi vos amis.",
                             ),
                         ),
                         Button,
@@ -325,9 +370,9 @@ fn spawn_panel(
                             t("Take me there", "M'y emmener"),
                             t(
                                 "The autopilot does it all, from where you stand: the walk to your \
-                                 ship, the way out, the journey.",
+                                 ship, the way out, the journey. To a player too, wherever they are.",
                                 "Le pilote auto s'occupe de tout, d'où que vous soyez : aller au \
-                                 vaisseau, sortir, voyager.",
+                                 vaisseau, sortir, voyager. Jusqu'à un joueur aussi, où qu'il soit.",
                             ),
                         ),
                         Button,
@@ -401,6 +446,23 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
             || nav.system(system).name.clone(),
             |b| b.name(french()).to_string(),
         )
+}
+
+/// Whether a search finds a system, by its name in either language.
+fn system_found(nav: &nav::Nav, system: usize, searched: &str) -> bool {
+    if system == SOL {
+        return found(["Solar system", "Système solaire"], searched);
+    }
+    match star_of(nav, system).and_then(|id| nav.beacon(id)) {
+        Some(b) => found([b.name(false), b.name(true)], searched),
+        None => matches(&nav.system(system).name, searched),
+    }
+}
+
+/// Whether a search finds one of two names, the English or the French, whatever the game's
+/// language: all its words in the same one.
+fn found(names: [&str; 2], searched: &str) -> bool {
+    names.iter().any(|name| matches(name, searched))
 }
 
 /// The beacon of a system's star.
@@ -717,6 +779,24 @@ fn note(text: impl Into<String>) -> impl Bundle {
     )
 }
 
+/// The players of a list, under a heading for each part of it.
+fn people_cards(rows: &mut ChildSpawnerCommands, listed: &[Listed], icons: &Icons) {
+    for part in listed.chunk_by(|a, b| a.group == b.group) {
+        let title = match part[0].group {
+            Group::Friends => t("FRIENDS", "AMIS"),
+            Group::Players => t("PLAYERS HERE", "JOUEURS PRÉSENTS"),
+            Group::Away => t("PLAYERS AWAY", "JOUEURS ABSENTS"),
+            Group::Bots => t("BOTS, PLAYING BY THEMSELVES", "BOTS, QUI JOUENT TOUT SEULS"),
+        };
+        rows.spawn(heading(format!("{title} · {}", part.len())));
+        rows.spawn(people::cards()).with_children(|cards| {
+            for one in part {
+                cards.spawn(people::card(one, icons));
+            }
+        });
+    }
+}
+
 /// The rows, made again when the tab, the system looked into, the search, the system one is in or
 /// the bookmarks change.
 #[allow(clippy::too_many_arguments)]
@@ -724,6 +804,7 @@ fn fill(
     mut commands: Commands,
     cosmos: Res<Cosmos>,
     icons: Res<Icons>,
+    mut people: ResMut<People>,
     mut panel: ResMut<NavPanel>,
     search: Query<&Field, With<Search>>,
     mut lists: Query<(Entity, &mut ScrollPosition), With<List>>,
@@ -740,7 +821,19 @@ fn fill(
         .single()
         .map(|f| f.text.trim().to_string())
         .unwrap_or_default();
+    if people.search != searched {
+        people.search.clone_from(&searched);
+    }
+    let mut listed = if panel.on_people() || !searched.is_empty() {
+        people.listed(&searched)
+    } else {
+        Vec::new()
+    };
+    if !panel.on_people() {
+        listed.truncate(FOUND_PEOPLE);
+    }
     let wanted = Made {
+        people: listed.clone(),
         view: panel.view,
         browsed: panel.browsed,
         search: searched.clone(),
@@ -767,9 +860,27 @@ fn fill(
     let browsed = panel.browsed;
     let kept = panel.bookmarks.clone();
     commands.entity(list).with_children(|rows| {
+        if view == View::People {
+            if !listed.iter().any(|l| l.group != Group::Bots) {
+                rows.spawn(note(if searched.is_empty() {
+                    t(
+                        "No other player here for now. Search for a name to find those who are \
+                         away; the star of a card makes a friend.",
+                        "Aucun autre joueur ici pour l'instant. Cherchez un nom pour trouver les \
+                         absents ; l'étoile d'une vignette ajoute un ami.",
+                    )
+                } else {
+                    t("No player by that name", "Aucun joueur de ce nom")
+                }));
+            }
+            people_cards(rows, &listed, &icons);
+            if searched.is_empty() {
+                return;
+            }
+        }
         if !searched.is_empty() {
             let mut systems: Vec<usize> = (0..nav.systems.len())
-                .filter(|s| matches(&system_name(nav, *s), &searched))
+                .filter(|s| system_found(nav, *s, &searched))
                 .collect();
             // Any other star of the sky that has a name.
             systems.extend(
@@ -783,11 +894,11 @@ fn fill(
                 .sort_by(|a, b| light_years(nav, here, *a).total_cmp(&light_years(nav, here, *b)));
             let places: Vec<u32> = (0u32..)
                 .zip(nav.beacons.iter())
-                .filter(|(_, b)| matches(b.name(french()), &searched))
+                .filter(|(_, b)| found([b.name(false), b.name(true)], &searched))
                 .map(|(id, _)| id)
                 .take(FOUND)
                 .collect();
-            if systems.is_empty() && places.is_empty() {
+            if systems.is_empty() && places.is_empty() && listed.is_empty() {
                 rows.spawn(note(t("Nothing by that name", "Rien de ce nom")));
             }
             if !systems.is_empty() {
@@ -804,9 +915,13 @@ fn fill(
                     rows.spawn(place_row(nav, id, 0, also, &icons));
                 }
             }
+            if view != View::People {
+                people_cards(rows, &listed, &icons);
+            }
             return;
         }
         match (view, browsed) {
+            (View::People, _) => {}
             (View::Here, _) => {
                 rows.spawn(heading(system_name(nav, here).to_uppercase()));
                 rows.spawn(note(held(here)));
@@ -917,6 +1032,7 @@ fn fill(
 fn bookmark(
     time: Res<Time>,
     connection: Option<Res<Connection>>,
+    mut people: ResMut<People>,
     mut panel: ResMut<NavPanel>,
     mut autopilot: ResMut<Autopilot>,
     stars: Query<(&Interaction, &Star), Changed<Interaction>>,
@@ -927,10 +1043,12 @@ fn bookmark(
         .filter(|(i, _)| **i == Interaction::Pressed)
         .map(|(_, s)| s.0)
         .collect();
-    if keep.iter().any(|i| *i == Interaction::Pressed)
-        && let Some(picked) = panel.picked
-    {
-        asked.push(picked);
+    if keep.iter().any(|i| *i == Interaction::Pressed) {
+        if let Some(name) = &panel.person {
+            people.befriend(name, connection.as_deref());
+        } else if let Some(picked) = panel.picked {
+            asked.push(picked);
+        }
     }
     for id in asked {
         let kept = !panel.bookmarks.contains(&id);
@@ -951,6 +1069,9 @@ fn bookmark(
 
 /// Whether the autopilot's key goes to the place picked in the open list (and not already gone to).
 pub fn picks(panel: &NavPanel, autopilot: &Autopilot) -> bool {
+    if panel.open && panel.person.is_some() {
+        return !autopilot.engaged();
+    }
     panel.open
         && panel.picked.is_some()
         && !(autopilot.engaged() && autopilot.target == panel.picked)
@@ -966,11 +1087,17 @@ fn pick(
     cosmos: Res<Cosmos>,
     helm: Option<ResMut<Helm>>,
     passage: Res<Passage>,
+    (people, mut join, mut stroll): (
+        Res<People>,
+        ResMut<Join>,
+        ResMut<crate::context::Stroll>,
+    ),
     mut panel: ResMut<NavPanel>,
     mut autopilot: ResMut<Autopilot>,
-    (tabs, back): (
+    (tabs, back, cards): (
         Query<(&Interaction, &TabButton), Changed<Interaction>>,
         Query<&Interaction, (Changed<Interaction>, With<Back>)>,
+        Query<(Ref<Interaction>, &people::Card)>,
     ),
     rows: Query<(Ref<Interaction>, &Row)>,
     systems: Query<(Ref<Interaction>, &SystemRow)>,
@@ -987,6 +1114,9 @@ fn pick(
         if *interaction == Interaction::Pressed {
             panel.view = tab.0;
             panel.browsed = None;
+            if tab.0 != View::People {
+                panel.person = None;
+            }
         }
     }
     if back.iter().any(|i| *i == Interaction::Pressed) {
@@ -997,13 +1127,23 @@ fn pick(
         || keys.just_pressed(KeyCode::Enter)
         || keys.just_pressed(crate::pilot::KEY) && picks(&panel, &autopilot);
     let mut picked = None;
+    for (interaction, card) in &cards {
+        let pressed = interaction.is_changed() && *interaction == Interaction::Pressed;
+        let at_once = right && *interaction != Interaction::None;
+        if pressed || at_once {
+            panel.person = Some(card.0.clone());
+            go |= at_once;
+        }
+    }
     for (interaction, row) in &rows {
         if interaction.is_changed() && *interaction == Interaction::Pressed {
             panel.picked = Some(row.0);
+            panel.person = None;
             picked = panel.picked;
         }
         if right && *interaction != Interaction::None {
             panel.picked = Some(row.0);
+            panel.person = None;
             autopilot.base = None;
             autopilot.spot = None;
             go = true;
@@ -1013,12 +1153,14 @@ fn pick(
         let star = star_of(&cosmos.nav, system.0);
         if interaction.is_changed() && *interaction == Interaction::Pressed {
             panel.picked = star;
+            panel.person = None;
             picked = star;
             panel.view = View::Stars;
             panel.browsed = Some(system.0);
         }
         if right && *interaction != Interaction::None && star.is_some() {
             panel.picked = star;
+            panel.person = None;
             autopilot.base = None;
             autopilot.spot = None;
             go = true;
@@ -1033,11 +1175,32 @@ fn pick(
         return;
     };
     if cancel.iter().any(|i| *i == Interaction::Pressed) {
-        helm.stop = true;
+        if join.to().is_some() {
+            join.stop();
+            stroll.stop();
+        }
+        helm.stop = helm.ship.is_some() || autopilot.engaged();
     }
     if !go {
         return;
     }
+    if let Some(name) = panel.person.clone() {
+        let why = if !people.joins {
+            t(
+                "This server does not let one join players",
+                "Ce serveur ne permet pas de rejoindre les joueurs",
+            )
+        } else if people.there(&name).is_none() {
+            t("They are not here now", "Ce joueur n'est pas là")
+        } else {
+            join.start(&name);
+            panel.open = false;
+            return;
+        };
+        autopilot.notice = Some((why.into(), now + 3.0));
+        return;
+    }
+    join.stop();
     let Some(to) = panel.picked else {
         let pick = t(
             "Pick a place in the list",
@@ -1099,7 +1262,11 @@ fn refresh(
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     origin: Res<Origin>,
-    (helm, ghost): (Option<Res<Helm>>, Res<crate::ghost::Ghost>),
+    (helm, ghost, people): (
+        Option<Res<Helm>>,
+        Res<crate::ghost::Ghost>,
+        Res<People>,
+    ),
     mut panel: ResMut<NavPanel>,
     ships: Query<&Ship, With<Helmed>>,
     players: Query<&Footing, With<Player>>,
@@ -1107,11 +1274,25 @@ fn refresh(
     mut keep_star: Query<&mut ImageNode, With<KeepStar>>,
     mut rows: Query<
         (&Row, &Interaction, &mut BackgroundColor, &mut BorderColor),
+        (Without<SystemRow>, Without<TabButton>, Without<people::Card>),
+    >,
+    mut cards: Query<
+        (
+            &people::Card,
+            &Interaction,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
         (Without<SystemRow>, Without<TabButton>),
     >,
     mut systems: Query<
         (&Interaction, &mut BackgroundColor),
-        (With<SystemRow>, Without<Row>, Without<TabButton>),
+        (
+            With<SystemRow>,
+            Without<Row>,
+            Without<TabButton>,
+            Without<people::Card>,
+        ),
     >,
     mut tabs: Query<
         (
@@ -1123,8 +1304,11 @@ fn refresh(
         (Without<Row>, Without<SystemRow>),
     >,
     mut names: Query<(&RowText, &mut TextColor)>,
-    mut fars: Query<(&RowFar, &mut Text), Without<Says>>,
-    mut says: Query<(&Says, &mut Text), Without<RowFar>>,
+    mut fars: Query<(&RowFar, &mut Text), (Without<Says>, Without<people::Whereabouts>)>,
+    (mut says, mut wheres): (
+        Query<(&Says, &mut Text), (Without<RowFar>, Without<people::Whereabouts>)>,
+        Query<(&people::Whereabouts, &mut Text)>,
+    ),
 ) {
     if !panel.open {
         panel.since_refresh = 1.0;
@@ -1132,8 +1316,19 @@ fn refresh(
     }
     let nav = &cosmos.nav;
     let here_system = cosmos.shown;
+    for (card, interaction, mut background, mut border) in &mut cards {
+        let picked = panel.person.as_ref() == Some(&card.0);
+        background.set_if_neq(BackgroundColor(if picked {
+            ACCENT.with_alpha(0.24)
+        } else if *interaction != Interaction::None {
+            ui::REST
+        } else {
+            ui::FAINT
+        }));
+        border.set_if_neq(BorderColor::all(if picked { ACCENT } else { Color::NONE }));
+    }
     for (row, interaction, mut background, mut border) in &mut rows {
-        let picked = panel.picked == Some(row.0);
+        let picked = panel.picked == Some(row.0) && panel.person.is_none();
         background.set_if_neq(BackgroundColor(if picked {
             ACCENT.with_alpha(0.24)
         } else if *interaction == Interaction::Hovered {
@@ -1171,7 +1366,10 @@ fn refresh(
             face.color = color;
         }
     }
-    let picked_kept = panel.picked.is_some_and(|p| panel.bookmarks.contains(&p));
+    let picked_kept = match &panel.person {
+        Some(name) => people.is_friend(name),
+        None => panel.picked.is_some_and(|p| panel.bookmarks.contains(&p)),
+    };
     for mut face in &mut keep_star {
         let color = if picked_kept {
             WARM
@@ -1219,9 +1417,33 @@ fn refresh(
     for (row, mut text) in &mut fars {
         ui::set_text(&mut text, far(row.0));
     }
+    let person_far = |name: &str| match people.there(name) {
+        Some(there) => match there.far {
+            Some(far) => distance_text(f64::from(far)),
+            None => far_between(nav, here_system, nav.system_of(there.frame)),
+        },
+        None => String::new(),
+    };
+    for (one, mut text) in &mut wheres {
+        ui::set_text(
+            &mut text,
+            match people.there(&one.0) {
+                Some(there) => {
+                    let place = people::whereabouts(nav, there);
+                    format!("{} · {place}", person_far(&one.0))
+                }
+                None => t("Away", "Absent").to_string(),
+            },
+        );
+    }
+    let person = panel.person.as_deref();
     let aboard = helm.as_ref().is_some_and(|h| h.ship.is_some());
     let picked = panel.picked.filter(|p| nav.beacon(*p).is_some());
     for (said, mut text) in &mut says {
+        if let Some(words) = person.and_then(|name| about(*said, name, nav, &people, &person_far)) {
+            ui::set_text(&mut text, words);
+            continue;
+        }
         let words = match (*said, picked) {
             (Says::Tab(View::Here), _) => system_name(nav, here_system),
             (Says::Tab(View::Kept), _) => {
@@ -1229,6 +1451,9 @@ fn refresh(
             }
             (Says::Tab(View::Stars), _) => {
                 format!("{} ({})", t("Stars", "Étoiles"), nav.systems.len())
+            }
+            (Says::Tab(View::People), _) => {
+                format!("{} ({})", t("Players", "Joueurs"), people.players())
             }
             (Says::Name, None) => t("No place picked", "Aucun lieu choisi").to_string(),
             (Says::What, None) | (Says::Far, None) => String::new(),
@@ -1272,6 +1497,42 @@ fn refresh(
     }
 }
 
+/// What the card says of someone picked; none for what is not theirs.
+fn about(
+    says: Says,
+    name: &str,
+    nav: &nav::Nav,
+    people: &People,
+    far: &impl Fn(&str) -> String,
+) -> Option<String> {
+    let there = people.there(name);
+    Some(match says {
+        Says::Tab(_) => return None,
+        Says::Name => name.to_string(),
+        Says::Far => far(name),
+        Says::What => match there {
+            Some(there) if there.bot => t("Bot, playing by itself", "Bot, qui joue tout seul"),
+            Some(_) => t("Player, here now", "Joueur, ici en ce moment"),
+            None => t("Player, away for now", "Joueur, absent pour l'instant"),
+        }
+        .to_string(),
+        Says::Way => match there {
+            Some(there) => people::whereabouts(nav, there),
+            None if people.is_friend(name) => t(
+                "You will be told when they arrive",
+                "Vous serez prévenu à son arrivée",
+            )
+            .to_string(),
+            None => String::new(),
+        },
+        Says::Engage if !people.joins => t("Not on this server", "Pas sur ce serveur").to_string(),
+        Says::Engage if there.is_none() => t("Away", "Absent").to_string(),
+        Says::Engage => t("Join", "Rejoindre").to_string(),
+        Says::Keep if people.is_friend(name) => t("Friend", "Ami").to_string(),
+        Says::Keep => t("Add as a friend", "Ajouter en ami").to_string(),
+    })
+}
+
 /// The wheel goes through the rows that do not fit.
 fn scroll(
     panel: Res<NavPanel>,
@@ -1310,6 +1571,29 @@ mod tests {
         // Every place of the system once, but the crumbs.
         assert!((60..120).contains(&order.len()), "{}", order.len());
         assert!(order.iter().any(|(id, _)| name(*id) == "Charon"));
+    }
+
+    #[test]
+    fn a_search_finds_places_by_their_english_and_french_names() {
+        let nav = nav::Nav::new();
+        let finds = |searched: &str, en: &str| {
+            nav.beacons
+                .iter()
+                .any(|b| b.en == en && found([b.name(false), b.name(true)], searched))
+        };
+        for (searched, en) in [
+            ("earth", "Earth"),
+            ("terre", "Earth"),
+            ("moon", "Moon"),
+            ("lune", "Moon"),
+            ("everlasting", "Everlasting Encounter"),
+            ("eternelle", "Everlasting Encounter"),
+        ] {
+            assert!(finds(searched, en), "{searched}");
+        }
+        assert!(!finds("terre", "Mars"));
+        assert!(system_found(&nav, SOL, "solar") && system_found(&nav, SOL, "solaire"));
+        assert!(!system_found(&nav, SOL, "solar solaire"));
     }
 
     #[test]

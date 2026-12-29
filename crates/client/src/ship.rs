@@ -841,9 +841,16 @@ fn take_or_leave(
         .ship
         .and_then(|e| ships.get(e).ok())
         .is_some_and(|(_, s, ..)| matches!(s.frame, Frame::Ground { .. }) && s.warp.is_none());
+    // (In the hangar too, when the autopilot brought one to someone aboard: `join.rs`.)
+    let berthed = helm
+        .ship
+        .and_then(|e| ships.get(e).ok())
+        .is_some_and(|(_, s, at, _)| {
+            s.frame == Frame::Station && rules::in_hangar(at.translation.to_array())
+        });
     let pressed = keys.just_pressed(KeyCode::KeyF)
         || ((helm.ship.is_none() && !activator.0 || landed) && keys.just_pressed(KeyCode::KeyE))
-        || (landed && autopilot.phase == Phase::StepOut);
+        || ((landed || berthed) && autopilot.phase == Phase::StepOut);
     // (Out in their suit, they get back aboard by its thrusters: `suit.rs`.)
     if !pressed || compas.is_some_and(|c| c.active) || suit.on {
         return;
@@ -929,6 +936,9 @@ fn take_or_leave(
                     place: place_in(at, ship.frame),
                 });
                 *footing = Footing::new(ship.frame);
+                if autopilot.phase == Phase::StepOut {
+                    autopilot.cancel();
+                }
                 send(ClientMessage::Pilot { ship: None });
                 helm.ship = None;
                 body.translation = p;

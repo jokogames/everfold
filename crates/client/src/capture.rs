@@ -99,7 +99,7 @@ fn destination(scenario: &str) -> &str {
 
 /// What to open over the picture (`--show`): `settings:<page>`, `materials:<family>` (build mode,
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
-/// stars; the beacon picked, else the first bookmark), `menu:x,y` or
+/// stars, 3 the players; the beacon picked, else the first bookmark), `menu:x,y` or
 /// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
 /// trading post within reach; 1 the auctions).
 #[derive(Resource)]
@@ -765,6 +765,7 @@ fn open_over(
             places.view = match view.first().map_or(0, |v| *v as usize) {
                 1 => View::Kept,
                 2 => View::Stars,
+                3 => View::People,
                 _ => View::Here,
             };
             places.open = true;

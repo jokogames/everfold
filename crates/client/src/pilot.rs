@@ -153,6 +153,10 @@ fn toggle(
     time: Res<Time>,
     pressed: Query<&Interaction, (Changed<Interaction>, With<Chip>)>,
     (pause, ghost, compas): (Res<Pause>, Res<Ghost>, Option<Res<crate::compas::Compas>>),
+    (mut join, mut stroll): (
+        ResMut<crate::join::Join>,
+        ResMut<crate::context::Stroll>,
+    ),
     cosmos: Res<Cosmos>,
     passage: Res<Passage>,
     journal: Option<ResMut<Journal>>,
@@ -182,8 +186,13 @@ fn toggle(
     }
     let now = time.elapsed_secs_f64();
     let away = passage.holds(now) || flown.is_some_and(|(ship, _)| ship.warp.is_some());
-    if autopilot.engaged() || autopilot.then.is_some() || away {
-        helm.stop = true;
+    let joining = join.to().is_some();
+    if autopilot.engaged() || autopilot.then.is_some() || away || joining {
+        if joining {
+            join.stop();
+            stroll.stop();
+        }
+        helm.stop = !joining || autopilot.engaged() || away;
         return;
     }
     let feet = players.single().map_or(Frame::Station, |f| f.frame);
@@ -219,6 +228,7 @@ fn show(
     cosmos: Res<Cosmos>,
     autopilot: Res<Autopilot>,
     (ghost, compas): (Res<Ghost>, Option<Res<crate::compas::Compas>>),
+    join: Res<crate::join::Join>,
     journal: Option<Res<Journal>>,
     flown: Query<&Ship, With<Helmed>>,
     players: Query<&Footing, With<Player>>,
@@ -241,8 +251,10 @@ fn show(
     let ship = flown.single().ok();
     let feet = players.single().map_or(Frame::Station, |f| f.frame);
     let frame = ship.map_or(feet, |s| s.frame);
-    let on = autopilot.engaged() || autopilot.then.is_some();
-    let to = if on {
+    let on = autopilot.engaged() || autopilot.then.is_some() || join.to().is_some();
+    let to = if let Some(name) = join.to() {
+        name.to_string()
+    } else if on {
         autopilot.bound_for(&cosmos).unwrap_or_default()
     } else if let Some(name) = autopilot.course_name(&cosmos, frame) {
         name

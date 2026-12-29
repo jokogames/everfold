@@ -566,6 +566,7 @@ fn room_title(
 pub enum Opens {
     Journal,
     Navigation,
+    Players,
     Help,
     Settings,
     Menu,
@@ -573,7 +574,7 @@ pub enum Opens {
 
 /// How high the panels stand over the buttons.
 pub fn over_buttons() -> f32 {
-    if crate::touch::on() { 12.0 } else { 104.0 }
+    if crate::touch::on() { 12.0 } else { 148.0 }
 }
 
 const BUTTON: Color = crate::ui::QUIET;
@@ -594,6 +595,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
             .with_children(|side| {
                 for (opens, face, name) in [
                     (Opens::Navigation, Icon::Compass, "Navigation"),
+                    (Opens::Players, Icon::Person, t("Players", "Joueurs")),
                     (Opens::Journal, Icon::Journal, "Journal"),
                     (Opens::Menu, Icon::Power, "Menu"),
                 ] {
@@ -614,6 +616,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
     ));
     buttons.with_children(|side| {
         for (opens, face, name, cap) in [
+            (Opens::Players, Icon::Person, t("Players", "Joueurs"), "K"),
             (Opens::Navigation, Icon::Compass, "Navigation", "Tab"),
             (Opens::Journal, Icon::Journal, "Journal", "J"),
         ] {
@@ -700,6 +703,10 @@ fn great_button(
             "Every place one can go to, and how far it is.",
             "Tous les lieux où aller, et leur distance.",
         ),
+        Opens::Players => t(
+            "Who is here and where, your friends, and the way to them.",
+            "Qui est là et où, vos amis, et le chemin jusqu'à eux.",
+        ),
         Opens::Journal => t(
             "The quests you were given, and what they bring.",
             "Les quêtes qu'on vous a confiées, et ce qu'elles rapportent.",
@@ -777,8 +784,23 @@ fn open_panels(
             .iter()
             .any(|(i, o)| *o == Opens::Navigation && *i == Interaction::Pressed)
     {
-        places.open = !places.open;
+        // (From the players to the places, the panel stays.)
+        let was = places.open && !places.on_people();
+        places.open = !was;
         if places.open {
+            places.show_people(false);
+            journal.open = false;
+        }
+    }
+    if pressed
+        .iter()
+        .any(|(i, o)| *o == Opens::Players && *i == Interaction::Pressed)
+        || keys.just_pressed(KeyCode::KeyK) && !building
+    {
+        let was = places.open && places.on_people();
+        places.open = !was;
+        if places.open {
+            places.show_people(true);
             journal.open = false;
         }
     }
@@ -802,7 +824,8 @@ fn open_panels(
     for (opens, mut lights, mut border) in &mut buttons {
         let open = match opens {
             Opens::Journal => journal.open,
-            Opens::Navigation => places.open,
+            Opens::Navigation => places.open && !places.on_people(),
+            Opens::Players => places.open && places.on_people(),
             Opens::Help => help.open,
             Opens::Settings => settings.open,
             Opens::Menu => pause.open,
@@ -1693,6 +1716,13 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (
                 vec!["P"],
                 t("Autopilot: go, stop", "Pilote auto : partir, couper"),
+            ),
+            (
+                vec!["K"],
+                t(
+                    "Players: friends, search, join",
+                    "Joueurs : amis, recherche, rejoindre",
+                ),
             ),
             (vec!["B"], t("Build", "Construire")),
             (vec!["U"], t("Pick, laser", "Pioche, laser")),
