@@ -308,7 +308,7 @@ pub fn gates(cell: Cell, node: &Node) -> impl Iterator<Item = (Spot, u8)> + use<
     node.leaves()
         .into_iter()
         .filter(|(_, paint)| Kind::of(*paint).is_some())
-        .map(move |(small, paint)| (Spot { cell, small }, paint))
+        .map(move |(small, paint)| (Spot::new(cell, small), paint))
 }
 
 /// The divided cells of a grid as they travel and are kept.

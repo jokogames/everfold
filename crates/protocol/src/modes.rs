@@ -91,6 +91,23 @@ pub fn cost(voxel: u8) -> u64 {
     }
 }
 
+/// Ore a galaxy in a block costs in survival: nobody pays it by chance.
+pub const GALAXY: u64 = 1_000_000;
+
+/// Ore a region in a block costs, each time it is set: every voxel it holds is made again.
+pub fn world_cost(world: &crate::world::World) -> u64 {
+    if world.galaxy.is_some() {
+        return GALAXY;
+    }
+    let small = crate::small::Divided::new(&world.small);
+    let whole = world.voxels.iter().map(|(_, v)| *v);
+    let whole: u64 = whole
+        .filter(|v| ![crate::small::SPLIT, crate::small::KEPT].contains(v))
+        .map(cost)
+        .sum();
+    whole + small.count() as u64 + world.worlds.len() as u64 * cost(logic::Kind::World.paint())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

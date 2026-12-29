@@ -18,6 +18,7 @@ use mmo_protocol::shipyard::{self, Design};
 use mmo_protocol::sights::SIGHTS;
 use mmo_protocol::small::{self, Divided};
 use mmo_protocol::sol::sol;
+use mmo_protocol::world::{Id as WorldId, World};
 use mmo_protocol::{
     GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Mode, Place, ServerMessage, Ship, ShipPlace,
     Tester, VoxelEdit, Welcome, quests, tester,
@@ -34,6 +35,7 @@ mod mining;
 mod platform;
 mod tractor;
 mod trade;
+mod worlds;
 
 pub use carving::Carving;
 
@@ -264,6 +266,11 @@ struct Saved {
     station_links: Vec<(Spot, Spot)>,
     #[serde(default)]
     station_latched: Vec<Spot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    station_blocks: Vec<worlds::Block>,
+    /// The worlds that blocks hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    worlds: Vec<World>,
     /// The ore taken out of the caves: each cave by its frame, and its cells.
     #[serde(default)]
     gathered: Vec<(Frame, Vec<[i32; 3]>)>,
@@ -311,6 +318,8 @@ struct SavedShip {
     links: Vec<(Spot, Spot)>,
     #[serde(default)]
     latched: Vec<Spot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    blocks: Vec<worlds::Block>,
 }
 
 pub struct Galaxy {
@@ -339,6 +348,8 @@ pub struct Galaxy {
     nav: Nav,
     /// The logic of each grid that has some: the station's (none) and the ships' and bases'.
     circuits: BTreeMap<Option<u64>, Circuit>,
+    /// The worlds made, that blocks hold ([`mmo_protocol::world`]).
+    worlds: BTreeMap<WorldId, World>,
     /// The ore taken out of the caves, by cave.
     gathered: HashMap<Frame, BTreeSet<[i32; 3]>>,
     /// What is dug of the ground of the worlds.
@@ -404,6 +415,7 @@ impl Galaxy {
                     if replanned {
                         saved.station_links.clear();
                         saved.station_latched.clear();
+                        saved.station_blocks.clear();
                     }
                     let built = saved.platform;
                     for ship in saved.ships.values_mut() {
@@ -414,24 +426,30 @@ impl Galaxy {
                             ship.links = links;
                         }
                     }
+                    let worlds: BTreeMap<WorldId, World> =
+                        saved.worlds.drain(..).map(|w| (w.id, w)).collect();
                     let mut circuits = BTreeMap::new();
                     circuits.insert(
                         None,
-                        Circuit::read(
+                        worlds::wired(
+                            &worlds,
                             saved.station_edits.iter().map(|e| (e.at, e.voxel)),
-                            &Divided::new(&saved.station_small),
+                            &saved.station_small,
                             &saved.station_links,
                             &saved.station_latched,
+                            &saved.station_blocks,
                         ),
                     );
                     for (&id, ship) in &saved.ships {
                         circuits.insert(
                             Some(id),
-                            Circuit::read(
+                            worlds::wired(
+                                &worlds,
                                 ship.voxels.iter().copied(),
-                                &Divided::new(&ship.small),
+                                &ship.small,
                                 &ship.links,
                                 &ship.latched,
+                                &ship.blocks,
                             ),
                         );
                     }
@@ -489,6 +507,7 @@ impl Galaxy {
                         homes: HashMap::new(),
                         nav: Nav::new(),
                         circuits,
+                        worlds,
                         gathered: saved
                             .gathered
                             .into_iter()
@@ -537,6 +556,7 @@ impl Galaxy {
             homes: HashMap::new(),
             nav: Nav::new(),
             circuits: BTreeMap::new(),
+            worlds: BTreeMap::new(),
             gathered: HashMap::new(),
             mining: mining::Mining::default(),
             drifts: BTreeMap::new(),
@@ -700,6 +720,8 @@ impl Galaxy {
                 .get(&None)
                 .map(Circuit::lit)
                 .unwrap_or_default(),
+            station_blocks: self.blocks(None),
+            worlds: self.worlds_of(name),
             gathered: self
                 .gathered
                 .iter()
@@ -1105,7 +1127,12 @@ impl Galaxy {
         }
         // (One that is there may always be taken away.)
         let there = self.circuits.get(&ship)?.linked(from, to);
-        if !there && !logic::may_link(self.block_at(ship, from), self.block_at(ship, to)) {
+        // (A port: the block knows which may be told, and which say something.)
+        let heeds = |g: &Self| {
+            let (from, to) = (g.block_at(ship, from), g.block_at(ship, to));
+            logic::may_link(from, to)
+        };
+        if !there && !heeds(self) {
             return None;
         }
         let made = self.circuits.get_mut(&ship)?.link(from, to)?;
@@ -1176,14 +1203,9 @@ impl Galaxy {
                 continue;
             }
             let changed = circuit.step();
+            self.dirty |= circuit.take_turned();
             if changed.is_empty() {
                 continue;
-            }
-            if changed
-                .iter()
-                .any(|(at, _)| circuit.kind(*at) == Some(logic::Kind::Activator))
-            {
-                self.dirty = true;
             }
             let (on, off): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(_, on)| *on);
             told.push(ServerMessage::Signals {
@@ -1235,6 +1257,7 @@ impl Galaxy {
                 .get(&Some(id))
                 .map(Circuit::lit)
                 .unwrap_or_default(),
+            blocks: self.blocks(Some(id)),
         })
     }
 
@@ -2082,6 +2105,7 @@ impl Galaxy {
                             .get(&Some(id))
                             .map(Circuit::latched)
                             .unwrap_or_default(),
+                        blocks: self.kept_blocks(Some(id)),
                     };
                     (id, saved)
                 })
@@ -2097,6 +2121,13 @@ impl Galaxy {
                 .get(&None)
                 .map(Circuit::latched)
                 .unwrap_or_default(),
+            station_blocks: self.kept_blocks(None),
+            worlds: self
+                .worlds
+                .values()
+                .filter(|w| lasts(&w.by))
+                .cloned()
+                .collect(),
             dug: self.mining.save(),
             gathered: self
                 .gathered

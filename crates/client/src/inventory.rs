@@ -283,6 +283,12 @@ fn does(kind: Kind) -> &'static str {
             "A door: it is gone while it gets a signal, and comes back after.",
             "Une porte : il disparaît tant qu'il reçoit un signal, puis revient.",
         ),
+        Kind::World => t(
+            "Holds a whole region, its circuits at work: K twice frames it, of any size. Its pins \
+             are linked with V. It can even hold a galaxy.",
+            "Contient toute une région, ses circuits en marche : K deux fois l'encadre, sans \
+             limite de taille. Ses broches se relient avec V. Il peut même contenir une galaxie.",
+        ),
     }
 }
 
@@ -357,6 +363,7 @@ fn code(kind: Kind) -> &'static str {
         Kind::SeekBeacon => t("TO CALL", "CAP"),
         Kind::Range => t("NEAR", "PROCHE"),
         Kind::Shutter => t("DOOR", "VOLET"),
+        Kind::World => t("WORLD", "MONDE"),
     }
 }
 

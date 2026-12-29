@@ -378,6 +378,7 @@ const ICONS: [Icon; 41] = [
     Icon::Gate(Kind::SeekBeacon),
     Icon::Gate(Kind::Range),
     Icon::Gate(Kind::Shutter),
+    Icon::Gate(Kind::World),
 ];
 
 /// The icons, white on nothing, tinted where they are used.
@@ -557,6 +558,16 @@ fn gate(kind: Kind, p: Vec2) -> bool {
                 || [0.4, 0.12, -0.16]
                     .into_iter()
                     .any(|y| line([-0.5, y], [0.5, y]))
+        }
+        // A block in a block.
+        Kind::World => {
+            path(&[
+                [-0.62, -0.62],
+                [-0.62, 0.62],
+                [0.62, 0.62],
+                [0.62, -0.62],
+                [-0.62, -0.62],
+            ]) || (p.x.abs() < 0.22 && p.y.abs() < 0.22)
         }
         // A lens, and arrows to it or from it.
         Kind::Pull | Kind::Push => {

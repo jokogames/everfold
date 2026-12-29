@@ -71,6 +71,7 @@ mod way;
 mod web;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod window_icon;
+mod worlds;
 mod yard;
 
 use bevy::prelude::*;
@@ -321,7 +322,7 @@ pub fn main() {
             context::ContextPlugin,
             fauna::FaunaPlugin,
             entry::EntryPlugin,
-            (logic::LogicPlugin, laser::LaserPlugin),
+            (logic::LogicPlugin, laser::LaserPlugin, worlds::WorldsPlugin),
         ))
         .add_plugins((travel::TravelPlugin, pilot::PilotPlugin))
         .add_plugins(sound::SoundPlugin { silent })

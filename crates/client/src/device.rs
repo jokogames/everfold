@@ -226,6 +226,10 @@ pub fn draw_screens(
     open: [bool; 6],
 ) {
     let kind = Kind::of(voxel);
+    // (A case, open: what it holds is seen in it, `worlds.rs`.)
+    if kind == Some(Kind::World) {
+        return;
+    }
     let on = kind.is_none() || is_lit(voxel);
     let lit = if on { ON } else { 0 };
     let code = kind.map_or(POST, |k| match k.index() as u8 {

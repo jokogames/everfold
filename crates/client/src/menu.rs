@@ -590,6 +590,18 @@ fn receive(
                 });
             }
             NetEvent::Message(
+                message @ (ServerMessage::WorldPut { .. }
+                | ServerMessage::World { .. }
+                | ServerMessage::Made { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::worlds::WorldNews>()
+                        .0
+                        .push(message);
+                });
+            }
+            NetEvent::Message(
                 message @ (ServerMessage::Linked { .. } | ServerMessage::Signals { .. }),
             ) => {
                 commands.queue(move |world: &mut World| {
@@ -619,6 +631,8 @@ fn receive(
                 ) {
                     let copy = message.clone();
                     commands.queue(move |world: &mut World| {
+                        let news = &mut world.resource_mut::<crate::worlds::WorldNews>().0;
+                        news.push(copy.clone());
                         world.resource_mut::<crate::logic::LogicNews>().0.push(copy);
                     });
                 }

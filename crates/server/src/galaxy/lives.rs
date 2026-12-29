@@ -136,6 +136,11 @@ impl Galaxy {
         if edit.voxel == 0 && before.as_ref().is_none_or(|(voxel, _)| *voxel == 0) {
             return Err(None);
         }
+        if self.lent(name, edit.at) {
+            let voxel = Kind::World.paint();
+            let whole = before.is_some_and(|(there, _)| there == voxel);
+            return Err(whole.then_some(VoxelEdit { voxel, ..edit }));
+        }
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
             // (Of what was never changed, the server knows nothing; but one places in the air.)
@@ -150,6 +155,14 @@ impl Galaxy {
         self.pay(name, ore);
         self.borrow(name, edit.at, before);
         Ok(())
+    }
+
+    /// Whether a cell of the station has a block that holds a world, which someone kept for trying
+    /// the game may not change: it would not be put back as it was.
+    pub(super) fn lent(&self, name: &str, at: [i32; 3]) -> bool {
+        tester(name).is_some()
+            && self.blocks(None).iter().any(|(spot, _)| spot.cell == at)
+            && !(self.borrowed.get(name)).is_some_and(|theirs| theirs.contains_key(&at))
     }
 
     /// Notes what a cell of the station was before someone kept for trying the game changed it.

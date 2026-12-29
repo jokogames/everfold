@@ -18,6 +18,7 @@ use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use mmo_protocol::logic::{Kind, Spot};
 use mmo_protocol::small::{SPLIT, Small, SmallEdit};
+use mmo_protocol::world::Id;
 use mmo_protocol::{ClientMessage, MAX_BASE_REACH, VoxelEdit};
 
 use crate::ship::{Ship, ShipGrid, place_in, within_reach};
@@ -128,10 +129,7 @@ impl Aim {
     pub fn spot(&self, grid: &Grid) -> Spot {
         let inside = self.point - self.normal.as_vec3() * SKIN;
         match grid.leaf(self.cell, inside) {
-            (small, voxel) if Kind::of(voxel).is_some() => Spot {
-                cell: self.cell.to_array(),
-                small,
-            },
+            (small, voxel) if Kind::of(voxel).is_some() => Spot::new(self.cell.to_array(), small),
             _ => self.cell.to_array().into(),
         }
     }
@@ -209,6 +207,17 @@ pub enum Remote {
     Small(SmallEdit),
 }
 
+impl Remote {
+    /// Where it sets a block that holds a world, if it does.
+    pub fn world_at(&self) -> Option<(Option<u64>, Spot)> {
+        let (ship, at, small, voxel) = match self {
+            Remote::Whole(e) => (e.ship, e.at, Small::WHOLE, e.voxel),
+            Remote::Small(e) => (e.ship, e.at, e.small, e.voxel),
+        };
+        (Kind::of(voxel) == Some(Kind::World)).then_some((ship, Spot::new(at, small)))
+    }
+}
+
 impl From<VoxelEdit> for Remote {
     fn from(edit: VoxelEdit) -> Self {
         Remote::Whole(edit)
@@ -227,6 +236,10 @@ impl From<SmallEdit> for Remote {
 pub struct Placed(HashSet<[i32; 3]>);
 
 impl Placed {
+    pub fn has(&self, at: [i32; 3]) -> bool {
+        self.0.contains(&at)
+    }
+
     fn heard(&mut self, at: [i32; 3], small: Small, voxel: Voxel) {
         if voxel != AIR {
             self.0.insert(at);
@@ -499,7 +512,12 @@ pub fn act(
         ResMut<crate::travel::Autopilot>,
     ),
     mut bodies: Bodies,
-    (time, underfoot, feet): (Res<Time>, Res<Underfoot>, Query<&Footing, With<Player>>),
+    (time, underfoot, feet, mut worlds): (
+        Res<Time>,
+        Res<Underfoot>,
+        Query<&Footing, With<Player>>,
+        ResMut<crate::worlds::Worlds>,
+    ),
     mut was_held: Local<bool>,
 ) {
     let held = mouse.held;
@@ -512,12 +530,18 @@ pub fn act(
     if !ready {
         return;
     }
-    let send = |at: IVec3, small: Small, voxel: Voxel, ship: Option<u64>| {
+    let send = |at: IVec3, small: Small, voxel: Voxel, ship: Option<u64>, world: Option<Id>| {
         let Some(connection) = &connection else {
             return;
         };
         let at = at.to_array();
-        connection.send(if small == Small::WHOLE {
+        connection.send(if let Some(world) = world {
+            ClientMessage::PutWorld {
+                ship,
+                at: Spot::new(at, small),
+                world,
+            }
+        } else if small == Small::WHOLE {
             ClientMessage::Edit {
                 edit: VoxelEdit { at, voxel, ship },
             }
@@ -565,7 +589,7 @@ pub fn act(
                 // The core: only the last of a ship, and taken off by the server.
                 if at == IVec3::ZERO {
                     if voxel == AIR && target.grid.voxels().nth(1).is_none() {
-                        send(at, Small::WHOLE, voxel, ship);
+                        send(at, Small::WHOLE, voxel, ship, None);
                     }
                     continue;
                 }
@@ -577,6 +601,21 @@ pub fn act(
             if before.iter().all(|(_, v)| *v == voxel) {
                 continue;
             }
+            // (A block that holds a world: which; without one, there is nothing to set.)
+            let world = if Kind::of(voxel) == Some(Kind::World) {
+                let world = if undoing {
+                    worlds.was(ship, Spot::new(at.to_array(), small))
+                } else {
+                    worlds.hand
+                };
+                if world.is_none() {
+                    autopilot.notice = Some((worlds.in_hand(), time.elapsed_secs_f64() + 5.0));
+                    continue;
+                }
+                world
+            } else {
+                None
+            };
             if ship.is_none() {
                 if voxel == AIR && !placed.0.contains(&at.to_array()) {
                     refused = true;
@@ -596,7 +635,10 @@ pub fn act(
             } else {
                 target.carve(at, small, voxel);
             }
-            send(at, small, voxel, ship);
+            if let Some(world) = world {
+                worlds.put(ship, Spot::new(at.to_array(), small), world);
+            }
+            send(at, small, voxel, ship, world);
         }
         if refused && back.is_empty() {
             autopilot.notice = Some((
@@ -629,6 +671,8 @@ pub fn act(
         if let Some((body, id, piece)) = standing {
             change(&mut compas, body, Some(id), Ask::Fill(piece, paint));
         } else if now - compas.begun > 2.0
+            // (A base does not begin with a world: the server says no.)
+            && Kind::of(paint) != Some(Kind::World)
             && let Some(connection) = &connection
         {
             compas.begun = now;
