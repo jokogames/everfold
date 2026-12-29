@@ -67,6 +67,7 @@ impl Toon {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn set(
     mut commands: Commands,
     graphics: Res<Graphics>,
