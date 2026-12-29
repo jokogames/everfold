@@ -716,6 +716,10 @@ pub struct Seen {
     pub color: [f32; 3],
 }
 
+/// So many stars of a layer are shown one by one, from anywhere: only the middle of a galaxy, a
+/// thousand times as crowded as here, has more.
+const MOST_OF_A_LAYER: usize = 40_000;
+
 /// Every star made that looks brighter than `faintest` from a place (light years from the Sun, the
 /// game's frame), in the galaxy it is in. Fifty thousand cubes or so are looked into: a tenth of a
 /// second's work, for when one arrives.
@@ -736,6 +740,7 @@ pub fn seen_from(viewer: [f64; 3], faintest: f64) -> Vec<Seen> {
             let end = |v: f64| (v.clamp(-shape.reach, shape.reach) / l.cell).floor() as i32;
             end(here[k] - far)..=end(here[k] + far)
         };
+        let mut cells = Vec::new();
         for x in span(0) {
             for y in span(1) {
                 for z in span(2) {
@@ -748,35 +753,44 @@ pub fn seen_from(viewer: [f64; 3], faintest: f64) -> Vec<Seen> {
                     if length(gap) > far {
                         continue;
                     }
-                    let census = census(galaxy, shape, layer, cell);
-                    for rank in 0..census.count {
-                        let star = star_in(galaxy, layer, cell, rank, &census);
-                        let way = [0, 1, 2].map(|k| star.at[k] - here[k]);
-                        let distance = length(way);
-                        let bare = stars::apparent_magnitude(star.magnitude, distance);
-                        if bare > faintest || distance < 1e-3 {
-                            continue;
-                        }
-                        let dimmed = dimming(shape, here, way, distance);
-                        let Some(star_number) = pack(layer, cell, rank) else {
-                            continue;
-                        };
-                        if bare + dimmed > faintest {
-                            continue;
-                        }
-                        seen.push(Seen {
-                            address: Address {
-                                galaxy,
-                                star: star_number,
-                            },
-                            way: [0, 1, 2]
-                                .map(|k| (0..3).map(|a| shape.axes[a][k] * way[a]).sum::<f64>()),
-                            magnitude: bare + dimmed,
-                            // Dust reddens what it dims.
-                            color: stars::bv_color(star.color + dimmed / 3.1),
-                        });
-                    }
+                    cells.push((length(gap), cell));
                 }
+            }
+        }
+        // The nearest first: where they crowd too much for all to be told apart, the farther ones are
+        // left to the glow.
+        cells.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let before = seen.len();
+        for (_, cell) in cells {
+            if seen.len() - before > MOST_OF_A_LAYER {
+                break;
+            }
+            let census = census(galaxy, shape, layer, cell);
+            for rank in 0..census.count {
+                let star = star_in(galaxy, layer, cell, rank, &census);
+                let way = [0, 1, 2].map(|k| star.at[k] - here[k]);
+                let distance = length(way);
+                let bare = stars::apparent_magnitude(star.magnitude, distance);
+                if bare > faintest || distance < 1e-3 {
+                    continue;
+                }
+                let dimmed = dimming(shape, here, way, distance);
+                let Some(star_number) = pack(layer, cell, rank) else {
+                    continue;
+                };
+                if bare + dimmed > faintest {
+                    continue;
+                }
+                seen.push(Seen {
+                    address: Address {
+                        galaxy,
+                        star: star_number,
+                    },
+                    way: [0, 1, 2].map(|k| (0..3).map(|a| shape.axes[a][k] * way[a]).sum::<f64>()),
+                    magnitude: bare + dimmed,
+                    // Dust reddens what it dims.
+                    color: stars::bv_color(star.color + dimmed / 3.1),
+                });
             }
         }
     }
@@ -1040,6 +1054,20 @@ mod tests {
                 "{limit}: {ours} {real}"
             );
         }
+    }
+
+    /// In the very middle of a galaxy there are more stars than can be shown.
+    #[test]
+    fn the_heart_of_a_galaxy_is_crowded_but_not_without_end() {
+        let shape = Galaxy::Andromeda.shape().unwrap();
+        let started = std::time::Instant::now();
+        let seen = seen_from(shape.centre, 8.5);
+        println!(
+            "{} seen from the heart in {:?}",
+            seen.len(),
+            started.elapsed()
+        );
+        assert!((30_000..LAYERS.len() * (MOST_OF_A_LAYER + FULL as usize)).contains(&seen.len()));
     }
 
     #[test]
