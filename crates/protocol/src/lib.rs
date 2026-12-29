@@ -8,6 +8,7 @@ pub mod caves;
 pub mod city;
 pub mod computer;
 pub mod deck;
+pub mod dig;
 pub mod drive;
 pub mod drone;
 pub mod exotic;
@@ -16,6 +17,7 @@ pub mod laser;
 pub mod logic;
 pub mod market;
 pub mod milkyway;
+pub mod minerals;
 pub mod modes;
 pub mod moons;
 pub mod nav;
@@ -214,6 +216,16 @@ pub enum ClientMessage {
     /// there, `frame` that of the ground under it.
     Sow {
         frame: nav::Frame,
+    },
+    /// A stroke given to the ground of the world one stands on ([`dig`]).
+    Dig {
+        plot: dig::Plot,
+        stroke: dig::Stroke,
+    },
+    /// What was dug of a tile of ground, asked on coming near it (answered by
+    /// [`ServerMessage::Holes`]).
+    Holes {
+        tile: dig::Tile,
     },
 }
 
@@ -431,6 +443,18 @@ pub enum ServerMessage {
     Sold {
         lot: market::Lot,
         purse: market::Purse,
+    },
+    /// A stroke given to the ground (sent to everyone, who gave it too).
+    Dug {
+        plot: dig::Plot,
+        stroke: dig::Stroke,
+    },
+    /// What the player's last stroke brought them (sent to them alone).
+    Haul { got: Vec<(market::Good, u64)> },
+    /// All that was dug of a tile of ground: instead of what one knew of it.
+    Holes {
+        tile: dig::Tile,
+        plots: Vec<(dig::Plot, Vec<dig::Stroke>)>,
     },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).

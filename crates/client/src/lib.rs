@@ -14,6 +14,7 @@ mod compas;
 mod contact;
 mod context;
 mod device;
+mod dig;
 mod entry;
 mod fauna;
 mod ghost;
@@ -328,7 +329,7 @@ pub fn main() {
                 relativity::RelativityPlugin,
             ),
             inventory::InventoryPlugin,
-            caves::CavesPlugin,
+            (caves::CavesPlugin, dig::DigPlugin),
             typing::TypingPlugin,
             (pause::PausePlugin, sights::SightsPlugin, yard::YardPlugin),
             (

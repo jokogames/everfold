@@ -84,6 +84,8 @@ enum Sound {
     StepDeck(u8),
     StepGround(u8),
     Landing,
+    /// A pick on rock.
+    Strike(u8),
     Click,
     Open,
     Close,
@@ -110,7 +112,7 @@ enum Sound {
 use Sound::*;
 
 /// In the order they are made: what is heard first, first.
-const ALL: [Sound; 27] = [
+const ALL: [Sound; 30] = [
     Click,
     Chords,
     StepDeck(0),
@@ -136,6 +138,9 @@ const ALL: [Sound; 27] = [
     StepGround(0),
     StepGround(1),
     StepGround(2),
+    Strike(0),
+    Strike(1),
+    Strike(2),
     Laser,
     Line,
 ];
@@ -149,6 +154,7 @@ impl Sound {
         match self {
             StepDeck(k) => synth::step_deck(k.into()),
             StepGround(k) => synth::step_ground(k.into()),
+            Strike(k) => synth::strike(k.into()),
             Landing => synth::landing(),
             Click => synth::click(),
             Open => synth::panel(true),
@@ -419,7 +425,7 @@ fn flight(
     time: Res<Time>,
     session: Res<Session>,
     cosmos: Res<Cosmos>,
-    helm: Res<Helm>,
+    (helm, kit): (Res<Helm>, Res<crate::dig::tool::Kit>),
     suit: Res<crate::suit::Suit>,
     flown: Query<&Ship, With<Helmed>>,
     players: Query<&Footing, With<Player>>,
@@ -479,7 +485,13 @@ fn flight(
     let wind = if on_world { 0.3 } else { 0.75 * air };
     want(Wind, wind, 1.0 + 0.5 * air);
     want(Station, if aboard { 0.14 } else { 0.0 }, 1.0);
-    want(Laser, if helm.mining { 0.3 } else { 0.0 }, 1.0);
+    let burns = kit.at_it && kit.tool == Some(mmo_protocol::dig::Tool::Laser);
+    let loud = match (helm.mining, burns) {
+        (true, _) => 0.3,
+        (_, true) => 0.2,
+        _ => 0.0,
+    };
+    want(Laser, loud, if burns { 1.35 } else { 1.0 });
     let room = if rushing || on_rails { 0.65 } else { 1.0 };
     want(Chords, 0.3 * room, 1.0);
     // On a world, the bells are nearly alone.
@@ -496,6 +508,7 @@ struct Before {
     flying: bool,
     warp: Option<Way>,
     hold: u32,
+    struck: u32,
     started: bool,
 }
 
@@ -506,7 +519,7 @@ fn events(
     journal: Option<Res<Journal>>,
     panel: Res<NavPanel>,
     autopilot: Res<Autopilot>,
-    helm: Res<Helm>,
+    (helm, kit): (Res<Helm>, Res<crate::dig::tool::Kit>),
     flown: Query<&Ship, With<Helmed>>,
     mut before: Local<Before>,
 ) {
@@ -518,6 +531,7 @@ fn events(
         flying: helm.ship.is_some(),
         warp: ship.and_then(|s| s.warp).map(|w| w.way),
         hold: ship.map_or(0, |s| s.hold),
+        struck: kit.given,
         started: true,
     };
     let was = std::mem::replace(&mut *before, is);
@@ -555,6 +569,9 @@ fn events(
             (Some(Way::Land { .. }), None) => player.play(Touchdown, 0.8),
             _ => {}
         }
+    }
+    if is.struck != was.struck && kit.tool == Some(mmo_protocol::dig::Tool::Pick) {
+        player.play(Strike((is.struck % 3) as u8), 0.5);
     }
     // The hold unloaded.
     if was.hold > 0 && is.hold == 0 && is.flying && was.flying {

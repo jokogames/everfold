@@ -13,6 +13,7 @@
 
 use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseScroll;
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use mmo_protocol::{ClientMessage, MAX_BASE_REACH, VoxelEdit};
 
@@ -41,6 +42,8 @@ pub struct CompasPlugin;
 impl Plugin for CompasPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RemoteEdits>()
+            .init_resource::<Placed>()
+            .add_systems(OnEnter(Screen::Playing), know_placed)
             .add_systems(
                 OnEnter(Screen::Playing),
                 (
@@ -138,6 +141,31 @@ impl Compas {
 /// Changes to the station made by others, waiting to be applied.
 #[derive(Resource, Default)]
 pub struct RemoteEdits(pub Vec<VoxelEdit>);
+
+/// The station's voxels that players set: those alone may be taken off (the server says no to the
+/// others, for the places of the story are everyone's).
+#[derive(Resource, Default)]
+pub struct Placed(HashSet<[i32; 3]>);
+
+impl Placed {
+    fn heard(&mut self, edit: &VoxelEdit) {
+        if edit.ship.is_some() {
+            return;
+        }
+        if edit.voxel == AIR {
+            self.0.remove(&edit.at);
+        } else {
+            self.0.insert(edit.at);
+        }
+    }
+}
+
+fn know_placed(session: Res<crate::Session>, mut placed: ResMut<Placed>) {
+    placed.0.clear();
+    for edit in &session.welcome.station_edits {
+        placed.heard(edit);
+    }
+}
 
 /// Whether the player is the Compas now.
 pub fn building(compas: Option<Res<Compas>>) -> bool {
@@ -372,7 +400,11 @@ pub fn act(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<crate::player::Mouse>,
     connection: Option<Res<Connection>>,
-    mut compas: ResMut<Compas>,
+    (mut compas, mut placed, mut autopilot): (
+        ResMut<Compas>,
+        ResMut<Placed>,
+        ResMut<crate::travel::Autopilot>,
+    ),
     mut bodies: Bodies,
     (time, underfoot, feet): (Res<Time>, Res<Underfoot>, Query<&Footing, With<Player>>),
     mut was_held: Local<bool>,
@@ -433,6 +465,24 @@ pub fn act(
             if !within_reach(at) {
                 return;
             }
+        }
+        if ship.is_none() {
+            if voxel == AIR && !placed.0.contains(&at.to_array()) {
+                autopilot.notice = Some((
+                    t(
+                        "The station itself cannot be taken apart",
+                        "La station elle-même ne se démonte pas",
+                    )
+                    .into(),
+                    time.elapsed_secs_f64() + 2.5,
+                ));
+                return;
+            }
+            placed.heard(&VoxelEdit {
+                at: at.to_array(),
+                voxel,
+                ship,
+            });
         }
         target.set(at, voxel);
         if !undoing {
@@ -540,6 +590,7 @@ fn new_ship(
 /// Others' changes, as the server passes them on.
 pub fn apply_remote(
     mut remote: ResMut<RemoteEdits>,
+    mut placed: ResMut<Placed>,
     ships: Option<Res<ShipGrid>>,
     mut bodies: Bodies,
 ) {
@@ -547,6 +598,7 @@ pub fn apply_remote(
         return;
     };
     for edit in remote.0.drain(..) {
+        placed.heard(&edit);
         let at = IVec3::from_array(edit.at);
         if edit.voxel >= ships.core {
             continue;

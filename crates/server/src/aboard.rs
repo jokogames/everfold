@@ -124,6 +124,8 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
         ServerMessage::Walked { .. }
             | ServerMessage::ShipMoved { .. }
             | ServerMessage::Edited { .. }
+            | ServerMessage::Dug { .. }
+            | ServerMessage::Holes { .. }
     )
 }
 
@@ -348,6 +350,18 @@ fn does(
                 told.push((To::Everyone, gathered));
                 told.push((To::Them, ServerMessage::Account { ore: account }));
             }
+        }
+        ClientMessage::Dig { plot, stroke } => {
+            if let Some(got) = galaxy.dig(presence, name, plot, stroke) {
+                told.push((To::Everyone, ServerMessage::Dug { plot, stroke }));
+                if !got.is_empty() {
+                    told.push((To::Them, ServerMessage::Haul { got }));
+                }
+            }
+        }
+        ClientMessage::Holes { tile } => {
+            let plots = galaxy.holes(tile);
+            told.push((To::Them, ServerMessage::Holes { tile, plots }));
         }
         ClientMessage::Mode { mode } => {
             let news = galaxy.set_mode(name, mode);

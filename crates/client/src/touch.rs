@@ -507,6 +507,9 @@ enum Does {
     Trade,
     /// Out in the suit: back to the ship, aboard.
     Return,
+    /// The ground's rock: a tool taken out, then used.
+    Tool,
+    Dig,
 }
 
 impl Does {
@@ -516,13 +519,14 @@ impl Does {
             Does::Act | Does::Return => KeyCode::KeyE,
             Does::Build | Does::PutAway => KeyCode::KeyB,
             Does::Down => KeyCode::KeyC,
-            Does::Laser | Does::Take => return Press::Mouse(MouseButton::Left),
+            Does::Laser | Does::Take | Does::Dig => return Press::Mouse(MouseButton::Left),
             Does::Place => return Press::Mouse(MouseButton::Right),
             Does::Stop => KeyCode::KeyX,
             Does::Pilot => crate::pilot::KEY,
             Does::Leave | Does::Ground => KeyCode::KeyF,
             Does::Wonder => KeyCode::KeyG,
             Does::Trade => KeyCode::KeyT,
+            Does::Tool => crate::dig::tool::KEY,
             Does::Undo => KeyCode::Backspace,
             Does::Materials => KeyCode::KeyI,
         })
@@ -549,6 +553,8 @@ impl Does {
             Does::Ground => t("Ground", "Sol"),
             Does::Trade => t("Trade", "Troc"),
             Does::Return => t("Ship", "Vaisseau"),
+            Does::Tool => t("Tool", "Outil"),
+            Does::Dig => t("Dig", "Creuser"),
         }
     }
 
@@ -570,6 +576,8 @@ impl Does {
             Does::PutAway => (52.0, 212.0, 38.0),
             Does::Ground => (58.0, 60.0, 142.0),
             Does::Trade => (54.0, 54.0, 222.0),
+            Does::Tool => (52.0, 54.0, 206.0),
+            Does::Dig => (70.0, 224.0, 46.0),
         };
         (wide, Vec2::new(x, y))
     }
@@ -578,13 +586,15 @@ impl Does {
         match self {
             Does::Jump | Does::Place | Does::Climb | Does::Pilot => ACCENT,
             Does::Act | Does::Ground | Does::Trade | Does::Return => GO,
-            Does::Laser | Does::Stop => WARM,
+            Does::Laser | Does::Stop | Does::Dig => WARM,
             _ => QUIET,
         }
     }
 }
 
-const ALL: [Does; 19] = [
+const ALL: [Does; 21] = [
+    Does::Tool,
+    Does::Dig,
     Does::Jump,
     Does::Act,
     Does::Build,
@@ -629,6 +639,9 @@ struct Now {
     trades: bool,
     /// Out in the suit.
     afloat: bool,
+    /// The ground here may be dug; a tool is in hand.
+    digs: bool,
+    tool: bool,
 }
 
 fn offered(does: Does, now: Now) -> bool {
@@ -649,6 +662,8 @@ fn offered(does: Does, now: Now) -> bool {
     match does {
         Does::Ground | Does::Return => false,
         Does::Trade => free && now.trades,
+        Does::Tool => now.digs,
+        Does::Dig => now.digs && now.tool,
         Does::Place | Does::Take | Does::Undo | Does::Materials | Does::PutAway => now.building,
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,
@@ -735,7 +750,11 @@ fn offer(
     compas: Res<Compas>,
     autopilot: Res<crate::travel::Autopilot>,
     contact: Res<crate::contact::Contact>,
-    (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
+    (ghost, suit, kit): (
+        Res<crate::ghost::Ghost>,
+        Res<crate::suit::Suit>,
+        Res<crate::dig::tool::Kit>,
+    ),
     thumbs: Res<Thumbs>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
     asking: Query<(&ui::Asks, &InheritedVisibility)>,
@@ -757,6 +776,8 @@ fn offer(
         ghost: ghost.on,
         trades: asked(KeyCode::KeyT),
         afloat: suit.on,
+        digs: kit.can,
+        tool: kit.tool.is_some(),
     };
     for (pad, mut seen, mut color) in &mut pads {
         seen.set_if_neq(ui::shown(!busy && offered(pad.does, now)));
@@ -842,7 +863,7 @@ mod tests {
 
     #[test]
     fn no_two_pads_offered_together_overlap() {
-        for bits in 0..2048u32 {
+        for bits in 0..8192u32 {
             let bit = |k: u32| bits >> k & 1 == 1;
             let now = Now {
                 building: bit(0),
@@ -855,7 +876,9 @@ mod tests {
                 wonders: bit(7),
                 ghost: bit(8),
                 trades: bit(9),
-                afloat: bit(10) && !bit(0) && !bit(1),
+                afloat: bit(12) && !bit(0) && !bit(1),
+                digs: bit(10) && !bit(0) && !bit(1) && !bit(8),
+                tool: bit(11),
             };
             if now.building && now.flying {
                 continue;

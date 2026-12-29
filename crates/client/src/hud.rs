@@ -1695,6 +1695,7 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 t("Autopilot: go, stop", "Pilote auto : partir, couper"),
             ),
             (vec!["B"], t("Build", "Construire")),
+            (vec!["U"], t("Pick, laser", "Pioche, laser")),
             (vec!["M"], t("Music, sound", "Musique, son")),
             (vec!["O"], t("Settings", "Paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),
