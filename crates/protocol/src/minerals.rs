@@ -255,6 +255,60 @@ const WORLDS: &[(&str, Makeup)] = &[
             deep: &[Opal, Diamond],
         },
     ),
+    // Sodium carbonate and salts come up in Occator's bright spots, from brine (Dawn).
+    (
+        "Ceres",
+        Makeup {
+            near: &[Salt, Ice, Graphite],
+            middle: &[Salt, Phosphate, Ice],
+            deep: &[Opal, Peridot],
+        },
+    ),
+    // Basalt over a mantle of olivine: the howardites, eucrites and diogenites are bits of it.
+    (
+        "Vesta",
+        Makeup {
+            near: &[Iron, Titanium],
+            middle: &[Peridot, Nickel, Titanium],
+            deep: &[Peridot, Diamond],
+        },
+    ),
+    // Rich in metal, maybe a core laid bare: iron, nickel, and what goes with them.
+    (
+        "Psyche",
+        Makeup {
+            near: &[Nickel, Iron],
+            middle: &[Cobalt, Nickel, Gold],
+            deep: &[Iridium, Platinum, Gold],
+        },
+    ),
+    // An ordinary chondrite: olivine, pyroxene, metal, iron sulfide (NEAR Shoemaker).
+    (
+        "Eros",
+        Makeup {
+            near: &[Nickel, Peridot],
+            middle: &[Peridot, Cobalt, Sulfur],
+            deep: &[Platinum, Gold, Iridium],
+        },
+    ),
+    // Water ice under a crust of dark organics, phosphorus and sulfur (Giotto, Vega; and Rosetta
+    // at another).
+    (
+        "Halley's Comet",
+        Makeup {
+            near: &[Ice, Tholin],
+            middle: &[Ice, Phosphate, Sulfur],
+            deep: &[Diamond, Opal],
+        },
+    ),
+    (
+        "Comet Schwassmann-Wachmann",
+        Makeup {
+            near: &[Ice, Tholin],
+            middle: &[Tholin, Ice, Salt],
+            deep: &[Phosphate, Diamond],
+        },
+    ),
 ];
 
 const ROCKY: [Makeup; 3] = [

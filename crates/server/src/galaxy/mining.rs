@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use mmo_protocol::dig::{self, Dug, Plot, Rock, Stroke, Tile};
+use mmo_protocol::dig::{self, Dug, Plot, Rock, Stroke, Tile, Tool};
 use mmo_protocol::market::Good;
 use mmo_protocol::minerals::{self, Mineral};
 use mmo_protocol::nav::{Frame, Site};
+use mmo_protocol::orbit;
 use mmo_protocol::{Mode, ServerMessage, tester};
 
 use super::Galaxy;
@@ -90,25 +91,49 @@ impl Galaxy {
     ) -> Option<Vec<(Good, u64)>> {
         let now = self.time();
         let here = self.present.get(&presence)?;
-        let Frame::Ground { body, .. } = here.frame else {
-            return None;
-        };
-        if body != plot.body || here.name != name || self.pilots.values().any(|p| p == name) {
+        if here.name != name {
             return None;
         }
         // (None for the Earth and the Moon.)
-        let makeup = minerals::makeup(&self.nav, body)?;
-        let (_, _, terrain) = self.nav.body(body)?;
+        let makeup = minerals::makeup(&self.nav, plot.body)?;
+        let (system, _, terrain) = self.nav.body(plot.body)?;
         if !plot.is_sound(&terrain) {
             return None;
         }
         let tool = stroke.3;
         let at = stroke.at();
-        let (there, _) =
-            Site::new(terrain, here.frame).point_of(plot.frame(), at.map(|v| v as f32))?;
-        let eye = [here.from[0], here.from[1] + 1.5, here.from[2]];
-        if mmo_protocol::rules::distance(there, eye) > tool.reach() + 1.0 {
-            return None;
+        let flown = self.pilots.iter().find(|(_, p)| *p == name);
+        if tool == Tool::Ship {
+            // From a ship flying over an asteroid or a comet.
+            let id = flown?.0;
+            let ship = self.ships.get(id)?;
+            let frame = ship.place.frame;
+            if !terrain.small
+                || self.flights.get(id).is_some_and(|f| f.arrives > now)
+                || !matches!(frame, Frame::Beacon(_) | Frame::Open { .. })
+                || self.nav.system_of(frame) != system
+            {
+                return None;
+            }
+            let from = self.nav.world(frame, ship.place.position, now);
+            let there = self.nav.world(plot.frame(), at.map(|v| v as f32), now);
+            // (It flies on between two words of its pilot.)
+            if orbit::length(orbit::sub(there, from)) > f64::from(tool.reach()) * 1.3 {
+                return None;
+            }
+        } else {
+            let Frame::Ground { body, .. } = here.frame else {
+                return None;
+            };
+            if body != plot.body || flown.is_some() {
+                return None;
+            }
+            let (there, _) =
+                Site::new(terrain, here.frame).point_of(plot.frame(), at.map(|v| v as f32))?;
+            let eye = [here.from[0], here.from[1] + 1.5, here.from[2]];
+            if mmo_protocol::rules::distance(there, eye) > tool.reach() + 1.0 {
+                return None;
+            }
         }
         let due = self.mining.due.get(&presence).copied().unwrap_or(0.0);
         if due > now + AHEAD * tool.pace() {
@@ -163,7 +188,7 @@ impl Galaxy {
         let crumbs = self.mining.crumbs.entry(name.to_string()).or_default();
         let mut whole = |of: Option<Mineral>, points: u32, one: u32| {
             let held = crumbs.entry(of).or_default();
-            *held += points;
+            *held += points.div_ceil(tool.waste());
             let made = *held / one;
             *held %= one;
             u64::from(made)
@@ -228,7 +253,7 @@ impl Galaxy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mmo_protocol::dig::{Tool, lodes_near};
+    use mmo_protocol::dig::lodes_near;
     use mmo_protocol::modes;
 
     fn galaxy(name: &str) -> (std::path::PathBuf, Galaxy) {
@@ -373,6 +398,61 @@ mod tests {
         }
         assert!(galaxy.purse("Maker").goods.is_empty());
         assert_eq!(galaxy.purse("Maker").ore, modes::FIRST_ORE);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_ship_digs_the_asteroid_it_flies_over() {
+        let (dir, mut galaxy) = galaxy("ship");
+        let ship = galaxy.arrive("Pilot", false).1.unwrap().id;
+        let (who, _) = galaxy.come_aboard("Pilot", false);
+        let home = galaxy.ship(ship).unwrap().home.unwrap();
+        galaxy.present.get_mut(&who).unwrap().from = mmo_protocol::rules::boarding_spot(home);
+        galaxy.pilot(who, "Pilot", Some(ship));
+        // A place on Eros under where ships come out, and the ship right over it.
+        let body = body(&galaxy, "Eros");
+        let (_, _, terrain) = galaxy.nav.body(body).unwrap();
+        let makeup = minerals::makeup(&galaxy.nav, body).unwrap();
+        let lode = lodes_near(&terrain, &makeup, body, [0.6, 0.0, 0.8], 800.0)[0];
+        let plot = Plot::of(lode.frame).unwrap();
+        let (at, _) = Site::new(terrain, plot.frame())
+            .seen_from_here(lode.frame)
+            .unwrap();
+        let above = |galaxy: &mut Galaxy, high: f32| {
+            let now = galaxy.time();
+            let world = (galaxy.nav).world(plot.frame(), [at[0], at[1] + high, at[2]], now);
+            let (origin, turn) = galaxy.nav.frame_at(Frame::Beacon(body), now);
+            let back = mmo_protocol::nav::conjugate(turn);
+            let local = mmo_protocol::nav::rotate(back, orbit::sub(world, origin));
+            let place = &mut galaxy.ships.get_mut(&ship).unwrap().place;
+            place.frame = Frame::Beacon(body);
+            place.position = local.map(|v| v as f32);
+            galaxy.mining.due.clear();
+        };
+        let at = at.map(f64::from);
+        let stroke = |down: f64, tool| Stroke::new([at[0], at[1] - down, at[2]], tool).unwrap();
+        // Too high; then near, but not with what is held in hand.
+        above(&mut galaxy, 2_000.0);
+        assert_eq!(
+            galaxy.dig(who, "Pilot", plot, stroke(0.5, Tool::Ship)),
+            None
+        );
+        above(&mut galaxy, 80.0);
+        assert_eq!(
+            galaxy.dig(who, "Pilot", plot, stroke(0.5, Tool::Pick)),
+            None
+        );
+        for k in 0..14 {
+            above(&mut galaxy, 80.0);
+            let down = 0.5 + 0.7 * f64::from(k);
+            assert!(
+                galaxy
+                    .dig(who, "Pilot", plot, stroke(down, Tool::Ship))
+                    .is_some()
+            );
+        }
+        let got: u64 = galaxy.purse("Pilot").goods.iter().map(|(_, n)| n).sum();
+        assert!((3..400).contains(&got), "{got}");
         std::fs::remove_dir_all(dir).ok();
     }
 

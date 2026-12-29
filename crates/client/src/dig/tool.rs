@@ -280,7 +280,7 @@ fn choose(
         kit.tool = match kit.tool {
             None => Some(Tool::Pick),
             Some(Tool::Pick) => Some(Tool::Laser),
-            Some(Tool::Laser) => None,
+            _ => None,
         };
         kit.since = 9.0;
     }
@@ -378,7 +378,7 @@ fn strike(
     // Its middle a little under the surface: a bite rather than a scratch.
     let deep = match tool {
         Tool::Pick => 0.12,
-        Tool::Laser => 0.1,
+        _ => 0.1,
     };
     if let Some((plot, at, _)) = digs.at(aim.at + aim.look * deep)
         && let Some(stroke) = Stroke::new(at, tool)
@@ -411,14 +411,20 @@ fn dust(
         (seed >> 8) as f32 / (1 << 24) as f32 - 0.5
     };
     let room = 160usize.saturating_sub(flying.iter().count());
-    let each = |tool| if tool == Tool::Pick { 9 } else { 2 };
+    let each = |tool| match tool {
+        Tool::Pick => 9,
+        Tool::Laser => 2,
+        Tool::Ship => 14,
+    };
     for (at, stroke) in fresh.into_iter().take(room / 9) {
         let mineral = digs.at(at).and_then(|(_, _, m)| m);
         for k in 0..each(stroke.3) {
             // (Some of plain rock, whatever is there.)
             let of = mineral.filter(|_| k % 3 != 0).map_or(0, |m| m.index() + 1);
-            let way = Vec3::new(chance(), chance() + 0.35, chance()) * 2.0;
-            let big = 0.035 + (chance() + 0.5) * 0.06;
+            // (A ship's: as big as fists, and far.)
+            let scale = if stroke.3 == Tool::Ship { 4.5 } else { 1.0 };
+            let way = Vec3::new(chance(), chance() + 0.35, chance()) * 2.0 * scale;
+            let big = (0.035 + (chance() + 0.5) * 0.06) * scale;
             commands.spawn((
                 ChildOf(root),
                 Bit {
@@ -558,7 +564,7 @@ fn hold(
                             * Quat::from_rotation_z(0.16),
                     )
             }
-            Tool::Laser => {
+            _ => {
                 let shakes = if kit.at_it { 0.0025 } else { 0.0 };
                 let s = time.elapsed_secs() * 61.0;
                 Transform::from_translation(
@@ -573,6 +579,7 @@ pub fn name(tool: Tool) -> &'static str {
     match tool {
         Tool::Pick => t("Pick", "Pioche"),
         Tool::Laser => t("Hand laser", "Laser à main"),
+        Tool::Ship => t("Ship's laser", "Laser du vaisseau"),
     }
 }
 
@@ -586,9 +593,11 @@ fn say(
     mut gots: Query<&mut Text, (With<Got>, Without<Says>)>,
 ) {
     for mut panel in &mut panels {
-        panel.set_if_neq(ui::shown(kit.can && !mouse.open));
+        // (At a ship's controls, only what its laser got.)
+        let shown = kit.can || !kit.got.is_empty() || !kit.fresh.is_empty();
+        panel.set_if_neq(ui::shown(shown && !mouse.open));
     }
-    if !kit.can {
+    if !kit.can && kit.got.is_empty() && kit.fresh.is_empty() {
         return;
     }
     let kit = kit.into_inner();
@@ -605,6 +614,10 @@ fn say(
     kit.got.retain(|(.., until)| *until > now);
     for mut text in &mut says {
         let words = match kit.tool {
+            None if !kit.can => {
+                ui::set_text(&mut text, name(Tool::Ship));
+                continue;
+            }
             None => t("dig", "creuser").to_string(),
             Some(tool) => {
                 let of = match kit.aim {

@@ -448,7 +448,12 @@ fn flight(
         / (mmo_protocol::rules::MAX_SHIP_SPEED - mmo_protocol::rules::CRUISE_SPEED))
         .clamp(0.0, 1.0);
     // Down through the air, or up: the nearer the ground, the thicker it is.
+    let airless = |site| match site {
+        Frame::Ground { body, .. } => (cosmos.nav.body(body)).is_some_and(|(_, _, t)| t.small),
+        _ => false,
+    };
     let air = warp
+        .filter(|w| !matches!(w.way, Way::Land { site } | Way::Climb { site } if airless(site)))
         .and_then(|w| cosmos.nav.altitude(&w, universe))
         .map_or(0.0, |high| {
             let depth = (1.0 - high / AIR_TOP).clamp(0.0, 1.0) as f32;

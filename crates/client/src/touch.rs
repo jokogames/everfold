@@ -758,10 +758,11 @@ fn offer(
     compas: Res<Compas>,
     autopilot: Res<crate::travel::Autopilot>,
     contact: Res<crate::contact::Contact>,
-    (ghost, suit, kit): (
+    (ghost, suit, kit, bore): (
         Res<crate::ghost::Ghost>,
         Res<crate::suit::Suit>,
         Res<crate::dig::tool::Kit>,
+        Res<crate::dig::bore::Bore>,
     ),
     thumbs: Res<Thumbs>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
@@ -777,7 +778,8 @@ fn offer(
         landed: ship.is_some_and(|(s, _)| matches!(s.frame, Frame::Ground { .. })),
         warping: ship.is_some_and(|(s, _)| s.warp.is_some()),
         steered: autopilot.engaged(),
-        mines: ship.is_some_and(|(s, at)| crate::ship::may_mine(s.frame, at.translation)),
+        mines: bore.near
+            || ship.is_some_and(|(s, at)| crate::ship::may_mine(s.frame, at.translation)),
         asks: asked(KeyCode::KeyE),
         // (Elsewhere, the button of the quest's card.)
         wonders: ship.is_some_and(|(s, _)| crate::sights::sight_of(s.frame).is_some()),
