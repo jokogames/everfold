@@ -170,6 +170,10 @@ settings! {
         ("Frames a second while another window has the focus.", "Images par seconde quand une autre fenêtre est devant."),
         [("No limit", "Sans limite"), ("60", "60"), ("30", "30"), ("10", "10")];
 
+    Style Image true 0 None, ("Style", "Style"),
+        ("Drawn: light in steps, pastel colours. The sky stays as it is.",
+         "Dessiné : lumière en paliers, couleurs pastel. Le ciel reste tel quel."),
+        [("Realistic", "Réaliste"), ("Pastel", "Pastel"), ("Pastel and ink", "Pastel et encre")];
     Smoothing Image true 0 Some([0, 1, 1, 3]), ("Antialiasing", "Anticrénelage"),
         ("Smooths the steps along edges. FXAA costs little; MSAA is cleaner and costs more.",
          "Lisse les marches des contours. FXAA coûte peu ; MSAA est plus net et coûte plus."),
@@ -610,7 +614,11 @@ fn view(
             view.fov = degrees.to_radians();
         }
         bloom.intensity = graphics.pick(Param::Bloom, &[0.0, 0.05, 0.1, 0.2]);
-        let smoothing = graphics.get(Param::Smoothing);
+        // The drawn style reads the depth, one to a pixel, and its ink needs smoothing: FXAA.
+        let smoothing = match graphics.get(Param::Style) {
+            0 => graphics.get(Param::Smoothing),
+            _ => 1,
+        };
         msaa.set_if_neq(if smoothing >= 2 {
             Msaa::Sample4
         } else {
