@@ -187,6 +187,16 @@ pub enum ClientMessage {
         beacon: u32,
         kept: bool,
     },
+    /// Another player kept among one's friends, by their name, or no longer.
+    Friend {
+        name: String,
+        kept: bool,
+    },
+    /// The players this galaxy knows whose name has that in it, whether they are there or not
+    /// (answered by [`ServerMessage::Known`]).
+    Find {
+        text: String,
+    },
     /// A link from a logic voxel to another voxel of the same grid (the station's, or a ship's
     /// or a base's), or taken away when it was there ([`logic`]).
     Link {
@@ -451,6 +461,10 @@ pub enum ServerMessage {
     Done { quest: String, paid: u64 },
     /// What is offered at the auctions, and whether what was asked was done (sent to who asked).
     Market { lots: Vec<market::Lot>, done: bool },
+    /// Who has that in their name, of all those who ever came (sent to who asked).
+    Known { text: String, found: Vec<Known> },
+    /// Another player took this one among their friends (sent to them alone).
+    Befriended { by: String },
     /// Someone took a player's lot (sent to everyone): what its seller has now.
     Sold {
         lot: market::Lot,
@@ -527,7 +541,25 @@ pub struct Welcome {
     /// Whether they left the quests aside.
     #[serde(default)]
     pub quests_ignored: bool,
+    /// The players they keep as friends, by their names.
+    #[serde(default)]
+    pub friends: Vec<String>,
+    /// Whether the autopilot may take one to another player here.
+    #[serde(default)]
+    pub joins: bool,
 }
+
+/// Someone who came to this galaxy, there now or not.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    pub name: String,
+    #[serde(default)]
+    pub bot: bool,
+}
+
+/// How many friends one keeps, and how many are found by a search, at most.
+pub const MAX_FRIENDS: usize = 200;
+pub const MAX_FOUND: usize = 30;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct GalaxyInfo {

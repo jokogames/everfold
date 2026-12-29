@@ -23,6 +23,8 @@ pub struct Properties {
     pub small_voxels: usize,
     pub port: u16,
     pub bots: usize,
+    /// Whether the autopilot may take a player to another.
+    pub joins: bool,
 }
 
 impl Default for Properties {
@@ -34,6 +36,7 @@ impl Default for Properties {
             small_voxels: 1_000_000,
             port: mmo_protocol::DEFAULT_PORT,
             bots: 72,
+            joins: true,
         }
     }
 }
@@ -44,7 +47,7 @@ const HEAD: &str = "\
 ";
 
 /// The keys, in their order, each with its lines of explanation.
-const KEYS: [(&str, &str); 6] = [
+const KEYS: [(&str, &str); 7] = [
     (
         "min-voxel-cm",
         "\
@@ -87,6 +90,12 @@ const KEYS: [(&str, &str); 6] = [
 # Players that play by themselves (--bots goes before).
 # Joueurs qui jouent tout seuls (--bots passe avant).",
     ),
+    (
+        "join-players",
+        "\
+# Whether the autopilot may take a player to another one (true or false).
+# Si le pilote auto peut emmener un joueur jusqu'à un autre (true ou false).",
+    ),
 ];
 
 /// A size in centimetres as it is written: no zeros that say nothing.
@@ -108,6 +117,7 @@ impl Properties {
             "max-station-voxels" => self.station_voxels.to_string(),
             "max-small-voxels" => self.small_voxels.to_string(),
             "server-port" => self.port.to_string(),
+            "join-players" => self.joins.to_string(),
             _ => self.bots.to_string(),
         }
     }
@@ -130,6 +140,7 @@ impl Properties {
             "max-small-voxels" => into(value, &mut self.small_voxels),
             "server-port" => into(value, &mut self.port),
             "bots" => into(value, &mut self.bots),
+            "join-players" => into(value, &mut self.joins),
             _ => false,
         }
     }
@@ -211,6 +222,8 @@ mod tests {
     fn nonsense_leaves_the_usual_and_what_is_missing_is_added() {
         let (found, missing, said) = Properties::read("bots=3\nmin-voxel-cm=tiny\nwhat=1");
         assert_eq!((found.bots, found.grain, said.len()), (3, GRAIN, 2));
+        assert!(missing.contains("join-players=true"));
+        assert!(!Properties::read("join-players=false").0.joins);
         assert!(missing.contains("server-port=7777") && !missing.contains("bots=3"));
         for (cm, grain) in [(25.0, 0), (400.0, 0), (6.25, 2), (6.0, 2), (0.0001, FINEST)] {
             assert_eq!(grain_of(cm), Some(grain), "{cm}");

@@ -341,6 +341,11 @@ fn does(
             }
         }
         ClientMessage::Bookmark { beacon, kept } => galaxy.bookmark(name, beacon, kept),
+        ClientMessage::Friend { name: friend, kept } => galaxy.befriend(name, &friend, kept),
+        ClientMessage::Find { text } => {
+            let found = galaxy.find(name, &text);
+            told.push((To::Them, ServerMessage::Known { text, found }));
+        }
         ClientMessage::Link { ship, from, to } => {
             if let Some(made) = galaxy.link(presence, ship, from, to) {
                 let linked = ServerMessage::Linked {
