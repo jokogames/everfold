@@ -564,6 +564,15 @@ fn receive(
                         .said(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::Dug { .. }
+                | ServerMessage::Holes { .. }
+                | ServerMessage::Haul { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world.resource_mut::<crate::dig::DigNews>().0.push(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Gathered { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world
