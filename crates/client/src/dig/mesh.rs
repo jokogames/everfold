@@ -452,7 +452,8 @@ fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> 
     let whole = if depth < -0.1 {
         0.0
     } else {
-        smoothstep(0.02, 0.1, hollow)
+        // (Nor in the hollows of the deep: nobody dug them, and their walls are rock.)
+        smoothstep(0.02, 0.1, hollow) * (1.0 - smoothstep(1.0, 2.0, depth))
     };
     // Under the ground, a little of what lies on it.
     let soil = ground.map(|c| c * 0.72);
@@ -472,7 +473,7 @@ fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> 
         color: mix(bare, ground, whole),
         whole,
         mineral: vein.map_or(0, |v| v.mineral.index()),
-        within: vein.map_or(-1.0, |v| v.within.clamp(-1.0, 1.0) as f32 - whole),
+        within: vein.map_or(-1.0, |v| v.within.clamp(-1.0, 2.0) as f32 - whole),
         high,
         across,
     }

@@ -4,8 +4,8 @@
 
 use bevy::prelude::*;
 use mmo_protocol::gear::{self, Ask, Gear, MOST, PIECES, Piece};
-use mmo_protocol::market::Good;
-use mmo_protocol::{ClientMessage, Mode, Purse, ServerMessage};
+use mmo_protocol::market::{Good, Purse};
+use mmo_protocol::{ClientMessage, Mode, ServerMessage};
 
 use super::scanner::Scanner;
 use super::tool::{Kit, Panel};

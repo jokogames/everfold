@@ -792,10 +792,15 @@ impl Rock {
         for geode in &self.geodes {
             let far = geode.far(at);
             if far < SHELL + 0.4 {
-                let within = (SHELL + n(3, 0.9) * 0.3 - far).max(geode.crystal(at));
+                // Its crystals, all of it (2: a whole crystal, not a vein), and patches of its walls.
+                let within = if geode.crystal(at) > -0.16 {
+                    2.0
+                } else {
+                    (n(3, 0.9) - 0.12).min(SHELL + n(4, 0.6) * 0.2 - far)
+                };
                 return Some(Vein {
                     mineral: geode.mineral,
-                    within: within.min(1.0),
+                    within,
                 });
             }
         }

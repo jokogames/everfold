@@ -104,16 +104,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let one = ores.looks[mineral * 3];
         let two = ores.looks[mineral * 3 + 1];
         let glow = ores.looks[mineral * 3 + 2].rgb;
-        let own = facet(at, 11.0);
+        // A whole crystal (`Rock::vein`) has few facets, wide and smooth, and light in its depth.
+        let clear = smoothstep(1.1, 1.5, in.uv.y);
+        let own = mix(facet(at, 11.0), facet(at, 2.2), clear);
         let hue = smoothstep(0.3, 0.75, noise(at, 3.0) * 0.65 + own.y * 0.35);
         let ore = mix(one.rgb, two.rgb, hue) * (0.78 + 0.44 * own.x);
         color = mix(color, ore, vein);
         metal = one.a * vein;
         rough = mix(rough, clamp(two.a + (own.z - 0.5) * 0.25, 0.08, 1.0), vein);
         light = glow * (0.55 + 0.9 * own.x) * vein;
+        let across = 1.0 - clamp(dot(normal, pbr.V), 0.0, 1.0);
+        light += ore * clear * (0.03 + 0.2 * across * across + 0.07 * own.y);
 
         // Along the ground's own axes: near enough to the scene's for a grain without a way.
-        let bent = mix(slope * 0.026, (own - 0.5) * 0.85, vein * 0.75) * near * bare;
+        let bent = mix(slope * 0.026, (own - 0.5) * mix(0.85, 0.3, clear), vein * 0.75) * near * bare;
         normal = normalize(normal - (bent - normal * dot(bent, normal)));
     }
 

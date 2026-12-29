@@ -269,7 +269,11 @@ impl Galaxy {
                 && self.mining.falls(plot, stroke)
             {
                 self.dirty = true;
-                told.push(ServerMessage::Dug { plot, stroke });
+                told.push(ServerMessage::Dug {
+                    plot,
+                    stroke,
+                    by: 0,
+                });
             }
         }
         told
@@ -429,7 +433,7 @@ impl Galaxy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mmo_protocol::dig::{Rock, lodes_near};
+    use mmo_protocol::dig::{Dug, Rock, lodes_near};
 
     /// Someone on foot on a world, over a lode; what is so deep under them.
     fn on(name: &str, world: &str) -> (std::path::PathBuf, Galaxy, u64, Plot) {
@@ -498,6 +502,71 @@ mod tests {
             heading: turn + std::f32::consts::FRAC_PI_2,
             ..place
         });
+        galaxy.save().unwrap();
+    }
+
+    /// The same, of WHO and WITH in the nearest cave of crystals: WHO sees WITH from the side.
+    #[test]
+    #[ignore = "makes a save to try the game in"]
+    fn a_cave_to_try() {
+        let var = |name| std::env::var(name).unwrap();
+        let mut galaxy = Galaxy::load_or_create(var("SAVE").as_ref(), "essai", 1234).unwrap();
+        let place = galaxy.players[&var("WHO")].place.unwrap();
+        let first = Plot::of(place.frame).unwrap();
+        let (_, _, terrain) = galaxy.nav.body(first.body).unwrap();
+        let makeup = minerals::makeup(&galaxy.nav, first.body).unwrap();
+        let around = |k: u32| Plot {
+            x: first.x + k % 12,
+            y: first.y + k / 12,
+            ..first
+        };
+        let rock = (0..144)
+            .map(|k| Rock::new(&terrain, &makeup, around(k)))
+            .find(|rock| rock.geodes().iter().any(|g| g.is_cave()))
+            .unwrap();
+        let geode = rock.geodes().iter().find(|g| g.is_cave()).unwrap().clone();
+        // (Opened on one side, or nobody would know of it.)
+        let door = orbit::add(geode.at, [geode.wide + 0.6, 0.0, 0.0]);
+        let plot = rock.plot;
+        let warm = galaxy.mining.warm(plot, &terrain, &makeup);
+        assert!(galaxy.mining.warm[warm].rock.plot == plot);
+        assert!(
+            galaxy
+                .mining
+                .falls(plot, Stroke::new(door, Tool::Ship).unwrap())
+        );
+        let dug = Dug::new(rock, |_| None);
+        let frame = dug.rock.plot.frame();
+        let stand = |x: f64, z: f64| {
+            let at = orbit::add(geode.at, [x * geode.wide, 0.0, z * geode.wide]);
+            let down = |k: i32| orbit::add(at, [0.0, f64::from(k) * -0.1, 0.0]);
+            let floor = (0..80)
+                .find(|k| dug.density_at(down(*k)) > 0.0)
+                .unwrap_or(0);
+            down(floor - 1).map(|v| v as f32)
+        };
+        println!(
+            "{:?} of {} m, {frame:?}, at {:?}",
+            geode.mineral, geode.wide, geode.at
+        );
+        for (who, at, heading) in [
+            (var("WHO"), stand(0.62, 0.1), 1.09),
+            (var("WITH"), stand(-0.05, -0.25), 0.0),
+        ] {
+            println!("{who} at {at:?}");
+            let site = Site::new(terrain, place.frame);
+            let (position, turn) = site.point_of(frame, at).unwrap();
+            let record = galaxy.players.get_mut(&who).unwrap();
+            record.place = Some(Place {
+                position,
+                heading: heading + turn,
+                ..place
+            });
+            // (One comes back where one's ship waits.)
+            if let Some(ship) = record.starter {
+                galaxy.ships.get_mut(&ship).unwrap().place.frame = place.frame;
+            }
+        }
         galaxy.save().unwrap();
     }
 

@@ -176,10 +176,12 @@ pub enum ClientMessage {
         spot: Option<[f32; 3]>,
     },
     /// The first voxel of a new base, set on the ground of a world near the player: its frame is
-    /// that of the ground under it. Everyone is told with [`ServerMessage::ShipAdded`].
+    /// that of the ground under it, `height` how far over that ground's blocks it stands (below zero in
+    /// a hole dug there). Everyone is told with [`ServerMessage::ShipAdded`].
     Found {
         frame: nav::Frame,
         voxel: u8,
+        height: f32,
     },
     Climb {
         ship: u64,
@@ -469,6 +471,8 @@ pub enum ServerMessage {
     Dug {
         plot: dig::Plot,
         stroke: dig::Stroke,
+        /// Whose, by their presence; 0 for rock that fell.
+        by: u64,
     },
     /// What the player's last stroke brought them (sent to them alone).
     Haul { got: Vec<(market::Good, u64)> },

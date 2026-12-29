@@ -515,6 +515,9 @@ Then (protocol 33): what one goes down for. Geodes are part of the rock too (`Ro
 the client alone, since all of it follows from the seed. `mmo_protocol::gear`: the pick, the laser, the
 suit and the scanner bettered three times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
 `galaxy/gear.rs`); the workshop (L, `dig/workshop.rs`) is where. Outside survival all is at its best.
+`Dug` says whose stroke it was: `dig/hands.rs` draws the tool and the beam in the others' hands. One builds on
+dug ground as on any: the Compas (`compas::meet_ground`, `off_wall`) asks `Digs::solid`, and `Found` says
+how far over (or under) the ground's blocks a new base stands.
 
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`

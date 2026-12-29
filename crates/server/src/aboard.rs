@@ -260,8 +260,12 @@ fn does(
                 told.push((To::Everyone, ServerMessage::Redrawn { ship }));
             }
         }
-        ClientMessage::Found { frame, voxel } => {
-            let id = galaxy.found_as(presence, name, frame, voxel);
+        ClientMessage::Found {
+            frame,
+            voxel,
+            height,
+        } => {
+            let id = galaxy.found_as(presence, name, frame, voxel, height);
             if let Some(base) = ship_of(galaxy, id) {
                 println!("{from}: {name} starts {} ({:?})", base.name, frame);
                 let ship = Box::new(base);
@@ -371,7 +375,14 @@ fn does(
                 told.extend(others.into_iter().map(|m| (To::Others, m)));
             }
             if let Some(got) = galaxy.dig(presence, name, plot, stroke) {
-                told.push((To::Everyone, ServerMessage::Dug { plot, stroke }));
+                told.push((
+                    To::Everyone,
+                    ServerMessage::Dug {
+                        plot,
+                        stroke,
+                        by: presence,
+                    },
+                ));
                 if !got.is_empty() {
                     told.push((To::Them, ServerMessage::Haul { got }));
                 }

@@ -30,7 +30,9 @@ use crate::terrain::{Covered, Ground};
 use crate::{InGame, Screen, Session};
 
 pub mod bore;
+mod crystals;
 pub mod descent;
+mod hands;
 mod mesh;
 pub mod scanner;
 pub mod tool;
@@ -49,6 +51,8 @@ impl Plugin for DigPlugin {
             descent::DescentPlugin,
             scanner::ScannerPlugin,
             workshop::WorkshopPlugin,
+            hands::HandsPlugin,
+            crystals::CrystalsPlugin,
         ))
         .init_resource::<Digs>()
         .init_resource::<DigNews>()
@@ -155,7 +159,7 @@ pub struct Digs {
     pub aimed: HashSet<Plot>,
     looked_at: Option<Vec3>,
     /// Strokes just given by anyone, for their dust: where, in the site's frame.
-    pub fresh: Vec<(Vec3, Stroke)>,
+    pub fresh: Vec<(Vec3, Stroke, u64)>,
     material: Option<Handle<OreMaterial>>,
 }
 
@@ -419,7 +423,7 @@ fn hear(
                 }
                 digs.looked_at = None;
             }
-            ServerMessage::Dug { plot, stroke } => {
+            ServerMessage::Dug { plot, stroke, by } => {
                 if digs.asked.get(&plot.tile()) != Some(&true) {
                     continue;
                 }
@@ -443,7 +447,7 @@ fn hear(
                     let at = rotate(conjugate(world.turn), orbit::sub(out, world.foot));
                     let at = Vec3::from_array(at.map(|v| v as f32));
                     if digs.fresh.len() < 40 {
-                        digs.fresh.push((at, stroke));
+                        digs.fresh.push((at, stroke, by));
                     }
                 }
             }

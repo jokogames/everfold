@@ -351,7 +351,7 @@ impl Galaxy {
             || has(quests::SEED)
             || flying
             || self.ships.len() >= MAX_SHIPS
-            || !self.on_ground_near(presence, frame)
+            || !self.on_ground_near(presence, frame, 0.0)
         {
             return None;
         }

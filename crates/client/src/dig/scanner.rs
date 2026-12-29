@@ -145,7 +145,12 @@ fn listen(
     {
         let from = players.single().map_or(Vec3::ZERO, |at| at.translation);
         scanner.task = None;
-        scanner.met = (met.into_iter().take(MOST))
+        // (Not the cave one stands in.)
+        let inside =
+            |echo: Echo, at: Vec3| matches!(echo, Echo::Cave(_)) && at.distance(from) < 4.8;
+        scanner.met = (met.into_iter())
+            .filter(|(echo, at)| !inside(*echo, *at))
+            .take(MOST)
             .map(|(echo, at)| (echo, at, f64::from(at.distance(from))))
             .collect();
     }

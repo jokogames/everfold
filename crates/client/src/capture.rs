@@ -242,7 +242,7 @@ impl Plugin for CapturePlugin {
     }
 }
 
-/// `dig:<pick|laser|look|tunnel|down|here>[:<seconds>]`: by the nearest lode (a named player already on its world),
+/// `dig:<pick|laser|look|tunnel|down|here|beam|watch>[:<seconds>]`: by the nearest lode (a named player already on its world),
 /// digging into it for so long, the hole then looked at; or its mound only seen. `tunnel` walks on
 /// into what it digs, `down` digs at its own feet: where one stands is printed.
 #[allow(clippy::too_many_arguments)]
@@ -280,8 +280,17 @@ fn dig(
             else {
                 return;
             };
-            if what == "here" {
-                kit.tool = Some(Tool::Pick);
+            if what == "watch" {
+                (*began, wanted.step) = (now + 3.0, 1);
+                return;
+            }
+            if matches!(what, "here" | "beam") {
+                let tool = if what == "here" {
+                    Tool::Pick
+                } else {
+                    Tool::Laser
+                };
+                kit.tool = Some(tool);
                 *began = now + 3.0;
                 wanted.step = 1;
                 return;
@@ -314,9 +323,12 @@ fn dig(
                 println!("dig: done, at {here:?}");
                 return;
             }
+            if what == "watch" {
+                return;
+            }
             kit.alone = what != "look";
             let round = t * 2.3;
-            if what == "here" {
+            if matches!(what, "here" | "beam") {
                 // Straight on, then overhead.
                 rig.pitch = if t < 14.0 { -0.05 } else { 0.95 };
                 rig.pitch += (round * 0.73).cos() * 0.12;
@@ -505,6 +517,10 @@ fn series(
                 keys.press(key);
             }
             "G" => keys.press(KeyCode::KeyG),
+            "B" => keys.press(KeyCode::KeyB),
+            "C" => keys.press(KeyCode::KeyC),
+            "L" => keys.press(KeyCode::KeyL),
+            "U" => keys.press(KeyCode::KeyU),
             // Three notches of the wheel.
             "IN" | "OUT" => {
                 let Ok((window, _)) = windows_of.single() else {
@@ -1587,6 +1603,7 @@ fn build_house(
         connection.send(mmo_protocol::ClientMessage::Found {
             frame: site.frame_under(door.x, door.y),
             voxel: 1,
+            height: 0.0,
         });
         return;
     }

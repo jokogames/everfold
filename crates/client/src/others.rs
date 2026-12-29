@@ -74,6 +74,12 @@ pub struct Other {
     speed: f32,
 }
 
+impl Other {
+    pub fn presence(&self) -> u64 {
+        self.presence
+    }
+}
+
 /// The turned part of another's body (its limbs hang from it).
 #[derive(Component)]
 struct OtherModel;
