@@ -4,7 +4,7 @@ use mmo_protocol::market::{self, Deal, GOODS, Good, Lot, Purse};
 use mmo_protocol::nav::Frame;
 use mmo_protocol::procgen::Rng;
 use mmo_protocol::quests::{self, Goal};
-use mmo_protocol::{Mode, ServerMessage};
+use mmo_protocol::{Mode, ServerMessage, givers};
 
 use super::{Galaxy, MAX_QUEST_ID, MAX_QUESTS, MAX_SHIPS, now};
 
@@ -47,6 +47,12 @@ impl Galaxy {
 
     /// A quest a player says is done, or a mark toward one.
     pub fn quest_done(&mut self, name: &str, quest: &str) {
+        if let Some(given) = quest.strip_prefix(quests::GIVEN_MARK) {
+            if self.before_giver(name, given) {
+                self.achieve(name, quest);
+            }
+            return;
+        }
         // (Those of several parts are done with their last one.)
         let parts = quests::quest(quest).is_some_and(|q| matches!(q.goal, Goal::Marks(_)));
         if !quests::seen_by_server(quest) && !parts {
@@ -54,7 +60,22 @@ impl Galaxy {
         }
     }
 
-    /// A quest done, or a mark kept, once: what it pays is paid.
+    /// Whether a player stands before who gives that quest.
+    fn before_giver(&self, name: &str, quest: &str) -> bool {
+        let Some(giver) = givers::giver_of(quest) else {
+            return false;
+        };
+        let at = mmo_protocol::deck::deck().givers[giver].at;
+        self.present.values().any(|p| {
+            p.name == name
+                && p.frame == Frame::Station
+                && p.from[1].abs() < 4.0
+                && (p.from[0] - at[0]).hypot(p.from[2] - at[1]) < givers::HEARD
+        })
+    }
+
+    /// A quest done, or a mark kept, once: what it pays is paid. One that was not given is not
+    /// done; but what was found is found.
     pub(super) fn achieve(&mut self, name: &str, id: &str) {
         let Some(record) = self.players.get_mut(name) else {
             return;
@@ -65,6 +86,10 @@ impl Galaxy {
             || record.quests_done.len() >= MAX_QUESTS
             || record.quests_done.iter().any(|q| q == id)
         {
+            return;
+        }
+        let has = |id: &str| record.quests_done.iter().any(|q| q == id);
+        if quests::quest(id).is_some_and(|q| q.goal != Goal::Sight && !quests::given(q, has)) {
             return;
         }
         record.quests_done.push(id.to_string());
@@ -91,6 +116,7 @@ impl Galaxy {
         };
         let done: Vec<&str> = quests::all()
             .filter(|q| !record.quests_done.iter().any(|d| d == q.id))
+            .filter(|q| quests::given(q, |id| record.quests_done.iter().any(|d| d == id)))
             .filter(|q| {
                 quests::progress(q, record.quests_done.iter().map(String::as_str))
                     .is_some_and(|(done, wanted)| done >= wanted)
@@ -364,10 +390,57 @@ mod tests {
         }
     }
 
+    /// A quest given, wherever one is.
+    fn give(galaxy: &mut Galaxy, name: &str, quest: &str) {
+        let given = format!("{}{quest}", quests::GIVEN_MARK);
+        galaxy
+            .players
+            .get_mut(name)
+            .unwrap()
+            .quests_done
+            .push(given);
+    }
+
+    #[test]
+    fn nothing_is_done_that_was_not_given_by_someone_there() {
+        let (dir, mut galaxy) = galaxy("givers");
+        let (welcome, ..) = galaxy.arrive("Alpha", false);
+        assert!(welcome.quests_done.is_empty());
+        let (a, _) = galaxy.come_aboard("Alpha", false);
+        let has = |g: &Galaxy, id: &str| g.players["Alpha"].quests_done.iter().any(|q| q == id);
+        galaxy.quest_done("Alpha", quests::REACH_SHIP);
+        assert!(!has(&galaxy, quests::REACH_SHIP));
+        // What is found is found, given or not; and the five metals count.
+        galaxy.quest_done("Alpha", "sight-clock");
+        assert!(has(&galaxy, "sight-clock"));
+        for metal in 0..5 {
+            galaxy.mark("Alpha", quests::COLOR_MARK, metal, quests::COLORS);
+        }
+        assert!(!has(&galaxy, quests::COLORS));
+        let photons = galaxy.purse("Alpha").photons;
+        let colors = "given-five-ores";
+        galaxy.quest_done("Alpha", colors);
+        assert!(!has(&galaxy, colors), "nobody is there to give it");
+        let giver = givers::giver_of(quests::COLORS).unwrap();
+        let [x, z] = mmo_protocol::deck::deck().givers[giver].at;
+        galaxy.present.get_mut(&a).unwrap().from = [x + 2.0, 0.0, z];
+        galaxy.quest_done("Alpha", colors);
+        assert!(has(&galaxy, colors) && has(&galaxy, quests::COLORS));
+        let paid = quests::pays(quests::COLORS);
+        assert_eq!(galaxy.purse("Alpha").photons, photons + paid);
+        // Nobody gives the others from there, nor what does not exist.
+        for other in ["given-reach-ship", "given-wonders", "given-nothing"] {
+            galaxy.quest_done("Alpha", other);
+            assert!(!has(&galaxy, other), "{other}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn one_buys_and_sells_what_one_has() {
         let (dir, mut galaxy) = galaxy("counter");
         let a = at_counter(&mut galaxy, "Alpha");
+        give(&mut galaxy, "Alpha", quests::FIRST_SALE);
         let good = Good::Iron;
         assert!(asked(&mut galaxy, a, "Alpha", Deal::Buy { good, count: 5 }));
         let purse = galaxy.purse("Alpha");
@@ -496,6 +569,7 @@ mod tests {
         let (dir, mut galaxy) = galaxy("quests");
         galaxy.arrive("Alpha", false);
         galaxy.come_aboard("Alpha", false);
+        give(&mut galaxy, "Alpha", quests::REACH_SHIP);
         let has = |g: &Galaxy, id: &str| g.players["Alpha"].quests_done.iter().any(|q| q == id);
         for claimed in [quests::CONTACT, quests::FIRST_SALE, "ground-1"] {
             galaxy.quest_done("Alpha", claimed);
@@ -522,6 +596,7 @@ mod tests {
         let here = galaxy.present.get_mut(&a).unwrap();
         here.frame = ground;
         here.from = [0.0; 3];
+        give(&mut galaxy, "Alpha", quests::REACH_SHIP);
         assert!(galaxy.sow(a, "Alpha", ground).is_none());
         for part in ["met-beat", "met-eye", "met-garden"] {
             galaxy.quest_done("Alpha", part);

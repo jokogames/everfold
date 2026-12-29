@@ -12,6 +12,7 @@ pub mod deck;
 pub mod drive;
 pub mod drone;
 pub mod exotic;
+pub mod givers;
 pub mod laser;
 pub mod logic;
 pub mod market;

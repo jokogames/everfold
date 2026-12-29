@@ -116,7 +116,25 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                         row_gap: Val::Px(7.0),
                         ..default()
                     };
-                    desk.spawn(side.clone()).with_children(|left| {
+                    let boost = crate::tips::Tip::new(
+                        "Boost",
+                        t(
+                            "Much faster, for a few seconds: hold it. It fills again by itself.",
+                            "Bien plus vite, quelques secondes : tenez la touche. La réserve se \
+                             remplit toute seule.",
+                        ),
+                    )
+                    .key(t("Shift", "Maj"));
+                    let hold = crate::tips::Tip::new(
+                        t("Hold", "Soute"),
+                        t(
+                            "The raw ore mined with the laser. Unload it in the hangar or at a \
+                             trading post.",
+                            "Le minerai brut miné au laser. Il se décharge au hangar ou à un \
+                             comptoir.",
+                        ),
+                    );
+                    desk.spawn((side.clone(), boost)).with_children(|left| {
                         left.spawn((
                             line(JustifyContent::FlexStart),
                             children![
@@ -143,7 +161,7 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                             (Says::Unit, kicker("", SOFT)),
                         ],
                     ));
-                    desk.spawn(side).with_children(|right| {
+                    desk.spawn((side, hold)).with_children(|right| {
                         right.spawn((
                             line(JustifyContent::FlexStart),
                             children![

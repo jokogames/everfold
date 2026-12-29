@@ -16,6 +16,7 @@ use mmo_protocol::logic::{self, Kind};
 use crate::compas::Compas;
 use crate::lang::{french, t};
 use crate::station::Insides;
+use crate::tips::Tip;
 use crate::typing::{Field, field, matches};
 use crate::ui::{self, ACCENT, BRIGHT, Icon, Icons, SOFT, WARM};
 use crate::voxel::{Finish, Grid, Voxel, VoxelBody};
@@ -188,6 +189,133 @@ const NAMES: [(&str, &str, Group); 40] = [
     ("Blue lacquer", "Laque bleue", Group::Lacquer),
     ("Green lacquer", "Laque verte", Group::Lacquer),
 ];
+
+/// What a logic block does, in a sentence.
+fn does(kind: Kind) -> &'static str {
+    match kind {
+        Kind::And => t(
+            "On when all the blocks linked to it are on.",
+            "Allumée quand tous les blocs qui y sont reliés le sont.",
+        ),
+        Kind::Or => t(
+            "On as soon as one of the blocks linked to it is on. Also a relay: it passes a signal on.",
+            "Allumée dès qu'un des blocs qui y sont reliés l'est. Sert aussi de relais : elle \
+             transmet le signal.",
+        ),
+        Kind::Not => t(
+            "The other way round: on while nothing linked to it is on.",
+            "L'inverse : allumée tant que rien de ce qui y est relié ne l'est.",
+        ),
+        Kind::Xor => t(
+            "On when an odd number of the blocks linked to it are on: with two, one or the other, \
+             not both.",
+            "Allumée quand un nombre impair de blocs reliés le sont : avec deux, l'un ou l'autre, \
+             mais pas les deux.",
+        ),
+        Kind::Pulse => t(
+            "Flashes once a second: always when alone, else while a block linked to it is on.",
+            "Un éclat par seconde : toujours si elle est seule, sinon tant qu'un bloc relié est \
+             allumé.",
+        ),
+        Kind::Activator => t(
+            "A switch: E turns it on or off, and so does each signal that reaches it.",
+            "Un interrupteur : E l'allume ou l'éteint, et chaque signal qui lui arrive aussi.",
+        ),
+        Kind::Pull => t(
+            "Draws what is before it toward itself, while it gets a signal.",
+            "Attire vers lui ce qui est devant, tant qu'il reçoit un signal.",
+        ),
+        Kind::Push => t(
+            "Pushes away what is before it, while it gets a signal.",
+            "Repousse ce qui est devant lui, tant qu'il reçoit un signal.",
+        ),
+        Kind::Delay => t(
+            "Passes a signal on once it has lasted a second.",
+            "Transmet le signal quand il a duré une seconde.",
+        ),
+        Kind::Beacon => t(
+            "Calls the ships that have a beacon sensor: they come to it.",
+            "Appelle les vaisseaux munis d'un capteur de balise : ils viennent à elle.",
+        ),
+        Kind::Full => t(
+            "On when the ship's hold is full.",
+            "Allumé quand la soute du vaisseau est pleine.",
+        ),
+        Kind::Dock => t(
+            "On when the ship is in the hangar.",
+            "Allumé quand le vaisseau est dans le hangar.",
+        ),
+        Kind::Unload => t(
+            "Empties the hold in the hangar, while it gets a signal.",
+            "Vide la soute dans le hangar, tant qu'il reçoit un signal.",
+        ),
+        Kind::Thruster => t(
+            "Pushes a ship nobody pilots, away from where it looks, while it gets a signal.",
+            "Pousse un vaisseau sans pilote, à l'opposé de là où il regarde, tant qu'il reçoit un \
+             signal.",
+        ),
+        Kind::Gyro => t(
+            "Turns the nose of a ship nobody pilots to where it looks, while it gets a signal.",
+            "Tourne le nez d'un vaisseau sans pilote vers là où il regarde, tant qu'il reçoit un \
+             signal.",
+        ),
+        Kind::Drill => t(
+            "Mines the asteroid it looks at, while it gets a signal.",
+            "Creuse l'astéroïde qu'elle regarde, tant qu'elle reçoit un signal.",
+        ),
+        Kind::SeekRock => t(
+            "On while the way to the asteroid is where it looks.",
+            "Allumé tant que le chemin de l'astéroïde est là où il regarde.",
+        ),
+        Kind::SeekHome => t(
+            "On while the way back to the hangar is where it looks.",
+            "Allumé tant que le chemin du hangar est là où il regarde.",
+        ),
+        Kind::SeekBeacon => t(
+            "On while the nearest beacon calling is where it looks.",
+            "Allumé tant que la balise la plus proche est là où il regarde.",
+        ),
+        Kind::Range => t(
+            "On while something is close, where it looks.",
+            "Allumé tant que quelque chose est tout près, là où il regarde.",
+        ),
+        Kind::Shutter => t(
+            "A door: it is gone while it gets a signal, and comes back after.",
+            "Une porte : il disparaît tant qu'il reçoit un signal, puis revient.",
+        ),
+    }
+}
+
+/// What is said of a material pointed at: what it does, what it costs.
+fn tip_of(voxel: Voxel) -> Tip {
+    if voxel == 0 {
+        return Tip::default();
+    }
+    let (name, group) = name_of(voxel);
+    let cost = mmo_protocol::modes::cost(voxel);
+    let text = match Kind::of(voxel) {
+        Some(kind) => format!(
+            "{} {} {cost} {}",
+            does(kind),
+            t(
+                "V links two blocks. In survival, it takes",
+                "V relie deux blocs. En survie, il faut"
+            ),
+            t("raw ore.", "minerais bruts pour le poser."),
+        ),
+        None => format!(
+            "{} {cost} {}",
+            match (group, french()) {
+                (Group::Light, false) => "To build with; it shines in the dark. In survival:",
+                (Group::Light, true) => "Pour construire ; brille dans le noir. En survie :",
+                (_, false) => "To build with. In survival:",
+                (_, true) => "Pour construire. En survie :",
+            },
+            t("raw ore each.", "minerai brut par bloc."),
+        ),
+    };
+    Tip::new(name, text)
+}
 
 /// A material's name and family.
 pub fn name_of(voxel: Voxel) -> (String, Group) {
@@ -538,6 +666,7 @@ fn spawn_belt(mut commands: Commands) {
 fn slot(i: usize) -> impl Bundle {
     (
         Slot(i),
+        Tip::default(),
         Button,
         Node {
             width: Val::Px(52.0),
@@ -667,7 +796,7 @@ fn show_belt(
     belt: Res<Belt>,
     bodies: Query<&VoxelBody, With<Insides>>,
     mut roots: Query<&mut Visibility, (With<BeltRoot>, Without<Ghost>)>,
-    mut slots: Query<(&Slot, &Interaction, &mut BorderColor, &mut Node)>,
+    mut slots: Query<(&Slot, &Interaction, &mut BorderColor, &mut Node, &mut Tip)>,
     mut faces: Query<(&SlotFace, &mut BackgroundColor, &mut BoxShadow), Without<Ghost>>,
     mut codes: Query<
         (&SlotCode, &mut Text, &mut TextColor),
@@ -688,7 +817,8 @@ fn show_belt(
     if !active {
         return;
     }
-    for (slot, interaction, mut border, mut node) in &mut slots {
+    for (slot, interaction, mut border, mut node, mut tip) in &mut slots {
+        tip.set_if_neq(tip_of(belt.slots[slot.0]));
         let here = slot.0 == belt.at;
         border.set_if_neq(BorderColor::all(match (here, *interaction) {
             (true, _) => ACCENT,
@@ -855,6 +985,25 @@ fn spawn_catalogue(mut commands: Commands, icons: Res<Icons>) {
 fn tab(group: Option<Group>) -> impl Bundle {
     (
         Tab(group),
+        match group {
+            Some(Group::Logic) => Tip::new(
+                t("Logic blocks", "Blocs logiques"),
+                t(
+                    "They are on or off, and tell those linked to them (V): enough for doors, \
+                     lights, whole machines.",
+                    "Allumés ou éteints, ils le disent à ceux qui leur sont reliés (V) : de quoi \
+                     faire des portes, des lumières, des machines entières.",
+                ),
+            ),
+            Some(Group::Autonomy) => Tip::new(
+                t("Ships that fly alone", "Vaisseaux autonomes"),
+                t(
+                    "Sensors and drives for a ship nobody pilots, such as a mining drone.",
+                    "Capteurs et moteurs pour un vaisseau sans pilote, comme un drone mineur.",
+                ),
+            ),
+            _ => Tip::default(),
+        },
         Button,
         Node {
             padding: UiRect::axes(Val::Px(10.0), Val::Px(5.0)),
@@ -880,6 +1029,7 @@ fn tile(voxel: Voxel) -> impl Bundle {
     let (name, _) = name_of(voxel);
     (
         Tile(voxel),
+        tip_of(voxel),
         Button,
         Node {
             width: Val::Px(TILE),
