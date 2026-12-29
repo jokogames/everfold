@@ -186,13 +186,20 @@ impl Galaxy {
     }
 
     /// The same for the first voxel of a base.
-    pub fn found_as(&mut self, presence: u64, name: &str, frame: Frame, voxel: u8) -> Option<u64> {
+    pub fn found_as(
+        &mut self,
+        presence: u64,
+        name: &str,
+        frame: Frame,
+        voxel: u8,
+        height: f32,
+    ) -> Option<u64> {
         let ore = self.costs(name, None, [i32::MAX; 3], voxel);
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
             return None;
         }
-        let id = self.found(presence, name, frame, voxel)?;
+        let id = self.found(presence, name, frame, voxel, height)?;
         self.pay(name, ore);
         self.achieve(name, mmo_protocol::quests::FIRST_BASE);
         Some(id)

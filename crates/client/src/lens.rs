@@ -132,6 +132,11 @@ fn look_at_star(
         Res<crate::relativity::Rush>,
         Res<crate::gas::Clear>,
     ),
+    (digs, descent, places): (
+        Res<crate::dig::Digs>,
+        Res<crate::dig::descent::Descent>,
+        Query<&GlobalTransform>,
+    ),
     mut sunward: ResMut<Sunward>,
     mut cameras: Query<(&Transform, &Projection, &Camera, &mut Lens), With<MainCamera>>,
     stars: Query<&Transform, (With<Star>, Without<MainCamera>)>,
@@ -199,7 +204,19 @@ fn look_at_star(
                     })
                 })
             };
-            if behind_a_world || behind_the_hull() || behind_a_tower() {
+            let behind_rock = || {
+                // (Down in what one dug: only there is it worth a look.)
+                let root = digs.root().filter(|_| descent.depth > 0.8);
+                let (Some(site), Some(Ok(root))) = (digs.site(), root.map(|e| places.get(e)))
+                else {
+                    return false;
+                };
+                let back = root.affine().inverse();
+                let from = back.transform_point3(eye.translation);
+                let way = back.transform_vector3(way).normalize_or(Vec3::Y);
+                (1..160).any(|k| digs.solid(site, from + way * (k as f32 * 0.35)))
+            };
+            if behind_a_world || behind_the_hull() || behind_a_tower() || behind_rock() {
                 dark = 0.0;
             }
             // (Nor for a star a bank of gas hides.)

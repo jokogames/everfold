@@ -81,6 +81,10 @@ impl Other {
     pub fn afloat(&self) -> bool {
         self.drift.is_some()
     }
+
+    pub fn presence(&self) -> u64 {
+        self.presence
+    }
 }
 
 /// The turned part of another's body (its limbs hang from it).

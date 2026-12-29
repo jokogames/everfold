@@ -321,6 +321,7 @@ impl<L: Line> Trip<'_, L> {
             self.say(ClientMessage::Found {
                 frame,
                 voxel: paint::CHROME,
+                height: 0.0,
             })
             .await?;
             let me = self.name.to_string();
@@ -403,6 +404,7 @@ impl<L: Line> Trip<'_, L> {
         self.say(ClientMessage::Found {
             frame: site.frame_under(spot[0], spot[1]),
             voxel: paint::GUNMETAL,
+            height: 0.0,
         })
         .await?;
         let me = self.name.to_string();
