@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use mmo_protocol::dig::{self, Dug, Plot, Rock, Stroke, Tile, Tool};
 use mmo_protocol::market::Good;
-use mmo_protocol::minerals::{self, Mineral};
+use mmo_protocol::minerals::{self, Makeup, Mineral};
 use mmo_protocol::nav::{Frame, Site};
 use mmo_protocol::orbit;
+use mmo_protocol::terrain::Terrain;
 use mmo_protocol::{Mode, ServerMessage, tester};
 
 use super::Galaxy;
@@ -22,7 +23,7 @@ const AHEAD: f64 = 3.0;
 pub struct Mining {
     dug: HashMap<Plot, Vec<Stroke>>,
     /// The plots dug last, the latest at the end.
-    warm: Vec<Dug>,
+    pub(super) warm: Vec<Dug>,
     /// When each connection's next stroke is due.
     due: HashMap<u64, f64>,
     /// What each player has of a mineral (none: of plain rock) that does not make one yet, in points of
@@ -33,6 +34,50 @@ pub struct Mining {
 }
 
 impl Mining {
+    /// The plot worked out, dug as it is: where it is among the last ones.
+    pub(super) fn warm(&mut self, plot: Plot, terrain: &Terrain, makeup: &Makeup) -> usize {
+        if let Some(k) = self.warm.iter().position(|d| d.rock.plot == plot) {
+            return k;
+        }
+        if self.warm.len() >= WARM {
+            self.warm.remove(0);
+        }
+        let rock = Rock::new(terrain, makeup, plot);
+        let dug = Dug::new(rock, |p| self.dug.get(&p).map(Vec::as_slice));
+        self.warm.push(dug);
+        self.warm.len() - 1
+    }
+
+    /// Rock that comes down by itself, from a plot someone just dug: whether there was any.
+    pub(super) fn falls(&mut self, plot: Plot, stroke: Stroke) -> bool {
+        let full = self.dug.get(&plot).map_or(0, Vec::len) >= dig::MOST_STROKES;
+        let Some(warm) = self.warm.iter_mut().find(|d| d.rock.plot == plot) else {
+            return false;
+        };
+        if full || warm.rock.plot_under(stroke.at()) != plot || warm.strike(stroke).is_none() {
+            return false;
+        }
+        self.keep(plot, stroke);
+        // (Kept no longer than what whoever tries the game dug right there.)
+        for theirs in self.borrowed.values_mut() {
+            if theirs.iter().rev().take(20).any(|(p, _)| *p == plot) {
+                theirs.push((plot, stroke));
+                break;
+            }
+        }
+        true
+    }
+
+    /// A stroke kept, felt in the plots round its own.
+    fn keep(&mut self, plot: Plot, stroke: Stroke) {
+        for other in &mut self.warm {
+            if other.rock.plot != plot && other.rock.plot.around().any(|p| p == plot) {
+                other.add(plot, &[stroke]);
+            }
+        }
+        self.dug.entry(plot).or_default().push(stroke);
+    }
+
     pub fn load(saved: Vec<(Plot, Vec<Stroke>)>) -> Self {
         Mining {
             dug: saved.into_iter().collect(),
@@ -103,6 +148,7 @@ impl Galaxy {
         let tool = stroke.3;
         let at = stroke.at();
         let flown = self.pilots.iter().find(|(_, p)| *p == name);
+        let mut above = 0.0;
         if tool == Tool::Ship {
             // From a ship flying over an asteroid or a comet.
             let id = flown?.0;
@@ -130,13 +176,15 @@ impl Galaxy {
             }
             let (there, _) =
                 Site::new(terrain, here.frame).point_of(plot.frame(), at.map(|v| v as f32))?;
+            above = there[1] - here.from[1];
             let eye = [here.from[0], here.from[1] + 1.5, here.from[2]];
             if mmo_protocol::rules::distance(there, eye) > tool.reach() + 1.0 {
                 return None;
             }
         }
+        let pace = self.gear(name).pace(tool);
         let due = self.mining.due.get(&presence).copied().unwrap_or(0.0);
-        if due > now + AHEAD * tool.pace() {
+        if due > now + AHEAD * pace {
             return None;
         }
         let strokes = self.mining.dug.get(&plot).map_or(0, Vec::len);
@@ -144,43 +192,30 @@ impl Galaxy {
             return None;
         }
         let mining = &mut self.mining;
-        let k = match mining.warm.iter().position(|d| d.rock.plot == plot) {
-            Some(k) => k,
-            None => {
-                if mining.warm.len() >= WARM {
-                    mining.warm.remove(0);
-                }
-                let rock = Rock::new(&terrain, &makeup, plot);
-                let dug = Dug::new(rock, |p| mining.dug.get(&p).map(Vec::as_slice));
-                mining.warm.push(dug);
-                mining.warm.len() - 1
-            }
-        };
+        let k = mining.warm(plot, &terrain, &makeup);
         let warm = &mut mining.warm[k];
         // The stroke is of the plot it is in, not too deep, and not on a city's ground.
         let point = warm.rock.locate(at);
         let up = Site::new(terrain, plot.frame()).up();
+        let depth = warm.top(point.column) - point.height;
         if warm.rock.plot_under(at) != plot
-            || warm.top(point.column) - point.height > dig::DEEPEST
+            || depth > dig::DEEPEST
             || mmo_protocol::town::away(&terrain, up).is_some_and(|far| far < dig::TOWN)
         {
             return None;
         }
         let taken = warm.strike(stroke)?;
+        // (The last one dug, at the end.)
         let warm = mining.warm.remove(k);
-        for other in &mut mining.warm {
-            if other.rock.plot.around().any(|p| p == plot) {
-                other.add(plot, &[stroke]);
-            }
-        }
         mining.warm.push(warm);
-        mining.due.insert(presence, due.max(now) + tool.pace());
-        mining.dug.entry(plot).or_default().push(stroke);
+        mining.keep(plot, stroke);
+        mining.due.insert(presence, due.max(now) + pace);
         if tester(name).is_some() {
             let theirs = mining.borrowed.entry(name.to_string()).or_default();
             theirs.push((plot, stroke));
         }
         self.dirty = true;
+        self.let_loose(plot, stroke, &taken.opened, above, depth);
         // Who does not play survival digs for the pleasure of it.
         if self.mode(name) != Mode::Survival {
             return Some(Vec::new());
@@ -214,6 +249,7 @@ impl Galaxy {
                 *n = more;
             }
             self.tell_purse(name);
+            self.hauls(name, &got);
         }
         Some(got)
     }
@@ -225,6 +261,7 @@ impl Galaxy {
     /// What a player kept for trying the game dug is filled again.
     pub(super) fn fill_again(&mut self, name: &str) -> Vec<ServerMessage> {
         self.mining.crumbs.remove(name);
+        self.perils.forget(name);
         let theirs = self.mining.borrowed.remove(name).unwrap_or_default();
         if theirs.is_empty() {
             return Vec::new();

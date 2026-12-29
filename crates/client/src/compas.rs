@@ -275,7 +275,11 @@ fn toggle(
     players: Query<(&Player, &Transform, &crate::player::Footing)>,
     mut docked: Query<&mut Visibility, With<DockedCompas>>,
     helm: Option<Res<crate::ship::Helm>>,
-    (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
+    (ghost, suit, descent): (
+        Res<crate::ghost::Ghost>,
+        Res<crate::suit::Suit>,
+        Res<crate::dig::descent::Descent>,
+    ),
 ) {
     // (Who only looks on has none in hand; afloat, one's hands hold the thrusters.)
     let away = ghost.on && compas.active;
@@ -292,8 +296,13 @@ fn toggle(
     }
     compas.active = !compas.active;
     if compas.active {
-        compas.at =
-            body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * COMPAS_DOCK;
+        // (Down a hole there is no room to look over one's own back: from before the eyes.)
+        let from = if descent.depth > 1.0 {
+            Vec3::new(0.0, 0.62, -0.32)
+        } else {
+            COMPAS_DOCK
+        };
+        compas.at = body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * from;
     }
     compas.target = None;
     compas.ground = None;
@@ -328,7 +337,7 @@ fn fly(
     mut left: Local<f32>,
     rig: Res<CameraRig>,
     mut compas: ResMut<Compas>,
-    underfoot: Res<Underfoot>,
+    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
     players: Query<&Transform, With<Player>>,
 ) {
     if !compas.active {
@@ -375,20 +384,46 @@ fn fly(
     }
     // (Not into the ground of a world.)
     if let Some(site) = &underfoot.0 {
-        at.y = at.y.max(site.height(at.x, at.z) + 0.3);
+        // (Where it is dug, it goes down the hole, and stops at its walls.)
+        if digs.density(site, at).is_none() {
+            at.y = at.y.max(site.height(at.x, at.z) + 0.3);
+        } else if digs.solid(site, at) && !digs.solid(site, compas.at) {
+            at = compas.at;
+        } else {
+            at.y = at.y.max(digs.ground(site, at) + 0.12);
+        }
     }
     compas.at = at;
 }
 
-/// Where a look meets a world's ground, within reach.
-fn meet_ground(site: &Site, from: Vec3, look: Vec3, reach: f32) -> Option<f32> {
+/// Where a look meets a world's ground, dug or not, within reach.
+fn meet_ground(
+    site: &Site,
+    digs: &crate::dig::Digs,
+    from: Vec3,
+    look: Vec3,
+    reach: f32,
+) -> Option<f32> {
     let step = 0.06;
     (1..=(reach / step) as i32)
         .map(|k| k as f32 * step)
-        .find(|d| {
-            let p = from + look * *d;
-            p.y <= site.height(p.x, p.z)
-        })
+        .find(|d| digs.solid(site, from + look * *d))
+}
+
+/// A point of a wall of rock drawn back from it, for a voxel of this size to stand against it; a point
+/// of the ground as it is.
+fn off_wall(site: &Site, digs: &crate::dig::Digs, point: Vec3, look: Vec3, size: f32) -> Vec3 {
+    if digs.density(site, point).is_none() {
+        return point;
+    }
+    let ahead = look.with_y(0.0).normalize_or_zero();
+    let open = point - ahead * 0.25;
+    // (Nothing under it, right before the wall.)
+    if digs.solid(site, open - Vec3::Y * 0.2) || !digs.solid(site, point + ahead * 0.15) {
+        point
+    } else {
+        point - ahead * size * 0.5
+    }
 }
 
 /// What the Compas aims at: straight ahead of it, the nearest voxel of the station, a ship or a base,
@@ -396,7 +431,7 @@ fn meet_ground(site: &Site, from: Vec3, look: Vec3, reach: f32) -> Option<f32> {
 fn aim(
     rig: Res<CameraRig>,
     mut compas: ResMut<Compas>,
-    underfoot: Res<Underfoot>,
+    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
     feet: Query<&Footing, With<Player>>,
     bodies: Bodies,
 ) {
@@ -410,9 +445,12 @@ fn aim(
     let ground = underfoot
         .0
         .as_ref()
-        .and_then(|site| meet_ground(site, from, look, REACH))
+        .and_then(|site| meet_ground(site, &digs, from, look, REACH))
         .filter(|d| met.is_none_or(|(_, voxel)| *d < voxel));
-    compas.ground = ground.map(|d| from + look * d);
+    let size = mmo_protocol::small::size_of(compas.grain.max(0)) as f32;
+    compas.ground = ground
+        .zip(underfoot.0.as_ref())
+        .map(|(d, site)| off_wall(site, &digs, from + look * d, look, size));
     compas.target = met.filter(|_| ground.is_none()).map(|(aim, _)| aim);
 }
 
@@ -469,6 +507,12 @@ fn base_for<'a>(
         })
         .min_by_key(|(far, _)| *far)
         .map(|(_, found)| found)
+}
+
+/// How far over the ground's blocks a point is (below zero in a hole); none, right on them.
+fn under(site: &Site, point: Vec3) -> f32 {
+    let off = point.y - site.height(point.x, point.z);
+    if off.abs() < 0.15 { 0.0 } else { off }
 }
 
 /// Just over the ground aimed at: in the voxel that would stand on it.
@@ -635,6 +679,7 @@ pub fn act(
             connection.send(ClientMessage::Found {
                 frame: site.frame_under(point.x, point.z),
                 voxel: paint,
+                height: under(site, point),
             });
         }
         return;

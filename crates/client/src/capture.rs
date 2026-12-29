@@ -28,6 +28,7 @@
 //!   once the autopilot is off.
 //!   `trip:<beacon>` goes to another place (`trip:0` home, from a world's ground), by its number
 //!   or a part of its English name.
+//!   `trip:andromeda0` and on: the places of Andromeda the navigation proposes.
 //! - `platform` (`--name Special`): Special's platform: a picture (`<file>-<step>.png`) from where
 //!   one arrives, from over it, and at each experiment, its activators turned.
 //! - `views:<file>`: one picture (`<file>-<name>.png`) from each view a file lists (see `views`).
@@ -101,7 +102,8 @@ fn destination(scenario: &str) -> &str {
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
 /// stars; the beacon picked, else the first bookmark), `menu:x,y` or
 /// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
-/// trading post within reach; 1 the auctions).
+/// trading post within reach; 1 the auctions), `workshop` (where tools are bettered), `scan` (a pulse of
+/// the scanner).
 #[derive(Resource)]
 pub struct Show(pub Option<String>);
 
@@ -241,7 +243,7 @@ impl Plugin for CapturePlugin {
     }
 }
 
-/// `dig:<pick|laser|look|tunnel|down>[:<seconds>]`: by the nearest lode (a named player already on its world),
+/// `dig:<pick|laser|look|tunnel|down|here|beam|watch>[:<seconds>]`: by the nearest lode (a named player already on its world),
 /// digging into it for so long, the hole then looked at; or its mound only seen. `tunnel` walks on
 /// into what it digs, `down` digs at its own feet: where one stands is printed.
 #[allow(clippy::too_many_arguments)]
@@ -253,6 +255,8 @@ fn dig(
     mut kit: ResMut<crate::dig::tool::Kit>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    others: Query<&GlobalTransform, With<crate::others::Other>>,
+    places: Query<&GlobalTransform, Without<crate::others::Other>>,
     mut began: Local<f64>,
 ) {
     use mmo_protocol::dig::Tool;
@@ -279,6 +283,21 @@ fn dig(
             else {
                 return;
             };
+            if what == "watch" {
+                (*began, wanted.step) = (now + 3.0, 1);
+                return;
+            }
+            if matches!(what, "here" | "beam") {
+                let tool = if what == "here" {
+                    Tool::Pick
+                } else {
+                    Tool::Laser
+                };
+                kit.tool = Some(tool);
+                *began = now + 3.0;
+                wanted.step = 1;
+                return;
+            }
             let off = if what == "look" { 6.5 } else { 1.2 };
             let stand = middle + Vec3::Z * (lode.wide as f32 + off);
             at.translation = stand.with_y(site.height(stand.x, stand.z));
@@ -307,8 +326,29 @@ fn dig(
                 println!("dig: done, at {here:?}");
                 return;
             }
+            if what == "watch" {
+                // At whoever is nearest, if anyone.
+                let Some(Ok(root)) = digs.root().map(|e| places.get(e)) else {
+                    return;
+                };
+                let back = root.affine().inverse();
+                let off = (others.iter())
+                    .map(|o| back.transform_point3(o.translation()) - here)
+                    .min_by(|a, b| a.length().total_cmp(&b.length()));
+                if let Some(off) = off {
+                    rig.yaw = (-off.x).atan2(-off.z);
+                    rig.pitch = (off.y - 0.4).atan2(off.xz().length());
+                }
+                return;
+            }
             kit.alone = what != "look";
             let round = t * 2.3;
+            if matches!(what, "here" | "beam") {
+                // Straight on, then overhead.
+                rig.pitch = if t < 14.0 { -0.05 } else { 0.95 };
+                rig.pitch += (round * 0.73).cos() * 0.12;
+                return;
+            }
             rig.yaw = round.sin() * 0.3;
             rig.pitch = -0.3 + (round * 0.73).cos() * 0.32;
             match what {
@@ -445,10 +485,17 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
-    mut buttons: ResMut<ButtonInput<MouseButton>>,
+    (mut buttons, mut mouse): (
+        ResMut<ButtonInput<MouseButton>>,
+        ResMut<crate::player::Mouse>,
+    ),
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
+    // (As if the window had the mouse: PUT and TAKE do nothing without it.)
+    if std::env::var_os("MMO_HOLD").is_some() && !mouse.kept {
+        (mouse.taken, mouse.kept) = (true, true);
+    }
     let t = now - *since.get_or_insert(now);
     if let Some(every) = std::env::var("MMO_EVERY")
         .ok()
@@ -492,6 +539,10 @@ fn series(
                 keys.press(key);
             }
             "G" => keys.press(KeyCode::KeyG),
+            "B" => keys.press(KeyCode::KeyB),
+            "C" => keys.press(KeyCode::KeyC),
+            "L" => keys.press(KeyCode::KeyL),
+            "U" => keys.press(KeyCode::KeyU),
             // Three notches of the wheel.
             "IN" | "OUT" => {
                 let Ok((window, _)) = windows_of.single() else {
@@ -718,6 +769,10 @@ fn open_over(
     mut context: ResMut<crate::context::Context>,
     mut pause: ResMut<crate::pause::Pause>,
     mut counter: ResMut<crate::market::Counter>,
+    (mut tools, mut scanner): (
+        ResMut<crate::dig::workshop::Tools>,
+        ResMut<crate::dig::scanner::Scanner>,
+    ),
     (compas, mut belt, players, mut places): (
         Option<ResMut<crate::compas::Compas>>,
         ResMut<crate::inventory::Belt>,
@@ -741,6 +796,8 @@ fn open_over(
             settings.open = true;
         }
         ("pause", _) => pause.open = true,
+        ("workshop", _) => tools.open = true,
+        ("scan", _) => scanner.asked = true,
         ("market", tab) => {
             if !counter.show(tab.first() == Some(&1.0)) {
                 return;
@@ -953,6 +1010,13 @@ fn spacewalk(
     }
 }
 
+/// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons.
+fn landfall(cosmos: &crate::space::Cosmos, name: &str) -> Option<u32> {
+    let k: usize = name.strip_prefix("andromeda")?.parse().ok()?;
+    let landfall = mmo_protocol::universe::landfalls().get(k)?;
+    cosmos.nav.star_beacon(landfall.system)
+}
+
 /// The whole trip to the first bookmark, the autopilot alone at work.
 #[allow(clippy::too_many_arguments)]
 fn trip(
@@ -982,7 +1046,7 @@ fn trip(
         to.parse().ok().or_else(|| {
             let named = |b: &mmo_protocol::nav::Beacon| b.name(false).contains(to);
             let at = cosmos.nav.beacons.iter().position(named);
-            at.map(|id| id as u32)
+            at.map(|id| id as u32).or_else(|| landfall(&cosmos, to))
         })
     });
     if scenario.step >= 8 {
@@ -1296,7 +1360,8 @@ fn platform(
 /// `views:<file>`: from one view to the next, as the file says, a line each: a name, `walk`,
 /// `fly` (the Compas) or `ghost:<beacon>` (a spectator, from that beacon, by its number or its
 /// English name, `_` for a space; `ghost:town`, from the middle of the party city), x, y, z, yaw,
-/// pitch, and how long to wait before its picture, seconds. `mode:<0 to 2>` asks for that mode, its
+/// pitch, and how long to wait before its picture, seconds. (`gaze:<beacon>` is the same, but looks
+/// along x, y, z whatever turns there, its yaw and pitch meaning nothing.) `mode:<0 to 2>` asks for that mode, its
 /// numbers but the last meaning nothing.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn views(
@@ -1313,6 +1378,7 @@ pub fn views(
     ),
     connection: Option<Res<crate::net::Connection>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    camera: Query<&GlobalTransform, With<crate::sky::MainCamera>>,
     mut frames: Local<u32>,
     mut at: Local<(usize, f64, bool)>,
     mut list: Local<Option<Vec<(String, String, [f32; 6])>>>,
@@ -1350,6 +1416,17 @@ pub fn views(
         }
         return;
     };
+    if at.2
+        && how.starts_with("gaze:")
+        && let Ok(camera) = camera.single()
+    {
+        // What the view hangs in may turn: found from how the camera was last.
+        let look = rig.tilt * Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch);
+        let hangs = camera.rotation() * look.inverse();
+        let way = hangs.inverse() * Vec3::new(*x, *y, *z).normalize_or(Vec3::X);
+        rig.tilt = Quat::IDENTITY;
+        (rig.yaw, rig.pitch) = ((-way.x).atan2(-way.z), way.y.asin());
+    }
     // Another way of playing asked for, and nothing else.
     if let Some(mode) = how.strip_prefix("mode:")
         && !at.2
@@ -1368,12 +1445,14 @@ pub fn views(
         if compas.active {
             compas.active = false;
         }
-        if let Some(host) = how.strip_prefix("ghost:") {
+        let host = how.strip_prefix("ghost:");
+        if let Some(host) = host.or_else(|| how.strip_prefix("gaze:")) {
             let named = host.replace('_', " ");
             let id = host.parse().ok().or_else(|| {
                 let at = cosmos.nav.beacons.iter().position(|b| b.en == named);
                 at.map(|i| i as u32)
             });
+            let id = id.or_else(|| landfall(&cosmos, host));
             let frame = if host == "town" {
                 Some(mmo_protocol::town::placed().frame)
             } else {
@@ -1568,6 +1647,7 @@ fn build_house(
         connection.send(mmo_protocol::ClientMessage::Found {
             frame: site.frame_under(door.x, door.y),
             voxel: 1,
+            height: 0.0,
         });
         return;
     }

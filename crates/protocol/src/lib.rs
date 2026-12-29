@@ -4,6 +4,8 @@
 //! The wire format of v0.1 is one JSON object per line over TCP: easy to read in a log, easy to
 //! change while the game takes shape. It will move to a binary encoding once the messages settle.
 
+pub mod afar;
+pub mod andromeda;
 pub mod caves;
 pub mod city;
 pub mod computer;
@@ -13,6 +15,7 @@ pub mod drive;
 pub mod drone;
 pub mod exotic;
 pub mod gas;
+pub mod gear;
 pub mod givers;
 pub mod laser;
 pub mod logic;
@@ -25,6 +28,7 @@ pub mod nav;
 pub mod nebulae;
 pub mod orbit;
 pub mod packed;
+pub mod perils;
 pub mod platform;
 pub mod powers;
 pub mod procgen;
@@ -40,12 +44,13 @@ pub mod stars;
 pub mod starter;
 pub mod terrain;
 pub mod town;
+pub mod universe;
 
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -142,6 +147,7 @@ pub enum ClientMessage {
     /// spaceport, at speed; everyone is told with [`ServerMessage::ShipWarped`].
     Warp {
         ship: u64,
+        #[serde(with = "crate::universe::wire::beacon")]
         to: u32,
     },
     /// Through the portal the ship the player pilots is in: out of its twin
@@ -153,6 +159,7 @@ pub enum ClientMessage {
     /// beacon `to` of another system ([`ServerMessage::ShipPlaced`]).
     Leap {
         ship: u64,
+        #[serde(with = "crate::universe::wire::beacon")]
         to: u32,
     },
     /// Out of ultra-boost at once, wherever the ship the player pilots is on its way
@@ -165,6 +172,7 @@ pub enum ClientMessage {
     /// `base`: beside which of that world's bases; none for the last one started there, if any.
     Land {
         ship: u64,
+        #[serde(with = "crate::universe::wire::beacon")]
         body: u32,
         #[serde(default)]
         base: Option<u64>,
@@ -174,16 +182,19 @@ pub enum ClientMessage {
         spot: Option<[f32; 3]>,
     },
     /// The first voxel of a new base, set on the ground of a world near the player: its frame is
-    /// that of the ground under it. Everyone is told with [`ServerMessage::ShipAdded`].
+    /// that of the ground under it, `height` how far over that ground's blocks it stands (below zero in
+    /// a hole dug there). Everyone is told with [`ServerMessage::ShipAdded`].
     Found {
         frame: nav::Frame,
         voxel: u8,
+        height: f32,
     },
     Climb {
         ship: u64,
     },
     /// A place (a beacon) kept in the player's bookmarks, or no longer.
     Bookmark {
+        #[serde(with = "crate::universe::wire::beacon")]
         beacon: u32,
         kept: bool,
     },
@@ -233,6 +244,13 @@ pub enum ClientMessage {
     /// [`ServerMessage::Holes`]).
     Holes {
         tile: dig::Tile,
+    },
+    /// Told every [`perils::BREATH`] by who may be under the ground of a world, or whose suit is
+    /// worn (answered by [`ServerMessage::Suit`]).
+    Breathe,
+    /// One of the player's tools bettered, for what [`gear::price`] says.
+    Better {
+        piece: gear::Piece,
     },
 }
 
@@ -460,6 +478,8 @@ pub enum ServerMessage {
     Dug {
         plot: dig::Plot,
         stroke: dig::Stroke,
+        /// Whose, by their presence; 0 for rock that fell.
+        by: u64,
     },
     /// What the player's last stroke brought them (sent to them alone).
     Haul { got: Vec<(market::Good, u64)> },
@@ -468,6 +488,27 @@ pub enum ServerMessage {
         tile: dig::Tile,
         plots: Vec<(dig::Plot, Vec<dig::Stroke>)>,
     },
+    /// What is left of the player's suit, 0 to 1, what wears it, and what just hit it (sent to them
+    /// alone, as all that is under the ground).
+    Suit {
+        left: f32,
+        by: Option<perils::Peril>,
+        hit: Option<perils::Peril>,
+    },
+    /// A pocket of gas opened, in a plot's frame: how wide it is.
+    Burst {
+        plot: dig::Plot,
+        at: [f32; 3],
+        wide: f32,
+    },
+    /// Rock cracks overhead: it falls in [`perils::CRACKS`].
+    Cracks { plot: dig::Plot, at: [f32; 3] },
+    /// Their suit gone, the player was brought back up there.
+    Fainted { place: Place },
+    /// What the player digs with now (sent to them alone).
+    Gear { gear: gear::Gear },
+    /// All they left at the bottom of the worlds.
+    Caches { caches: Vec<perils::Cache> },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -508,7 +549,7 @@ pub struct Welcome {
     #[serde(default)]
     pub ore: u64,
     /// The places they keep in their bookmarks, by their beacons.
-    #[serde(default)]
+    #[serde(default, with = "universe::wire::beacons")]
     pub bookmarks: Vec<u32>,
     /// The station's logic: its links, parent to child, and what of it is on.
     #[serde(default)]
@@ -527,6 +568,12 @@ pub struct Welcome {
     /// Whether they left the quests aside.
     #[serde(default)]
     pub quests_ignored: bool,
+    /// What they left at the bottom of the worlds, to be fetched.
+    #[serde(default)]
+    pub caches: Vec<perils::Cache>,
+    /// What they dig with.
+    #[serde(default)]
+    pub gear: gear::Gear,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

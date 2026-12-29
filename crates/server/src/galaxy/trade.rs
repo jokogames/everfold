@@ -26,7 +26,7 @@ impl Galaxy {
     }
 
     /// Something for a player alone, told with what is next sent to them.
-    fn tell(&mut self, name: &str, message: ServerMessage) {
+    pub(super) fn tell(&mut self, name: &str, message: ServerMessage) {
         if self.present.values().any(|p| p.name == name && !p.bot) {
             let told = self.told.entry(name.to_string()).or_default();
             if told.len() < 64 {
@@ -168,7 +168,8 @@ impl Galaxy {
         deal: Deal,
     ) -> Option<(ServerMessage, Option<ServerMessage>)> {
         let system = self.at_market(presence, name)?;
-        self.mark(name, quests::POST_MARK, system as u64, quests::POSTS);
+        let post = mmo_protocol::universe::stable_system(system);
+        self.mark(name, quests::POST_MARK, post, quests::POSTS);
         let mut told = None;
         let done = match deal {
             Deal::Look => Some(()),
@@ -351,7 +352,7 @@ impl Galaxy {
             || has(quests::SEED)
             || flying
             || self.ships.len() >= MAX_SHIPS
-            || !self.on_ground_near(presence, frame)
+            || !self.on_ground_near(presence, frame, 0.0)
         {
             return None;
         }
