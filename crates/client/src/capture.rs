@@ -206,7 +206,7 @@ impl Plugin for CapturePlugin {
             Update,
             (
                 scenario,
-                trip,
+                (trip, join),
                 spacewalk,
                 drone,
                 (platform, views).before(crate::space::Step::Physics),
@@ -795,7 +795,9 @@ fn after(scenario: &CaptureScenario) -> f64 {
             "warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap" | "return" | "panel"
             | "tunnel" | "stop" | "stopped" | "suit-saturn",
         ) => 600.0,
-        Some(s) if s.starts_with("trip") || s.starts_with("found") => 900.0,
+        Some(s) if s.starts_with("trip") || s.starts_with("found") || s.starts_with("join:") => {
+            900.0
+        }
         Some("ground") => 14.0,
         Some(s) if s.starts_with("dig:") => {
             let long = s.split(':').nth(2).and_then(|v| v.parse::<f64>().ok());
@@ -1081,6 +1083,88 @@ fn trip(
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path));
         taken.push(step);
+    }
+}
+
+/// `join:<name>`: to another player (an example of the bots, `someone`, has some stand there), a
+/// picture of the way every 15 seconds and one beside them. `MMO_STOP=<seconds>` stops it by X.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn join(
+    mut commands: Commands,
+    time: Res<Time>,
+    arrived: Res<crate::loading::Arrived>,
+    people: Res<crate::people::People>,
+    wanted: Res<Capture>,
+    mut join: ResMut<crate::join::Join>,
+    mut scenario: ResMut<CaptureScenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    travel: Res<crate::travel::Autopilot>,
+    players: Query<(&crate::player::Footing, &Transform), With<Player>>,
+    flown: Query<(&crate::ship::Ship, &Transform), With<crate::ship::Helmed>>,
+    (mut told, mut taken, mut over): (Local<f64>, Local<u32>, Local<Option<f64>>),
+) {
+    let Some(name) = scenario
+        .name
+        .as_deref()
+        .and_then(|s| s.strip_prefix("join:"))
+    else {
+        return;
+    };
+    let t = time.elapsed_secs_f64() - arrived.0;
+    let them = people.there(name);
+    let mut picture = |what: String| {
+        if let Some(path) = &wanted.0 {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(path.replace(".png", &format!("-{what}.png"))));
+        }
+    };
+    if scenario.step == 0 {
+        if t > 3.0 && them.is_some() {
+            println!("join: off to {name}, at {them:?}");
+            join.start(name);
+            scenario.step = 1;
+        } else if t > 40.0 {
+            println!("join: {name} is not there");
+            scenario.step = 9;
+        }
+        return;
+    }
+    if scenario.step != 1 {
+        return;
+    }
+    let stop = std::env::var("MMO_STOP")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok());
+    if over.is_none() && stop.is_some_and(|stop| t > stop) {
+        println!("join: X at {t:.1} s");
+        keys.press(KeyCode::KeyX);
+    }
+    if t - *told > 3.0 || (join.to().is_none() && over.is_none()) {
+        *told = t;
+        let (frame, at) = match (flown.single(), players.single()) {
+            (Ok((ship, at)), _) => (ship.frame, at.translation),
+            (_, Ok((footing, at))) => (footing.frame, at.translation),
+            _ => return,
+        };
+        println!(
+            "join: {t:.1} s, {:?} {:?}, one is at {at:.1?} in {frame:?}, they {:.0?} m away, {:?}",
+            join.plan(),
+            travel.phase,
+            them.and_then(|p| p.far),
+            travel.notice
+        );
+    }
+    if t > 15.0 * f64::from(*taken + 1) {
+        *taken += 1;
+        picture(format!("way{:02}", *taken));
+    }
+    if join.to().is_none() {
+        let since = *over.get_or_insert(t);
+        if t - since > 1.5 {
+            println!("join: over at {since:.1} s");
+            scenario.step = 9;
+        }
     }
 }
 

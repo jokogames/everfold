@@ -55,6 +55,12 @@ impl Join {
         self.to.as_deref()
     }
 
+    /// What it is about, for a capture to tell.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn plan(&self) -> impl std::fmt::Debug + use<> {
+        self.doing
+    }
+
     pub fn start(&mut self, name: &str) {
         *self = Join {
             to: Some(name.to_string()),

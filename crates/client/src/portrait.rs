@@ -65,8 +65,8 @@ fn paint(style: &Style) -> Vec<u8> {
         let light = 0.24 + 0.1 * n.y + 1.05 * n.dot(key).max(0.0);
         c * light + (glow * 0.35 + 0.1) * n.dot(rim).max(0.0).powi(2)
     };
-    for face in indices.chunks_exact(3) {
-        let [a, b, c] = [face[0], face[1], face[2]].map(|i| i as usize);
+    for face in indices.as_chunks::<3>().0 {
+        let [a, b, c] = face.map(|i| i as usize);
         let (p, q, r) = (seen[a], seen[b], seen[c]);
         let area = (q - p).xy().perp_dot((r - p).xy());
         if area.abs() < 1e-6 {

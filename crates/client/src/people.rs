@@ -125,10 +125,6 @@ impl People {
         self.friends.iter().any(|f| f == name)
     }
 
-    pub fn friends(&self) -> usize {
-        self.friends.len()
-    }
-
     /// How many real players are there, besides oneself.
     pub fn players(&self) -> usize {
         self.there.iter().filter(|p| !p.bot).count()
@@ -257,7 +253,7 @@ fn look(
         .map(|(body, other, at, global, footing)| {
             let ship = flown.get(other.name.as_str());
             let (frame, at, global) = match ship {
-                Some((_, ship, at, global)) => (ship.frame, at, global),
+                Some((_, ship, at, global)) => (ship.frame, *at, *global),
                 None => (footing.frame, at, global),
             };
             let bound = ship.and_then(|(_, s, ..)| s.warp).map(|w| w.to);
@@ -594,7 +590,7 @@ mod tests {
         // An answer to another search is not taken for this one's.
         assert_eq!(names(&people, "al"), listed(&[("Malik", true)]));
         people.befriend("Zoe", None);
-        assert!(!people.is_friend("Zoe") && people.friends() == 1);
+        assert!(!people.is_friend("Zoe") && people.friends.len() == 1);
     }
 
     #[test]
