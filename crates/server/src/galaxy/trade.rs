@@ -168,7 +168,8 @@ impl Galaxy {
         deal: Deal,
     ) -> Option<(ServerMessage, Option<ServerMessage>)> {
         let system = self.at_market(presence, name)?;
-        self.mark(name, quests::POST_MARK, system as u64, quests::POSTS);
+        let post = mmo_protocol::universe::stable_system(system);
+        self.mark(name, quests::POST_MARK, post, quests::POSTS);
         let mut told = None;
         let done = match deal {
             Deal::Look => Some(()),

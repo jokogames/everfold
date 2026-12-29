@@ -528,4 +528,14 @@ server's too (`Presence::afloat`); one who floats must have a ship of theirs in 
 `avatar.rs`: `Gait::Floating`, and `Suited` on a body puts the helmet and the thrusters on (`wear`).
 Captures `suit` (before the hangar) and `suit-saturn`, a picture at each step.
 
+Then (protocol 33, 2026-12-29): the whole universe, first step, Andromeda. The rule: what is known
+comes from the catalogue, the rest is made by the most likely law, always the same, and only what
+players change is saved. `mmo_protocol::universe`: a star is an `Address` (its galaxy, and its number
+in the catalogue or its layer, cell and rank); a process gives the addresses it meets local numbers
+(systems from `SYSTEMS`, beacons from `BEACONS`). NEVER save, send or seed from a local number: a
+field that holds one takes `#[serde(with = "universe::wire::…")]`. `andromeda.rs`: its measured
+shape, and the places one can go to first. `afar.rs`: the light of a galaxy, from within (a map,
+its rows by latitude but for the Milky Way's) and from outside (`Portrait`, `galaxy.wgsl`); `eye`
+dims the sky where all of it shines. In a file of `views:`, `gaze:<beacon>` looks along the sky's axes.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

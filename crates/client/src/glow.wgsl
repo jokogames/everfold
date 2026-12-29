@@ -61,7 +61,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let g = (axes * vec4<f32>(d, 0.0)).xyz;
     let u = fract(atan2(g.y, g.x) / (2.0 * PI) + 0.5);
-    let v = 0.5 - 0.5 * g.z * (1.0 + CROWD) / (abs(g.z) + CROWD);
+    // (By latitude, a quarter turn at 1, in another galaxy: `afar::by_latitude`.)
+    let up = select(g.z, atan2(g.z, length(g.xy)) * 2.0 / PI, light.y > 0.5);
+    let v = 0.5 - 0.5 * up * (1.0 + CROWD) / (abs(up) + CROWD);
     let s = textureSampleLevel(map, map_sampler, vec2<f32>(u, v), 0.0).rgb;
     let c = s * s * MOST;
     let grey = dot(c, vec3<f32>(0.3, 0.5, 0.2));
