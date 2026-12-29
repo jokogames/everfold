@@ -214,6 +214,7 @@ type Ships<'w, 's> = Query<
 
 /// All that is solid where one floats.
 #[derive(SystemParam)]
+#[allow(clippy::type_complexity)]
 pub struct Matter<'w, 's> {
     cosmos: Res<'w, Cosmos>,
     ships: Ships<'w, 's>,
