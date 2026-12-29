@@ -898,7 +898,13 @@ fn fill(
                     "PULSARS, BLACK HOLES AND OTHER RARE THINGS",
                     "PULSARS, TROUS NOIRS ET AUTRES ASTRES RARES",
                 )));
+                let (clouds, rare): (Vec<usize>, Vec<usize>) =
+                    rare.into_iter().partition(|s| *s >= nav::first_nebula());
                 for system in rare {
+                    rows.spawn(system_row(nav, system, here));
+                }
+                rows.spawn(heading(t("NEBULAE, TO HARVEST", "NÉBULEUSES, À RÉCOLTER")));
+                for system in clouds {
                     rows.spawn(system_row(nav, system, here));
                 }
                 rows.spawn(note(if crate::touch::on() {

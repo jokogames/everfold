@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use mmo_protocol::caves::{self, Ore};
+use mmo_protocol::gas;
 use mmo_protocol::logic::{self, Circuit};
 use mmo_protocol::market::{self, Good, Lot};
 use mmo_protocol::modes;
@@ -76,8 +77,10 @@ struct ShipRecord {
     design: Option<Design>,
     /// Given, and not flown yet: its owner may have it drawn otherwise.
     fresh: bool,
-    /// Ore in its hold.
+    /// What its hold has: ore, but for the gas below.
     hold: f32,
+    /// The gas of the nebulae among it ([`mmo_protocol::gas`]).
+    gas: BTreeMap<Good, f32>,
     /// Built on the ground of a world: no core, and nobody flies it.
     base: bool,
     /// Grown of the seed: a base, and not among those one may have.
@@ -85,6 +88,25 @@ struct ShipRecord {
 }
 
 impl ShipRecord {
+    /// So much of a gas taken in, as far as there is room.
+    fn take_in(&mut self, good: Good, much: f32) {
+        let much = much.min(rules::HOLD as f32 - self.hold).max(0.0);
+        self.hold += much;
+        *self.gas.entry(good).or_default() += much;
+    }
+
+    /// Its hold emptied: the ore, and the gases, in whole numbers.
+    fn empty(&mut self) -> (u64, Vec<(Good, u64)>) {
+        let gas = std::mem::take(&mut self.gas);
+        let ore = std::mem::take(&mut self.hold) - gas.values().sum::<f32>();
+        let gas = (gas.into_iter())
+            .map(|(good, n)| (good, n.round() as u64))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        // (Sums of small parts fall a hair short.)
+        ((ore.max(0.0) + 0.01) as u64, gas)
+    }
+
     /// How far round its place it stands, metres.
     fn room(&self) -> f32 {
         if self.starter {
@@ -253,6 +275,8 @@ struct SavedShip {
     fresh: bool,
     #[serde(default)]
     hold: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    gas: BTreeMap<Good, f32>,
     #[serde(default)]
     base: bool,
     #[serde(default)]
@@ -414,6 +438,7 @@ impl Galaxy {
                                     design: ship.design,
                                     fresh: ship.starter && ship.fresh,
                                     hold: ship.hold as f32,
+                                    gas: ship.gas,
                                     base: ship.base,
                                     tree: ship.tree,
                                 };
@@ -661,6 +686,7 @@ impl Galaxy {
                 design: None,
                 fresh: true,
                 hold: 0.0,
+                gas: BTreeMap::new(),
                 base: false,
                 tree: false,
             },
@@ -762,7 +788,7 @@ impl Galaxy {
         self.spins.remove(&id);
         self.draw(id, design);
         let ship = self.ships.get_mut(&id)?;
-        ship.hold = 0.0;
+        ship.empty();
         ship.fresh = true;
         if let Some(place) = place {
             ship.place = place;
@@ -1146,6 +1172,7 @@ impl Galaxy {
                 design: None,
                 fresh: false,
                 hold: 0.0,
+                gas: BTreeMap::new(),
                 base: false,
                 tree: false,
             },
@@ -1235,6 +1262,7 @@ impl Galaxy {
                 design: None,
                 fresh: false,
                 hold: 0.0,
+                gas: BTreeMap::new(),
                 base: true,
                 tree: false,
             },
@@ -1735,7 +1763,8 @@ impl Galaxy {
     }
 
     /// The laser of a ship on the asteroid, said by its pilot: its hold fills with what the laser
-    /// took since it was last said (a second at most), if the ship is in range. What its hold has
+    /// took since it was last said (a second at most), if the ship is in range; or its scoop, in
+    /// the gas of a nebula. What its hold has
     /// now, and whether the laser took anything; none when it is not theirs to say.
     pub fn mine(&mut self, name: &str, id: u64) -> Option<(u32, bool)> {
         if self.pilots.get(&id).is_none_or(|p| p != name) {
@@ -1751,6 +1780,7 @@ impl Galaxy {
         flight.mined = Some(now);
         let full = ship.hold >= rules::HOLD as f32;
         let at = ship.place.position;
+        let gas = gas::banks(&self.nav, ship.place.frame).and_then(|b| b.taken(at));
         let in_range = match ship.place.frame {
             Frame::Station => rules::within_mining_range(at),
             Frame::Beacon(id) => match self.nav.beacon(id).map(|b| b.anchor) {
@@ -1760,6 +1790,11 @@ impl Galaxy {
             },
             Frame::Ground { .. } | Frame::Open { .. } => false,
         };
+        if let Some((good, rate)) = gas.filter(|_| !full && !in_range) {
+            ship.take_in(good, gap * rate);
+            self.dirty = true;
+            return Some((ship.hold as u32, false));
+        }
         if full || !in_range {
             return Some((ship.hold as u32, false));
         }
@@ -1775,19 +1810,33 @@ impl Galaxy {
             return None;
         }
         let ship = self.ships.get_mut(&id)?;
-        let ore = ship.hold.floor() as u64;
+        let any = ship.hold >= 1.0;
         let place = ship.place;
         let docked = place.frame == Frame::Station && rules::in_hangar(place.position)
             || market::market_at(&self.nav, place.frame, place.position, true).is_some();
-        if ore == 0 || !docked {
+        if !any || !docked {
             return None;
         }
-        ship.hold = 0.0;
+        let brought = ship.empty();
+        self.brought(name, brought)
+    }
+
+    /// What a ship's hold had, given to a player: the ore they have now.
+    fn brought(&mut self, name: &str, (ore, gas): (u64, Vec<(Good, u64)>)) -> Option<u64> {
         let record = self.players.get_mut(name)?;
         record.ore += ore;
         let account = record.ore;
+        for (good, n) in &gas {
+            let held = record.goods.entry(*good).or_default();
+            *held = (*held + n).min(good.most());
+        }
         self.dirty = true;
-        self.achieve(name, quests::FIRST_ORE);
+        if ore > 0 {
+            self.achieve(name, quests::FIRST_ORE);
+        }
+        if !gas.is_empty() {
+            self.tell_purse(name);
+        }
         Some(account)
     }
 
@@ -1907,6 +1956,7 @@ impl Galaxy {
                         design: ship.design,
                         fresh: ship.fresh,
                         hold: ship.hold as u32,
+                        gas: ship.gas.clone(),
                         base: ship.base,
                         tree: ship.tree,
                         links,
@@ -2482,6 +2532,51 @@ mod tests {
             .find(|cell| matches!(shape.stone(*cell), Some(caves::Stone::Ore(_))))
             .unwrap();
         assert!(galaxy.gather(delver, cave.frame, other).is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn the_gas_of_a_nebula_is_taken_in_kept_and_brought_home() {
+        let dir = temp("gas-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let ship = galaxy.arrive("Alpha", false).1.unwrap();
+        let (alpha, _) = galaxy.come_aboard("Alpha", false);
+        let home = ship.home.unwrap();
+        galaxy.present.get_mut(&alpha).unwrap().from = rules::boarding_spot(home);
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        // In a globule of a nebula (the way there skipped).
+        let nebula = mmo_protocol::nav::first_nebula();
+        let beacon = galaxy.nav.star_beacon(nebula).unwrap();
+        let frame = Frame::Beacon(beacon);
+        let banks = gas::banks(&galaxy.nav, frame).unwrap();
+        let (globule, _) = banks.globules[0];
+        let (good, _) = banks.taken(globule).unwrap();
+        let hangar = galaxy.ships[&ship.id].place;
+        let put = |galaxy: &mut Galaxy, position| {
+            let place = &mut galaxy.ships.get_mut(&ship.id).unwrap().place;
+            (place.frame, place.position) = (frame, position);
+        };
+        // Clear where ships arrive: nothing to take.
+        put(&mut galaxy, [0.0; 3]);
+        assert_eq!(galaxy.mine("Alpha", ship.id), Some((0, false)));
+        put(&mut galaxy, globule);
+        for _ in 0..6 {
+            galaxy.flights.get_mut(&ship.id).unwrap().mined = Some(galaxy.time() - 30.0);
+            assert!(!galaxy.mine("Alpha", ship.id).unwrap().1);
+        }
+        let held = galaxy.ships[&ship.id].hold;
+        assert!(held > 1.0 && held < rules::HOLD as f32, "{held}");
+        // It is still there after a restart.
+        galaxy.save().unwrap();
+        let again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        assert!(again.ships[&ship.id].gas[&good] > 0.9);
+        // Home: the gas is a good one has, and no ore came with it.
+        galaxy.ships.get_mut(&ship.id).unwrap().place = hangar;
+        let ore = galaxy.players["Alpha"].ore;
+        assert_eq!(galaxy.unload("Alpha", ship.id), Some(ore));
+        let had = galaxy.players["Alpha"].goods[&good];
+        assert_eq!(had, held.round() as u64);
+        assert_eq!(galaxy.ships[&ship.id].hold, 0.0);
         std::fs::remove_dir_all(dir).ok();
     }
 
