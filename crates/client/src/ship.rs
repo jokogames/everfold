@@ -155,6 +155,8 @@ pub struct Ship {
     /// voxel. `frame` is then the one of who looks at it when they are on the same world, for it to
     /// be as solid to them as a ship is.
     pub base: Option<Frame>,
+    /// How high it stands over the ground of that frame: far under it when begun in a hole.
+    pub foot: f32,
     /// Ore in its hold.
     pub hold: u32,
     /// Until when (game clock) its laser is drawn on the asteroid.
@@ -455,6 +457,7 @@ fn spawn_ship(
             design: ship.design,
             fresh: ship.fresh,
             base: ship.base.then_some(ship.place.frame),
+            foot: ship.place.position[1],
             hold: ship.hold,
             laser_until: 0.0,
             frame: ship.place.frame,
@@ -1781,18 +1784,7 @@ fn place_in_frames(
     });
     for (entity, mut ship, mut at, parent, mut seen, helmed) in &mut ships {
         if let Some(own) = ship.base {
-            let foot = Vec3::Y * mmo_protocol::BASE_FOOT;
-            let (frame, place) = match site.as_ref().and_then(|s| {
-                let (foot_of, turn) = s.seen_from_here(own)?;
-                Some((s.frame, Vec3::from_array(foot_of), Quat::from_array(turn)))
-            }) {
-                Some((frame, origin, turn)) => (
-                    frame,
-                    Transform::from_translation(origin + turn * foot)
-                        .with_rotation(turn.normalize()),
-                ),
-                None => (own, Transform::from_translation(foot)),
-            };
+            let (frame, place) = base_seen(site.as_ref(), own, ship.foot);
             if ship.frame != frame {
                 ship.frame = frame;
                 *at = place;
@@ -1990,9 +1982,47 @@ pub fn in_reach<'a>(
         .map(|(s, _)| s)
 }
 
+/// Where a base is drawn: in the frame of who looks, on the same world, or in its own.
+fn base_seen(site: Option<&Site>, own: Frame, foot: f32) -> (Frame, Transform) {
+    let foot = Vec3::Y * foot;
+    let seen = site.and_then(|s| Some((s.frame, s.seen_from_here(own)?)));
+    match seen {
+        Some((frame, (origin, turn))) => {
+            let turn = Quat::from_array(turn).normalize();
+            let at = Vec3::from_array(origin) + turn * foot;
+            (frame, Transform::from_translation(at).with_rotation(turn))
+        }
+        None => (own, Transform::from_translation(foot)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_base_begun_in_a_hole_is_seen_down_there_from_any_frame() {
+        let nav = nav::Nav::new();
+        let own = Frame::Ground {
+            body: 5,
+            face: 2,
+            cell: [6_108_526, 1_716_433],
+        };
+        let terrain = nav.body(5).unwrap().2;
+        let there = Site::new(terrain, own);
+        for foot in [mmo_protocol::BASE_FOOT, -43.0] {
+            // From elsewhere on that world, where the server has it.
+            let here = Site::new(terrain, there.frame_under(9.0, -14.0));
+            assert_ne!(here.frame, own);
+            let (frame, at) = base_seen(Some(&here), own, foot);
+            assert_eq!(frame, here.frame);
+            let (wanted, _) = here.point_of(own, [0.0, foot, 0.0]).unwrap();
+            assert!(at.translation.distance(Vec3::from_array(wanted)) < 0.01);
+            // And in its own frame, from anywhere else.
+            let (frame, at) = base_seen(None, own, foot);
+            assert_eq!((frame, at.translation), (own, Vec3::Y * foot));
+        }
+    }
 
     #[test]
     fn a_place_goes_and_comes_back() {
