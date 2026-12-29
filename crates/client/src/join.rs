@@ -92,8 +92,8 @@ enum Plan {
     Wait,
     /// By the autopilot to a beacon, and down about a place of that world.
     Trip(u32, Option<[f32; 3]>),
-    /// Into the station's hangar, by this point.
-    Hangar([f32; 3]),
+    /// Into the station's hangar, down at this point; at the controls, or first to one's ship.
+    Hangar([f32; 3], bool),
     /// Out of the ship, here.
     Out,
     /// By ship, after theirs or after them.
@@ -208,9 +208,9 @@ fn plan(nav: &Nav, me: &Me, them: &There) -> Plan {
             }
             // By the hangar's mouth, down before its entrance, then out.
             let here = me.at.to_array();
-            match drive::to_hangar(here) {
-                Some(next) if !(rules::in_hangar(here) && down(me.at, next.into())) => {
-                    Plan::Hangar(next)
+            match way_in(here).last() {
+                Some(end) if !(rules::in_hangar(here) && down(me.at, *end)) => {
+                    Plan::Hangar(end.to_array(), me.aboard)
                 }
                 _ => Plan::Out,
             }
@@ -227,16 +227,28 @@ fn plan(nav: &Nav, me: &Me, them: &There) -> Plan {
     }
 }
 
-/// Whether a ship in the hangar is as good as down, `next` being the last point of its way.
-fn down(at: Vec3, next: Vec3) -> bool {
-    at.xz().distance(next.xz()) < 6.0 && at.y - next.y < 5.0
+/// The points of the way into the station's hangar, the last one down before its entrance; none
+/// there already.
+fn way_in(from: [f32; 3]) -> Vec<Vec3> {
+    let mut way = Vec::new();
+    let mut at = from;
+    while let Some(next) = drive::to_hangar(at).filter(|_| way.len() < 8) {
+        way.push(Vec3::from(next));
+        at = next;
+    }
+    way
+}
+
+/// Whether a ship in the hangar is as good as down, `end` being the last point of its way.
+fn down(at: Vec3, end: Vec3) -> bool {
+    at.xz().distance(end.xz()) < 8.0 && at.y - end.y < 6.0
 }
 
 /// Whether two plans are the same trip, the one under way going on.
 fn goes_on(doing: Plan, wanted: Plan) -> bool {
     match (doing, wanted) {
         (Plan::Trip(a, _), Plan::Trip(b, _)) => a == b,
-        (Plan::Hangar(a), Plan::Hangar(b)) => Vec3::from(a).distance(b.into()) < 1.0,
+        (Plan::Hangar(_, a), Plan::Hangar(_, b)) => a == b,
         (a, b) => a == b,
     }
 }
@@ -260,7 +272,7 @@ fn go(
     cosmos: Res<Cosmos>,
     passage: Res<Passage>,
     deck: Res<Deck>,
-    (helm, suit, ghost): (Option<Res<Helm>>, Res<Suit>, Res<Ghost>),
+    (mut helm, suit, ghost): (Option<ResMut<Helm>>, Res<Suit>, Res<Ghost>),
     mut join: ResMut<Join>,
     mut autopilot: ResMut<Autopilot>,
     mut stroll: ResMut<Stroll>,
@@ -271,6 +283,9 @@ fn go(
     ships: Query<&Ship>,
 ) {
     let Some(name) = join.to.clone() else {
+        if let Some(helm) = helm.as_mut().filter(|h| h.berthing()) {
+            helm.stop_berthing();
+        }
         return;
     };
     let now = time.elapsed_secs_f64();
@@ -325,6 +340,7 @@ fn go(
     let wanted = plan(&cosmos.nav, &me, them);
     let launching = helm.as_ref().is_some_and(|h| h.launching() > 0);
     let moving = launching
+        || helm.as_ref().is_some_and(|h| h.berthing())
         || me.away
         || stroll.moving()
         || autopilot.then.is_some()
@@ -346,6 +362,7 @@ fn go(
             moving && autopilot.engaged() && bound != Some(to)
         }
         Some(Plan::Walk) => stroll.moving() && autopilot.engaged(),
+        Some(Plan::Hangar(_, true)) => autopilot.engaged(),
         _ => false,
     };
     if elsewhere {
@@ -384,6 +401,9 @@ fn go(
     {
         return over(&mut autopilot, &mut join, None);
     }
+    if let Some(helm) = helm.as_mut().filter(|h| h.berthing()) {
+        helm.stop_berthing();
+    }
     join.steps += 1;
     if join.steps > MOST {
         let moves = t(
@@ -421,16 +441,18 @@ fn go(
                 now,
             );
         }
-        Plan::Hangar(next) => {
-            let goal = Goal {
-                frame: Frame::Station,
-                at: next.into(),
-                stop: 4.0,
-                name: name.clone(),
-            };
-            if me.aboard {
-                autopilot.fly_to(goal, me.at, now);
+        Plan::Hangar(end, _) => {
+            if let Some(helm) = helm.as_mut().filter(|_| me.aboard) {
+                autopilot.cancel();
+                autopilot.target = None;
+                helm.berth(me.at, &way_in(me.at.to_array()));
             } else {
+                let goal = Goal {
+                    frame: Frame::Station,
+                    at: end.into(),
+                    stop: 4.0,
+                    name: name.clone(),
+                };
                 autopilot.fly_to_on_foot(goal, now);
             }
             autopilot.course = None;
@@ -497,7 +519,7 @@ fn arrived(nav: &Nav, doing: Plan, me: &Me) -> bool {
             Frame::Ground { body, .. } => body == nav.ground_of(to),
             frame => nav.beacon(to).is_some_and(|b| b.frame(to) == frame),
         },
-        Plan::Hangar(next) => me.at.distance(next.into()) < 9.0,
+        Plan::Hangar(end, _) => me.aboard && down(me.at, end.into()),
         Plan::Out => !me.aboard,
         // They moved, or left on their own.
         Plan::Walk | Plan::Fly | Plan::Wait => true,
@@ -538,12 +560,13 @@ mod tests {
         let walk = plan(&nav, &me(Frame::Station, deck_at, false), &on_deck);
         assert_eq!(walk, Plan::Walk);
         let mut ship = me(Frame::Station, Vec3::new(6.0, 150.0, -1_600.0), true);
-        let mut points = 0;
-        while let Plan::Hangar(next) = plan(&nav, &ship, &on_deck) {
-            ship.at = next.into();
-            points += 1;
-            assert!(points < 8, "{next:?}");
-        }
+        let Plan::Hangar(end, true) = plan(&nav, &ship, &on_deck) else {
+            panic!("not to the hangar");
+        };
+        let way = way_in(ship.at.to_array());
+        assert!((2..8).contains(&way.len()), "{way:?}");
+        assert_eq!(way.last(), Some(&end.into()));
+        ship.at = end.into();
         assert_eq!(plan(&nav, &ship, &on_deck), Plan::Out);
         assert!(rules::in_hangar(ship.at.to_array()));
         // From another place, to the station first.

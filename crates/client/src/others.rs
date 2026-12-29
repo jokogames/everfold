@@ -105,6 +105,8 @@ const PLAYERS_SEEN: f32 = 400.0;
 const PILOTS_SEEN: f32 = 6_000.0;
 /// Farther than this, how far they are is written under the name.
 const TOLD_FAR: f32 = 25.0;
+/// Beside someone, their plate stays this low at least: under the bar at the top of the screen.
+const TOP: f32 = 58.0;
 
 fn forget(mut news: ResMut<OthersNews>) {
     news.0.clear();
@@ -242,7 +244,7 @@ fn hear(
                             lines.spawn((
                                 TagFar(body),
                                 Pickable::IGNORE,
-                                crate::ui::label("", 11.0, 600, crate::ui::SOFT),
+                                crate::ui::label("", 11.0, 700, NAMED),
                                 shadow,
                             ));
                         });
@@ -448,7 +450,12 @@ fn place_names(
                 // Centred over the head (the node's size is in physical pixels).
                 let size = computed.size() * computed.inverse_scale_factor();
                 node.left = Val::Px(at.x - size.x / 2.0);
-                node.top = Val::Px(at.y - size.y);
+                // (Beside someone, not off the top of the screen.)
+                node.top = Val::Px(if at.y > -40.0 {
+                    (at.y - size.y).max(TOP)
+                } else {
+                    at.y - size.y
+                });
                 visibility.set_if_neq(Visibility::Inherited);
                 told.insert(tag.0, (friend, far));
             }
