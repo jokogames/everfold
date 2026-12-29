@@ -507,6 +507,8 @@ enum Does {
     Ground,
     /// With the trading post one flies by.
     Trade,
+    /// Out in the suit: back to the ship, aboard.
+    Return,
     /// The ground's rock: a tool taken out, then used.
     Tool,
     Dig,
@@ -516,7 +518,7 @@ impl Does {
     fn press(self) -> Press {
         Press::Key(match self {
             Does::Jump | Does::Up | Does::Climb => KeyCode::Space,
-            Does::Act => KeyCode::KeyE,
+            Does::Act | Does::Return => KeyCode::KeyE,
             Does::Build | Does::PutAway => KeyCode::KeyB,
             Does::Down => KeyCode::KeyC,
             Does::Laser | Does::Take | Does::Dig => return Press::Mouse(MouseButton::Left),
@@ -554,6 +556,7 @@ impl Does {
             Does::PutAway => t("Done", "Fini"),
             Does::Ground => t("Ground", "Sol"),
             Does::Trade => t("Trade", "Troc"),
+            Does::Return => t("Ship", "Vaisseau"),
             Does::Tool => t("Tool", "Outil"),
             Does::Dig => t("Dig", "Creuser"),
         }
@@ -567,7 +570,7 @@ impl Does {
             Does::Act => (68.0, 146.0, 50.0),
             Does::Build => (52.0, 54.0, 138.0),
             Does::Down => (60.0, 142.0, 48.0),
-            Does::Laser => (68.0, 60.0, 144.0),
+            Does::Laser | Does::Return => (68.0, 60.0, 144.0),
             Does::Stop | Does::Pilot => (58.0, 136.0, 120.0),
             Does::Leave => (52.0, 212.0, 42.0),
             Does::Wonder => (52.0, 206.0, 106.0),
@@ -587,14 +590,14 @@ impl Does {
     fn color(self) -> Color {
         match self {
             Does::Jump | Does::Place | Does::Climb | Does::Pilot => ACCENT,
-            Does::Act | Does::Ground | Does::Trade => GO,
+            Does::Act | Does::Ground | Does::Trade | Does::Return => GO,
             Does::Laser | Does::Stop | Does::Dig => WARM,
             _ => QUIET,
         }
     }
 }
 
-const ALL: [Does; 21] = [
+const ALL: [Does; 22] = [
     Does::Tool,
     Does::Dig,
     Does::Jump,
@@ -616,6 +619,7 @@ const ALL: [Does; 21] = [
     Does::PutAway,
     Does::Ground,
     Does::Trade,
+    Does::Return,
 ];
 
 #[derive(Component)]
@@ -639,6 +643,8 @@ struct Now {
     ghost: bool,
     /// Something asks for T.
     trades: bool,
+    /// Out in the suit.
+    afloat: bool,
     /// The ground here may be dug; a tool is in hand.
     digs: bool,
     tool: bool,
@@ -649,8 +655,18 @@ fn offered(does: Does, now: Now) -> bool {
         return matches!(does, Does::Up | Does::Down | Does::Ground);
     }
     let free = now.flying && !now.landed && !now.warping;
+    if now.afloat {
+        return match does {
+            Does::Up | Does::Down => true,
+            Does::Return => now.asks,
+            Does::Trade => now.trades,
+            Does::Stop => now.steered,
+            Does::Pilot => !now.steered,
+            _ => false,
+        };
+    }
     match does {
-        Does::Ground => false,
+        Does::Ground | Does::Return => false,
         Does::Trade => free && now.trades,
         Does::Tool => now.digs,
         Does::Dig => now.digs && now.tool,
@@ -742,7 +758,11 @@ fn offer(
     compas: Res<Compas>,
     autopilot: Res<crate::travel::Autopilot>,
     contact: Res<crate::contact::Contact>,
-    (ghost, kit): (Res<crate::ghost::Ghost>, Res<crate::dig::tool::Kit>),
+    (ghost, suit, kit): (
+        Res<crate::ghost::Ghost>,
+        Res<crate::suit::Suit>,
+        Res<crate::dig::tool::Kit>,
+    ),
     thumbs: Res<Thumbs>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
     asking: Query<(&ui::Asks, &InheritedVisibility)>,
@@ -763,6 +783,7 @@ fn offer(
         wonders: ship.is_some_and(|(s, _)| crate::sights::sight_of(s.frame).is_some()),
         ghost: ghost.on,
         trades: asked(KeyCode::KeyT),
+        afloat: suit.on,
         digs: kit.can,
         tool: kit.tool.is_some(),
     };
@@ -850,7 +871,7 @@ mod tests {
 
     #[test]
     fn no_two_pads_offered_together_overlap() {
-        for bits in 0..4096u32 {
+        for bits in 0..8192u32 {
             let bit = |k: u32| bits >> k & 1 == 1;
             let now = Now {
                 building: bit(0),
@@ -863,6 +884,7 @@ mod tests {
                 wonders: bit(7),
                 ghost: bit(8),
                 trades: bit(9),
+                afloat: bit(12) && !bit(0) && !bit(1),
                 digs: bit(10) && !bit(0) && !bit(1) && !bit(8),
                 tool: bit(11),
             };

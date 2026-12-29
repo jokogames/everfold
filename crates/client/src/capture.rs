@@ -90,7 +90,7 @@ struct Pilot<'w> {
 fn destination(scenario: &str) -> &'static str {
     match scenario {
         "warp" | "portal" | "stop" | "stopped" => "Jupiter's portal",
-        "saturn" => "Saturn",
+        "saturn" | "suit-saturn" => "Saturn",
         "leap" => "Sirius",
         _ => "Proxima Centauri",
     }
@@ -205,6 +205,7 @@ impl Plugin for CapturePlugin {
             (
                 scenario,
                 trip,
+                spacewalk,
                 drone,
                 (platform, views).before(crate::space::Step::Physics),
                 build_house,
@@ -702,10 +703,10 @@ fn open_over(
 fn after(scenario: &CaptureScenario) -> f64 {
     match scenario.name.as_deref() {
         Some("board") => 30.0,
-        Some("launch" | "mine") => 120.0,
+        Some("launch" | "mine" | "suit") => 120.0,
         Some(
             "warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap" | "return" | "panel"
-            | "tunnel" | "stop" | "stopped",
+            | "tunnel" | "stop" | "stopped" | "suit-saturn",
         ) => 600.0,
         Some(s) if s.starts_with("trip") || s.starts_with("found") => 900.0,
         Some("ground") => 14.0,
@@ -755,6 +756,114 @@ fn capture(
                 exit.write(AppExit::Success);
             },
         );
+}
+
+/// Out of the ship and back, a picture at each step: `suit` just out of the hangar, `suit-saturn`
+/// over its rings. With `MMO_PILOT` set, the autopilot brings the player back: off to Saturn, asked
+/// for while afloat.
+#[allow(clippy::too_many_arguments)]
+fn spacewalk(
+    mut commands: Commands,
+    time: Res<Time>,
+    wanted: Res<Capture>,
+    mut scenario: ResMut<CaptureScenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut rig: ResMut<crate::player::CameraRig>,
+    mut suit: ResMut<crate::suit::Suit>,
+    mut helm: Option<ResMut<crate::ship::Helm>>,
+    (cosmos, mut travel): (Res<crate::space::Cosmos>, ResMut<crate::travel::Autopilot>),
+    players: Query<&Transform, With<Player>>,
+    // Since when it lasts, and how many of its steps are done.
+    mut walk: Local<(f64, usize)>,
+) {
+    let ready = matches!(
+        (scenario.name.as_deref(), scenario.step),
+        (Some("suit"), 2) | (Some("suit-saturn"), 4)
+    );
+    let (Some(helm), true) = (helm.as_mut(), ready) else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    let t = now - walk.0;
+    if walk.0 == 0.0 {
+        if helm.ship.is_some() && helm.launching() == 0 {
+            println!("suit: asked to step out");
+            keys.release(KeyCode::KeyF);
+            keys.press(KeyCode::KeyF);
+            *walk = (now, 0);
+        }
+        return;
+    }
+    if walk.1 == 0 {
+        if suit.on {
+            println!("suit: out after {t:.1} s");
+            *walk = (now, 1);
+        } else if t > 30.0 {
+            println!("suit: still aboard after 30 s");
+            scenario.step = 9;
+        }
+        return;
+    }
+    // (Seen from ahead: the body alone is turned.)
+    if (6.0..8.0).contains(&t) {
+        suit.body = suit.look * Quat::from_rotation_y(2.7);
+    }
+    let steps = [
+        (1.5, "out"),
+        (2.0, "OUT"),
+        (5.0, "behind"),
+        (7.8, "front"),
+        (9.0, "PUSH"),
+        (10.5, "thrust"),
+        (13.0, "REST"),
+        (15.0, "away"),
+        (15.5, "BACK"),
+        (17.0, "back"),
+    ];
+    if let Some((at, step)) = steps.get(walk.1 - 1) {
+        if t < *at {
+            return;
+        }
+        walk.1 += 1;
+        println!(
+            "suit: {step} at {t:.1} s, {:.1} m/s, {:?} from the ship, at {:?}",
+            suit.velocity.length(),
+            suit.away,
+            players.single().map(|at| at.translation)
+        );
+        match *step {
+            "OUT" => rig.distance = 3.4,
+            "PUSH" => keys.press(KeyCode::KeyS),
+            "REST" => keys.release(KeyCode::KeyS),
+            "BACK" if std::env::var("MMO_PILOT").is_ok() => {
+                let named = |b: &mmo_protocol::nav::Beacon| b.name(false) == "Saturn";
+                if let Some(to) = cosmos.nav.beacons.iter().position(named) {
+                    let from = mmo_protocol::nav::Frame::Station;
+                    travel.engage_on_foot(&cosmos, to as u32, from, now);
+                }
+            }
+            "BACK" => {
+                keys.release(KeyCode::KeyE);
+                keys.press(KeyCode::KeyE);
+            }
+            step => {
+                if let Some(path) = &wanted.0 {
+                    commands
+                        .spawn(Screenshot::primary_window())
+                        .observe(save_to_disk(path.replace(".png", &format!("-{step}.png"))));
+                }
+            }
+        }
+    } else if helm.ship.is_some() || t > 60.0 {
+        // (With the autopilot, a while longer: it must fly on.)
+        if travel.engaged() && t < 40.0 {
+            return;
+        }
+        let aboard = helm.ship.is_some();
+        println!("suit: aboard again: {aboard}, after {:.1} s", t - 15.5);
+        println!("suit: autopilot: {:?}", travel.doing());
+        scenario.step = 9;
+    }
 }
 
 /// The whole trip to the first bookmark, the autopilot alone at work.
@@ -1948,8 +2057,9 @@ fn scenario(
         }
         (
             Some(
-                "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima" | "proxima-end"
-                | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped",
+                "suit" | "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima"
+                | "proxima-end" | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped"
+                | "suit-saturn",
             ),
             0,
         ) if elapsed > 1.0 => {
@@ -1973,8 +2083,9 @@ fn scenario(
         }
         (
             Some(
-                "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima" | "proxima-end"
-                | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped",
+                "suit" | "launch" | "mine" | "warp" | "portal" | "saturn" | "proxima"
+                | "proxima-end" | "leap" | "return" | "panel" | "tunnel" | "stop" | "stopped"
+                | "suit-saturn",
             ),
             1,
         ) => {
@@ -2010,7 +2121,7 @@ fn scenario(
         (
             Some(
                 name @ ("warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap"
-                | "return" | "panel" | "tunnel" | "stop" | "stopped"),
+                | "return" | "panel" | "tunnel" | "stop" | "stopped" | "suit-saturn"),
             ),
             2,
         ) => {
@@ -2054,7 +2165,7 @@ fn scenario(
         (
             Some(
                 name @ ("warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap"
-                | "return" | "panel" | "tunnel" | "stop" | "stopped"),
+                | "return" | "panel" | "tunnel" | "stop" | "stopped" | "suit-saturn"),
             ),
             3,
         ) => {

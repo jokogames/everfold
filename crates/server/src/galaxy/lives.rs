@@ -474,6 +474,7 @@ mod tests {
             position: [6.0, 0.0, -79.0],
             heading: 0.0,
             frame: Frame::Station,
+            drift: None,
         };
         assert!(galaxy.moved(alpha, "Alpha", place));
         let told = galaxy.set_mode("Alpha", Mode::Spectator).unwrap();

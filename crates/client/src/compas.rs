@@ -275,12 +275,12 @@ fn toggle(
     players: Query<(&Player, &Transform, &crate::player::Footing)>,
     mut docked: Query<&mut Visibility, With<DockedCompas>>,
     helm: Option<Res<crate::ship::Helm>>,
-    ghost: Res<crate::ghost::Ghost>,
+    (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
 ) {
-    // (Who only looks on has none in hand.)
+    // (Who only looks on has none in hand; afloat, one's hands hold the thrusters.)
     let away = ghost.on && compas.active;
     let asked = keys.just_pressed(KeyCode::KeyB) && !ghost.on;
-    if !away && (!asked || helm.is_some_and(|h| h.ship.is_some())) {
+    if !away && (!asked || suit.on || helm.is_some_and(|h| h.ship.is_some())) {
         return;
     }
     let Ok((player, body, footing)) = players.single() else {

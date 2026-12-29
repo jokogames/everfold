@@ -205,6 +205,7 @@ impl Galaxy {
                 position: platform::ARRIVAL,
                 heading: platform::HEADING,
                 frame: Frame::platform(),
+                drift: None,
             });
             record.helm = None;
         }

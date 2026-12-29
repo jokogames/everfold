@@ -91,6 +91,15 @@ struct ShipRecord {
 }
 
 impl ShipRecord {
+    /// How far from its core its hull may be, any way, metres.
+    fn hull(&self) -> f32 {
+        if self.starter {
+            return 11.0;
+        }
+        let reach = |at: &[i32; 3]| at.iter().map(|v| (v * v) as f32).sum::<f32>().sqrt();
+        self.voxels.keys().map(reach).fold(0.0, f32::max) * 0.25 + 1.0
+    }
+
     /// How far round its place it stands, metres.
     fn room(&self) -> f32 {
         if self.starter {
@@ -117,6 +126,8 @@ struct Presence {
     since: f64,
     /// Extra room for the next move: just stepped off a ship.
     leeway: f32,
+    /// They may float in their suit: they stepped off a ship, and have stood on nothing since.
+    afloat: bool,
     bot: bool,
     /// They look on, out of their body: nobody sees them, nor does any sensor.
     ghost: bool,
@@ -602,8 +613,19 @@ impl Galaxy {
         let ship = starter
             .and_then(|id| self.ships.get(&id))
             .map(|s| s.place.frame);
+        // Afloat, there must be a ship of theirs to fly back to: left out there, not on a pad.
+        let left = |frame: Frame| {
+            self.ships.values().any(|s| {
+                let place = &s.place;
+                let home = frame == Frame::Station && rules::in_hangar(place.position);
+                s.owner == name && !s.base && place.frame == frame && !home
+            })
+        };
+        let afloat = self.players[name].place.filter(|p| p.drift.is_some());
+        let may_float = afloat.is_some_and(|p| left(p.frame));
         if let Some(record) = self.players.get_mut(name) {
             record.place = record.place.filter(|p| match p.frame {
+                _ if p.drift.is_some() => may_float,
                 // Never inside a wall.
                 Frame::Station => {
                     let [x, _, z] = p.position;
@@ -619,9 +641,9 @@ impl Galaxy {
                 self.dirty = true;
             }
         }
-        let landed = self.players[name]
-            .place
-            .is_some_and(|p| p.frame != Frame::Station);
+        let landed = self.players[name].place.is_some_and(|p| {
+            p.frame != Frame::Station || (p.drift.is_some() && ship == Some(p.frame))
+        });
         let out = starter.and_then(|id| self.unstow(id, landed || helm == Some(id)));
         let record = &self.players[name];
         let welcome = Welcome {
@@ -741,15 +763,22 @@ impl Galaxy {
         let id = self.players.get(name)?.starter?;
         let here = self.present.get(&presence)?;
         let (frame, at) = (here.frame, here.from);
+        let afloat = here.afloat && here.place.is_some_and(|p| p.drift.is_some());
         let old = self.ships.get(&id)?.place;
         if !design.is_sane()
-            || !shipyard::lost(frame, at, &old)
+            || !shipyard::lost(frame, at, afloat, &old)
             || self.pilots.contains_key(&id)
             || self.pilots.values().any(|p| p == name)
         {
             return None;
         }
         let place = match frame {
+            // Beside who floats, clear of them.
+            _ if afloat => Some(ShipPlace {
+                position: [at[0], at[1], at[2] - 16.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                frame,
+            }),
             Frame::Station => None,
             Frame::Ground { body, .. } => {
                 let (_, _, terrain) = self.nav.body(body)?;
@@ -818,6 +847,7 @@ impl Galaxy {
                 position,
                 heading,
                 frame: place.frame,
+                drift: None,
             });
             let place = here.place;
             self.players.get_mut(name)?.place = place;
@@ -910,6 +940,7 @@ impl Galaxy {
                 frame: place.map_or(Frame::Station, |p| p.frame),
                 since: self.time(),
                 leeway: 0.0,
+                afloat: place.is_some_and(|p| p.drift.is_some()),
                 bot,
                 ghost: self.mode(name) == Mode::Spectator,
             },
@@ -1379,8 +1410,12 @@ impl Galaxy {
             let free = self.pilots.get(&id).is_none_or(|p| p == name);
             let reachable = self.ships.get(&id).is_some_and(|s| {
                 let near = self.present.get(&presence).is_some_and(|p| {
-                    (s.place.frame == p.frame
-                        && distance(p.from, s.place.position) <= rules::BOARD_REACH)
+                    // (Afloat, by its hull; with some room for the way between two reports.)
+                    let reach = match p.place.and_then(|p| p.drift) {
+                        Some(_) if p.afloat => s.hull() + rules::SUIT_BOARD + 6.0,
+                        _ => rules::BOARD_REACH,
+                    };
+                    (s.place.frame == p.frame && distance(p.from, s.place.position) <= reach)
                         || self.pilots.get(&id).is_some_and(|p| p == name)
                 });
                 near && !s.base && (!s.starter || s.owner == name) && self.seen(id)
@@ -1411,6 +1446,7 @@ impl Galaxy {
                 here.frame = at.frame;
                 here.since = now;
                 here.leeway = MAX_SHIP_REACH as f32 * 0.25 + 4.0;
+                here.afloat = !matches!(at.frame, Frame::Ground { .. });
             }
             changed.push((id, None));
         }
@@ -1433,8 +1469,8 @@ impl Galaxy {
         changed
     }
 
-    /// Whether a player may leave the controls they hold: only by the station or landed (out in
-    /// space there is nowhere to step off to).
+    /// Whether a player may leave the controls they hold: anywhere, floating in their suit where
+    /// there is nothing to stand on, but not in ultra-boost.
     pub fn may_leave_controls(&self, name: &str) -> bool {
         self.pilots
             .iter()
@@ -1444,11 +1480,8 @@ impl Galaxy {
                     .flights
                     .get(id)
                     .is_some_and(|f| self.time() < f.arrives);
-                self.ships.get(id).is_none_or(|s| match s.place.frame {
-                    Frame::Station => true,
-                    Frame::Ground { .. } => !flying,
-                    frame => frame.has_deck() && !flying,
-                })
+                let place = self.ships.get(id).map(|s| s.place.frame);
+                place.is_none_or(|frame| frame == Frame::Station || !flying)
             })
     }
 
@@ -1860,26 +1893,37 @@ impl Galaxy {
     }
 
     /// Where a player stands now, on the connection `presence`. Nonsense (not a number, or far off
-    /// the station) is ignored, and so is a step farther than one runs. Whether it was taken.
+    /// the station) is ignored, and so is a step farther than one runs, or flies in a suit. Whether
+    /// it was taken.
     pub fn moved(&mut self, presence: u64, name: &str, place: Place) -> bool {
-        let sane = place
-            .position
-            .iter()
-            .chain(std::iter::once(&place.heading))
-            .all(|v| v.is_finite() && v.abs() < rules::STATION_REACH);
+        let floats = place.drift.is_some();
+        let stands = place.frame.has_deck() || matches!(place.frame, Frame::Ground { .. });
         let now = self.time();
+        // From a deck, one flies up to one's ship, left outside it.
+        let outside = floats
+            && place.frame.has_deck()
+            && self.ships.values().any(|s| {
+                let at = &s.place;
+                let home = at.frame == Frame::Station && rules::in_hangar(at.position);
+                s.owner == name && !s.base && at.frame == place.frame && !home
+            });
         let Some(here) = self.present.get_mut(&presence) else {
             return false;
         };
         let d = distance(here.from, place.position);
         let dt = (now - here.since) as f32;
-        let fast = !rules::within_speed(
-            d,
-            dt,
-            rules::MAX_WALK_SPEED,
-            rules::WALK_SLACK + here.leeway,
-        );
-        if !sane || fast || here.name != name || here.frame != place.frame {
+        // (Who has just set foot on a deck flew until then.)
+        let (speed, slack) = match floats || here.afloat {
+            true => (rules::SUIT_FAST, rules::SHIP_SLACK),
+            false => (rules::MAX_WALK_SPEED, rules::WALK_SLACK),
+        };
+        let fast = !rules::within_speed(d, dt, speed, slack + here.leeway);
+        let held = if floats {
+            here.afloat || outside
+        } else {
+            stands
+        };
+        if !place.is_sane() || !held || fast || here.name != name || here.frame != place.frame {
             return false;
         }
         let Some(record) = self.players.get_mut(name) else {
@@ -1891,6 +1935,7 @@ impl Galaxy {
         here.from = place.position;
         here.since = now;
         here.leeway = 0.0;
+        here.afloat = floats;
         true
     }
 
@@ -1910,6 +1955,7 @@ impl Galaxy {
             position: to.exit()?,
             heading: std::f32::consts::PI,
             frame: Frame::Station,
+            drift: None,
         };
         here.place = Some(place);
         here.from = place.position;
@@ -2031,6 +2077,7 @@ fn deep_in_the_station() -> Place {
             position: [far[0], 0.0, far[1]],
             heading: 0.0,
             frame: Frame::Station,
+            drift: None,
         }
     })
 }
@@ -2079,6 +2126,7 @@ mod tests {
             position: [5.0, 0.0, -78.0],
             heading: 1.5,
             frame: Frame::Station,
+            drift: None,
         };
         assert!(galaxy.moved(pa, "Alpha", place));
         // Farther than one runs in no time.
@@ -2089,6 +2137,7 @@ mod tests {
                 position: [5.0, 0.0, -10.0],
                 heading: 0.0,
                 frame: Frame::Station,
+                drift: None,
             },
         ));
         assert!(!galaxy.moved(
@@ -2098,6 +2147,7 @@ mod tests {
                 position: [f32::NAN, 0.0, 0.0],
                 heading: 0.0,
                 frame: Frame::Station,
+                drift: None,
             },
         ));
         galaxy.quest_done("Alpha", "given-reach-ship");
@@ -2128,6 +2178,7 @@ mod tests {
             position: [5.5, 0.0, -78.0],
             heading: 0.5,
             frame: Frame::Station,
+            drift: None,
         };
         assert!(galaxy.moved(a, "Alpha", place));
         galaxy.arrive("Beta", false);
@@ -2341,6 +2392,7 @@ mod tests {
                 position: [10.0, 1.0, -150.0],
                 heading: 0.0,
                 frame: Frame::Station,
+                drift: None,
             }
         ));
         assert_eq!(
@@ -2508,7 +2560,10 @@ mod tests {
             let made = galaxy.ship(ship.id).unwrap().place;
             let here = &galaxy.present[&alpha];
             assert_eq!(here.frame, made.frame);
-            assert!(!shipyard::lost(here.frame, here.from, &made), "{from:?}");
+            assert!(
+                !shipyard::lost(here.frame, here.from, false, &made),
+                "{from:?}"
+            );
             // Asked again, it stays where it waits.
             assert_eq!(galaxy.rebuild(alpha, "Alpha", design), None);
         }
@@ -2653,7 +2708,7 @@ mod tests {
         let mut on = stopped;
         on.position[2] += 5.0;
         assert!(galaxy.ship_moved("Alpha", ship.id, on));
-        assert!(!galaxy.may_leave_controls("Alpha"));
+        assert!(galaxy.may_leave_controls("Alpha"));
         // At speed again, on to the portal.
         galaxy.flights.get_mut(&ship.id).unwrap().speed = rules::CRUISE_SPEED;
         galaxy.warp("Alpha", ship.id, gate).unwrap();
@@ -2669,8 +2724,7 @@ mod tests {
         let now = galaxy.time();
         galaxy.flights.get_mut(&ship.id).unwrap().since = now - 10.0;
         assert!(galaxy.ship_moved("Alpha", ship.id, there));
-        // No stepping off out here; then through.
-        assert!(!galaxy.may_leave_controls("Alpha"));
+        // Then through.
         let out = galaxy.jump("Alpha", ship.id).unwrap();
         let twin = nav::portal_beacon(&galaxy.nav.beacons, 1);
         assert_eq!(out.frame, Frame::Beacon(twin));
@@ -2788,6 +2842,78 @@ mod tests {
     }
 
     #[test]
+    fn one_floats_out_of_a_ship_in_space_and_back() {
+        let dir = temp("suit-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let ship = galaxy.arrive("Alpha", false).1.unwrap();
+        let (alpha, _) = galaxy.come_aboard("Alpha", false);
+        let afloat = |position: [f32; 3], frame| Place {
+            position,
+            heading: 0.0,
+            frame,
+            drift: Some([0.0, 0.0, 0.0, 1.0]),
+        };
+        // Nobody floats off from where they walk.
+        assert!(!galaxy.moved(alpha, "Alpha", afloat([6.0, 1.0, -78.0], Frame::Station)));
+        galaxy.present.get_mut(&alpha).unwrap().from = ship.place.position;
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        let out = Frame::Beacon(3);
+        let mut place = ship.place;
+        place.frame = out;
+        place.position = [900.0, 0.0, 0.0];
+        galaxy.ships.get_mut(&ship.id).unwrap().place = place;
+        galaxy.homes.remove(&ship.id);
+        assert!(galaxy.may_leave_controls("Alpha"));
+        galaxy.pilot(alpha, "Alpha", None);
+        // There is nothing to stand on, nor any way to lie that is none.
+        let mut on_foot = afloat([905.0, 0.0, 0.0], out);
+        on_foot.drift = None;
+        assert!(!galaxy.moved(alpha, "Alpha", on_foot));
+        let mut askew = afloat([905.0, 0.0, 0.0], out);
+        askew.drift = Some([0.0; 4]);
+        assert!(!galaxy.moved(alpha, "Alpha", askew));
+        assert!(galaxy.moved(alpha, "Alpha", afloat([905.0, 4.0, 0.0], out)));
+        // Too far at once; then as far as the suit goes in the time.
+        let far = afloat([1_105.0, 4.0, 0.0], out);
+        assert!(!galaxy.moved(alpha, "Alpha", far));
+        galaxy.epoch -= 6.0;
+        assert!(galaxy.moved(alpha, "Alpha", far));
+        // Not aboard from there, nor lost: the ship is where it was.
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        assert!(galaxy.pilots.is_empty());
+        let design = any_design(9);
+        assert!(galaxy.rebuild(alpha, "Alpha", design).is_none());
+
+        // Gone and back: floating there still, the ship where it was left.
+        galaxy.let_go(alpha, "Alpha");
+        galaxy.leave(alpha);
+        let (welcome, back, _) = galaxy.arrive("Alpha", false);
+        assert_eq!(welcome.place, Some(far));
+        assert_eq!(back.unwrap().place, place);
+        let (alpha, _) = galaxy.come_aboard("Alpha", false);
+        galaxy.epoch -= 6.0;
+        assert!(galaxy.moved(alpha, "Alpha", afloat([912.0, 0.0, 0.0], out)));
+
+        // Their ship gone elsewhere, another is made beside them, and boarded.
+        galaxy.ships.get_mut(&ship.id).unwrap().place.frame = Frame::Beacon(4);
+        assert_eq!(galaxy.rebuild(alpha, "Alpha", design), Some(ship.id));
+        let made = galaxy.ships[&ship.id].place;
+        assert_eq!((made.frame, made.position), (out, [912.0, 0.0, -16.0]));
+        assert!(galaxy.moved(alpha, "Alpha", afloat([912.0, 0.0, -4.0], out)));
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        assert_eq!(galaxy.pilots.len(), 1);
+
+        // Left with no ship out there, one is back in the station.
+        galaxy.pilot(alpha, "Alpha", None);
+        assert!(galaxy.moved(alpha, "Alpha", afloat([912.0, 0.0, -4.0], out)));
+        galaxy.ships.get_mut(&ship.id).unwrap().place = ship.place;
+        galaxy.let_go(alpha, "Alpha");
+        galaxy.leave(alpha);
+        assert_eq!(galaxy.arrive("Alpha", false).0.place, None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_rebuilt_station_puts_everyone_back_at_its_entrance() {
         let dir = temp("plan-test");
         let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
@@ -2797,6 +2923,7 @@ mod tests {
             position: [5.0, 0.0, -80.0],
             heading: 0.0,
             frame: Frame::Station,
+            drift: None,
         };
         assert!(galaxy.moved(alpha, "Alpha", place));
         galaxy.quest_done("Alpha", "given-reach-ship");
@@ -2918,6 +3045,7 @@ mod tests {
             position: [x, 0.5, 0.0],
             heading: 0.0,
             frame,
+            drift: None,
         };
         assert!(!galaxy.moved(me, TESTING, walked(6.0, Frame::Station)));
         assert!(galaxy.moved(me, TESTING, walked(6.0, site)));

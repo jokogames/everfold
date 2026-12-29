@@ -1151,7 +1151,7 @@ pub fn walk_to_ship(
     keys: Res<ButtonInput<KeyCode>>,
     trail: Res<Trail>,
     connection: Option<Res<Connection>>,
-    compas: Option<Res<crate::compas::Compas>>,
+    (compas, suit): (Option<Res<crate::compas::Compas>>, Res<crate::suit::Suit>),
     helm: Option<ResMut<Helm>>,
     rig: Option<ResMut<CameraRig>>,
     runner: Option<ResMut<player::Autopilot>>,
@@ -1165,7 +1165,8 @@ pub fn walk_to_ship(
     else {
         return;
     };
-    if helm.ship.is_some() || !autopilot.on_foot() {
+    // (Afloat, the suit flies back by itself.)
+    if helm.ship.is_some() || !autopilot.on_foot() || suit.on {
         if std::mem::take(&mut *ran) {
             *runner = player::Autopilot::default();
         }
