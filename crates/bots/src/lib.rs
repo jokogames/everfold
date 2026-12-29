@@ -220,6 +220,7 @@ async fn play(door: &impl Door, name: &str, rng: &mut Rng) -> Result<()> {
         match heard {
             ServerMessage::Welcome(welcome) => {
                 mmo_protocol::terrain::set_fine(welcome.ground);
+                mmo_protocol::terrain::settle(welcome.settled.clone());
                 break welcome;
             }
             ServerMessage::Rejected { reason } => return Err(Refused(reason).into()),

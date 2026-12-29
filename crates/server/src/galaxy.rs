@@ -18,6 +18,7 @@ use mmo_protocol::shipyard::{self, Design};
 use mmo_protocol::sights::SIGHTS;
 use mmo_protocol::small::{self, Divided};
 use mmo_protocol::sol::sol;
+use mmo_protocol::terrain::Settled;
 use mmo_protocol::{
     GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Mode, Place, ServerMessage, Ship, ShipPlace,
     Tester, VoxelEdit, Welcome, quests, tester,
@@ -275,6 +276,33 @@ struct Saved {
     lots: Vec<Lot>,
     #[serde(default)]
     next_lot: u64,
+    /// The ground built on before it went finer: none said, the save is from before that.
+    #[serde(default)]
+    settled: Option<Vec<Settled>>,
+}
+
+/// The ground under bases, and a little round them.
+fn built_on<'a>(nav: &Nav, ships: impl Iterator<Item = &'a SavedShip>) -> Vec<Settled> {
+    ships
+        .filter(|s| s.base)
+        .filter_map(|ship| {
+            let Frame::Ground { body, .. } = ship.place.frame else {
+                return None;
+            };
+            let (_, _, terrain) = nav.body(body)?;
+            let far = |at: &[i32; 3]| f64::from(at[0]).hypot(f64::from(at[2])) * 0.25;
+            Some(Settled {
+                seed: terrain.seed,
+                dir: nav::Site::new(terrain, ship.place.frame).up(),
+                reach: ship
+                    .voxels
+                    .iter()
+                    .map(|(at, _)| far(at))
+                    .fold(0.0, f64::max)
+                    + 2.0,
+            })
+        })
+        .collect()
 }
 
 fn yes() -> bool {
@@ -315,6 +343,7 @@ struct SavedShip {
 
 pub struct Galaxy {
     pub info: GalaxyInfo,
+    settled: Vec<Settled>,
     path: PathBuf,
     epoch: f64,
     players: BTreeMap<String, PlayerRecord>,
@@ -444,8 +473,13 @@ impl Galaxy {
                             circuit.settle();
                         }
                     }
+                    let nav = Nav::new();
+                    let settled = (saved.settled.take())
+                        .unwrap_or_else(|| built_on(&nav, saved.ships.values()));
+                    mmo_protocol::terrain::settle(settled.clone());
                     let mut galaxy = Self {
                         info: galaxy_info(&saved.id, saved.seed),
+                        settled,
                         path,
                         epoch: saved.epoch,
                         players: saved.players,
@@ -488,7 +522,7 @@ impl Galaxy {
                         pilots: HashMap::new(),
                         flights: HashMap::new(),
                         homes: HashMap::new(),
-                        nav: Nav::new(),
+                        nav,
                         circuits,
                         gathered: saved
                             .gathered
@@ -523,6 +557,7 @@ impl Galaxy {
         }
         let mut galaxy = Self {
             info: galaxy_info(id, seed),
+            settled: Vec::new(),
             path,
             epoch: now(),
             players: BTreeMap::new(),
@@ -684,6 +719,7 @@ impl Galaxy {
             station_small: self.station_small.packed(),
             grain: self.properties.grain,
             ground: self.properties.ground,
+            settled: self.settled.clone(),
             ships: self
                 .ships
                 .keys()
@@ -2048,6 +2084,7 @@ impl Galaxy {
                 .cloned()
                 .collect(),
             next_lot: self.next_lot,
+            settled: Some(self.settled.clone()),
             ships: self
                 .ships
                 .iter()

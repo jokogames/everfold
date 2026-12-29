@@ -15,7 +15,10 @@
 //! has blocks twice as big, for what is seen from farther: from space a whole world is a few
 //! thousand blocks.
 
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicU8, Ordering};
+
+use serde::{Deserialize, Serialize};
 
 use crate::moons::Moon;
 use crate::orbit::V3;
@@ -43,6 +46,31 @@ pub fn set_fine(fine: u8) {
 
 pub fn fine() -> u8 {
     GROUND.load(Ordering::Relaxed)
+}
+
+/// Ground that keeps its blocks of half a metre, however fine the rest is: what was built there was
+/// laid on them.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct Settled {
+    /// Of the world whose seed that is, round that direction from its centre, so far (metres).
+    pub seed: u64,
+    pub dir: V3,
+    pub reach: f64,
+}
+
+impl Settled {
+    fn holds(&self, terrain: &Terrain, dir: V3) -> bool {
+        let off = [0, 1, 2].map(|k| (dir[k] - self.dir[k]) * terrain.radius);
+        self.seed == terrain.seed
+            && off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < self.reach * self.reach
+    }
+}
+
+/// All there is of it in this galaxy: like [`fine`], one for the whole program.
+static SETTLED: RwLock<Vec<Settled>> = RwLock::new(Vec::new());
+
+pub fn settle(places: Vec<Settled>) {
+    *SETTLED.write().unwrap_or_else(|e| e.into_inner()) = places;
 }
 
 /// The ground of one planet.
@@ -204,9 +232,29 @@ impl Terrain {
     /// radius, and the height of the ground it was made from (below zero under a sea), but for
     /// what is small on it.
     pub fn column(&self, level: u8, face: u8, i: i64, j: i64) -> (V3, f64, f64) {
+        let settled = SETTLED.read().unwrap_or_else(|e| e.into_inner());
+        self.column_with(&settled, level, face, i, j)
+    }
+
+    fn column_with(
+        &self,
+        settled: &[Settled],
+        level: u8,
+        face: u8,
+        i: i64,
+        j: i64,
+    ) -> (V3, f64, f64) {
         let n = f64::from(Self::columns(level));
         let across = |k: i64| (k as f64 + 0.5) / n * 2.0 - 1.0;
         let dir = face_direction(face, across(i), across(j));
+        // (Where a whole block is settled, all of it is.)
+        let up = level.saturating_sub(self.deepest());
+        if up > 0 && settled.iter().any(|s| s.seed == self.seed) {
+            let whole = self.column_with(&[], level - up, face, i >> up, j >> up);
+            if settled.iter().any(|s| s.holds(self, whole.0)) {
+                return (dir, whole.1, whole.2);
+            }
+        }
         let block = self.block(level);
         let ground = self.elevation_at(dir, block);
         let high = if level > self.deepest() {
@@ -763,6 +811,36 @@ mod tests {
             }
             assert!(between > 300, "{between}");
         }
+    }
+
+    #[test]
+    fn ground_built_on_keeps_its_blocks() {
+        let usual = Terrain::of(&crate::nav::proxima().planets[1]);
+        let coarse = Terrain { fine: 0, ..usual };
+        let terrain = Terrain { fine: 2, ..usual };
+        let dir = unit([0.3, 0.8, 0.4]);
+        let settled = [Settled {
+            seed: terrain.seed,
+            dir,
+            reach: 10.0,
+        }];
+        let (face, [i, j]) = terrain.column_under(dir, terrain.finest());
+        let mut others = 0;
+        for k in -200i64..200 {
+            let (i, j) = (i64::from(i) + k, i64::from(j));
+            let (at, top, _) = terrain.column_with(&settled, terrain.finest(), face, i, j);
+            let was = coarse
+                .column_with(&[], coarse.deepest(), face, i >> 2, j >> 2)
+                .1;
+            let off = [0, 1, 2].map(|k| (at[k] - dir[k]) * terrain.radius);
+            let far = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt();
+            if far < 9.0 {
+                assert_eq!(top, was);
+            } else if far > 11.0 {
+                others += usize::from(top != was);
+            }
+        }
+        assert!(others > 50, "{others}");
     }
 
     #[test]

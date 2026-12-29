@@ -504,6 +504,9 @@ pub struct Welcome {
     /// How fine the ground of the worlds is here ([`terrain::set_fine`]).
     #[serde(default)]
     pub ground: u8,
+    /// The ground that stays as it was before it went finer, built on already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settled: Vec<terrain::Settled>,
     /// The ships built so far.
     #[serde(default)]
     pub ships: Vec<Ship>,

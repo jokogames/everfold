@@ -281,7 +281,8 @@ The project will be renamed (probably "Big Rip").
   for the whole program (`terrain::set_fine`, told in `Welcome`). The columns that name places
   (`deepest`, `BLOCK`, `CHUNK`: frames, bases, plots dug, caves) never change; `finest` and `top` are
   the ground itself, the same for everyone; how far it is drawn finely is each game's
-  (`Graphics::ground_near`). What is built stays as it is; making the rest finer comes later.
+  (`Graphics::ground_near`). What was built
+  before stays as it is, on ground that keeps its blocks of 50 cm (`terrain::Settled`, in the save); making the rest finer comes later.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
