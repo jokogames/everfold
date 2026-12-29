@@ -26,6 +26,7 @@ pub enum Glow {
 }
 
 /// A cloud, a ball or (between two places) a long roll of gas.
+#[derive(Clone)]
 pub struct Nebula {
     pub en: &'static str,
     pub fr: &'static str,

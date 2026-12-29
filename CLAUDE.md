@@ -220,7 +220,9 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-28: The sky aims at the photograph of the Milky Way the user gave: a model of the galaxy
   followed ray by ray (`mmo_protocol::milkyway`: golden middle, torn dust) with some fifty real
   clouds at their true places (`nebulae.rs`). `mmo-starmap sky` writes the map the game ships
-  (`crates/client/assets/sky.jpg`); far from the Sun it is worked out anew. `mmo-starmap view` sets
+  (`crates/client/assets/sky.jpg`), through the dust truly measured in each direction (the maps of
+  Schlegel, Finkbeiner and Davis, `starmap/src/dust.rs` says where from, not kept here:
+  `milkyway::glow_measured`); far from the Sun it is worked out anew from the model alone. `mmo-starmap view` sets
   it beside the photograph: compare after any change. Those clouds are systems one goes to, after
   the rare objects; round their beacon hang banks of gas (`gas.rs`, drawn by the client's `gas.wgsl`:
   one sum, written twice; its noise comes from one lattice of bytes, `gas::lattice`, a 3D texture
