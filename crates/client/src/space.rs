@@ -200,7 +200,7 @@ fn ride_rails(
     };
     for (rails, mut position, velocity, transform) in &mut bodies {
         let (at, v) = match *rails {
-            // (A planet of the system just left, until it is taken down.)
+            // (A body of the system just left, until it is taken down.)
             Rails::Planet(index) if index >= system.planets.len() => continue,
             Rails::Planet(index) => {
                 let state = system.planet_state(index, now);
@@ -214,6 +214,7 @@ fn ride_rails(
                 Some(at) => (at, [0.0; 3]),
                 None => continue,
             },
+            Rails::Companion(index) if index >= system.companions.len() => continue,
             Rails::Companion(index) => {
                 let state = cosmos.system().companion_state(index, now);
                 (state.position, state.velocity)
@@ -307,11 +308,11 @@ pub fn distance_text(metres: f64) -> String {
     } else {
         let ly = metres / mmo_protocol::nav::LIGHT_YEAR;
         let far = if ly < 100.0 {
-            format!("{ly:.2}")
+            decimal(format!("{ly:.2}"))
         } else {
-            format!("{ly:.0}")
+            thousands(ly.round() as u64)
         };
-        format!("{} {}", decimal(far), crate::lang::t("ly", "al"))
+        format!("{} {}", far, crate::lang::t("ly", "al"))
     }
 }
 

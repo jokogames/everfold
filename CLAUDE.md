@@ -539,4 +539,14 @@ tab of the navigation (K). `portrait.rs` paints a face on the CPU from the body'
 `context.rs`. `others.rs`: the plates over heads and ships, players from farther than bots, friends
 through walls. Capture `--show nav:3`.
 
+Then (protocol 33, 2026-12-29): the whole universe, first step, Andromeda. The rule: what is known
+comes from the catalogue, the rest is made by the most likely law, always the same, and only what
+players change is saved. `mmo_protocol::universe`: a star is an `Address` (its galaxy, and its number
+in the catalogue or its layer, cell and rank); a process gives the addresses it meets local numbers
+(systems from `SYSTEMS`, beacons from `BEACONS`). NEVER save, send or seed from a local number: a
+field that holds one takes `#[serde(with = "universe::wire::…")]`. `andromeda.rs`: its measured
+shape, and the places one can go to first. `afar.rs`: the light of a galaxy, from within (a map,
+its rows by latitude but for the Milky Way's) and from outside (`Portrait`, `galaxy.wgsl`); `eye`
+dims the sky where all of it shines. In a file of `views:`, `gaze:<beacon>` looks along the sky's axes.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

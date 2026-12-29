@@ -60,6 +60,9 @@ pub struct Far {
 
 /// The system of a far star by its number, made the first time it is asked for.
 pub fn far(system: usize) -> Option<&'static Far> {
+    if system >= crate::universe::SYSTEMS {
+        return crate::universe::far(system);
+    }
     static MADE: OnceLock<Mutex<HashMap<u32, &'static Far>>> = OnceLock::new();
     let id = u32::try_from(system.checked_sub(FAR)?).ok()?;
     let star = by_id().get(&id)?;
@@ -117,6 +120,9 @@ pub fn far(system: usize) -> Option<&'static Far> {
 
 /// A beacon of a far star's system, by its number.
 pub fn far_beacon(beacon: u32) -> Option<&'static Beacon> {
+    if beacon >= crate::universe::BEACONS {
+        return crate::universe::beacon(beacon);
+    }
     if let Some(k) = beacon.checked_sub(FAR_MOONS) {
         return far(FAR + (k / MOON_SLOTS) as usize)?
             .moon_beacons
@@ -289,7 +295,19 @@ pub fn star_of(star: &CatalogStar) -> (Star, f64) {
     )
 }
 
+/// The system of a star no catalogue has, all of it worked out from `seed`.
+pub fn made_system(index: usize, at: &CatalogStar, name: &str, seed: u64) -> StarSystem {
+    StarSystem {
+        source: Source::Made,
+        ..seeded(index, at, name, Vec::new(), seed)
+    }
+}
+
 fn system(index: usize, at: &CatalogStar, name: &str, known: Vec<Known>) -> StarSystem {
+    seeded(index, at, name, known, at.id.into())
+}
+
+fn seeded(index: usize, at: &CatalogStar, name: &str, known: Vec<Known>, seed: u64) -> StarSystem {
     let (star, light) = star_of(at);
     let mu = G * star.mass;
     let mut planets: Vec<Planet> = known
@@ -299,7 +317,7 @@ fn system(index: usize, at: &CatalogStar, name: &str, known: Vec<Known>) -> Star
         .collect();
     let real = !planets.is_empty();
     if !real {
-        planets = made_planets(at.id, name, &star, light);
+        planets = made_planets(seed, name, &star, light);
     }
     // Inside out, and never inside the star.
     planets
@@ -309,7 +327,7 @@ fn system(index: usize, at: &CatalogStar, name: &str, known: Vec<Known>) -> Star
     // The other stars there: the known ones, else one made up as often as there really is.
     let mut companions = crate::exotic::known_companions(name);
     if companions.is_empty() && !real {
-        let seed = mix(u64::from(at.id) ^ 0xB1_0A17);
+        let seed = mix(seed ^ 0xB1_0A17);
         let clear = (planets.last()).map_or(0.0, |p| p.orbit.a * (1.0 + p.orbit.eccentricity));
         let draws = std::array::from_fn(|i| unit(seed, i as u64));
         companions.extend(crate::exotic::made_companion(name, &star, clear, draws));
@@ -367,8 +385,8 @@ fn real_planet(k: &Known, star: u32, i: usize, mu: f64, light: f64) -> Option<Pl
 }
 
 /// Planets for a star the archive knows none round: from none to seven, from its id.
-fn made_planets(id: u32, name: &str, star: &Star, light: f64) -> Vec<Planet> {
-    let seed = mix(u64::from(id));
+fn made_planets(id: u64, name: &str, star: &Star, light: f64) -> Vec<Planet> {
+    let seed = mix(id);
     let count = (unit(seed, 0) * 8.0) as usize;
     let mu = G * star.mass;
     let mut a = (star.radius * 20.0).max(0.04 * AU * (0.5 + unit(seed, 1)));

@@ -13,8 +13,8 @@
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use mmo_protocol::ClientMessage;
 use mmo_protocol::nav::{self, Anchor, Frame, LIGHT_YEAR, Leg, PORTALS, SOL};
+use mmo_protocol::{ClientMessage, andromeda, universe};
 
 use crate::join::Join;
 use crate::lang::{french, t};
@@ -890,6 +890,21 @@ fn fill(
                     .filter_map(|(id, _)| mmo_protocol::reach::system_of_star(*id))
                     .filter(|s| *s >= mmo_protocol::reach::FAR),
             );
+            // The places of another galaxy, by either of its names too.
+            let galaxy = ["Andromeda galaxy", "Galaxie d'Andromède", "M31"];
+            let whole = galaxy.iter().any(|name| matches(name, &searched));
+            if whole
+                || andromeda::LANDFALLS
+                    .iter()
+                    .any(|(en, fr, _)| found([en, fr], &searched))
+            {
+                systems.extend(
+                    universe::landfalls()
+                        .iter()
+                        .filter(|l| whole || found([l.en, l.fr], &searched))
+                        .map(|l| l.system),
+                );
+            }
             systems
                 .sort_by(|a, b| light_years(nav, here, *a).total_cmp(&light_years(nav, here, *b)));
             let places: Vec<u32> = (0u32..)
@@ -987,6 +1002,13 @@ fn fill(
                 // The rare things first: they are far, and few.
                 let (rare, systems): (Vec<usize>, Vec<usize>) =
                     systems.into_iter().partition(|s| *s >= nav::first_exotic());
+                rows.spawn(heading(t(
+                    "ANOTHER GALAXY: ANDROMEDA",
+                    "UNE AUTRE GALAXIE : ANDROMÈDE",
+                )));
+                for landfall in universe::landfalls() {
+                    rows.spawn(system_row(nav, landfall.system, here));
+                }
                 rows.spawn(heading(t(
                     "PULSARS, BLACK HOLES AND OTHER RARE THINGS",
                     "PULSARS, TROUS NOIRS ET AUTRES ASTRES RARES",
