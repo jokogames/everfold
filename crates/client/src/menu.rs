@@ -487,6 +487,7 @@ fn receive(
     for event in connection.drain() {
         match event {
             NetEvent::Message(ServerMessage::Welcome(welcome)) => {
+                mmo_protocol::terrain::set_fine(welcome.ground);
                 status.text.clear();
                 commands.insert_resource(Session {
                     name: last_name.as_ref().map(|n| n.0.clone()).unwrap_or_default(),

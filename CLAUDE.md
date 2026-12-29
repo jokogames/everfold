@@ -276,6 +276,12 @@ The project will be renamed (probably "Big Rip").
   signals (`Kind::may_be_small`) are set at any size too; a block is named by its `logic::Spot`, a
   cell or a part of one. Those that act on the world stay whole. Captures `gates`, `gates-or`,
   `gates-switch`.
+- 2026-12-29: The ground of the worlds goes finer (protocol 33): blocks of 12.5 cm, `ground-block-cm` in
+  `server.properties` (50 to 1.56). `Terrain::fine` is how many times a block of 50 cm is halved, one
+  for the whole program (`terrain::set_fine`, told in `Welcome`). The columns that name places
+  (`deepest`, `BLOCK`, `CHUNK`: frames, bases, plots dug, caves) never change; `finest` and `top` are
+  the ground itself, the same for everyone; how far it is drawn finely is each game's
+  (`Graphics::ground_near`). What is built stays as it is; making the rest finer comes later.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own

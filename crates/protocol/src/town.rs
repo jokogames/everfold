@@ -21,7 +21,7 @@ pub const PLANET: usize = 2;
 pub const RADIUS: f32 = 150.0;
 /// The ground is flat this far, and as it was again this far.
 const FLAT: f64 = 330.0;
-const RIM: f64 = 900.0;
+pub const RIM: f64 = 900.0;
 /// How far from the middle of the day it is, degrees: the night begins at 90.
 const FROM_NOON: f64 = 97.0;
 

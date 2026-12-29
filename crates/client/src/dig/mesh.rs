@@ -5,7 +5,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use mmo_protocol::dig::{Dug, LATTICE, Rock, Tool};
+use mmo_protocol::dig::{Dug, Fine, LATTICE, Rock, Tool};
 use mmo_protocol::orbit::{self, V3};
 use mmo_protocol::terrain::{BLOCK, CHUNK, Terrain};
 
@@ -20,16 +20,21 @@ pub const LAYER: f64 = CELLS as f64 * LATTICE;
 const SAMPLES: usize = CELLS + 2;
 /// Lattice cells in a column, a side.
 const PER_COLUMN: f64 = BLOCK / LATTICE;
-/// Columns known round a plot.
+/// The ground's own columns known round a plot.
 const ROUND: usize = 2;
-const WIDE: usize = CHUNK as usize + 2 * ROUND;
 
 /// A piece of a plot: its patch, and how many pieces above the mean radius.
 pub type Piece = [i32; 3];
 
-/// What of a plot is worked out once: its columns.
+/// What of a plot is worked out once: the ground's columns there, a few to each of those that name
+/// places.
 pub struct Skin {
+    /// The plot's first column that names a place, and how many of the ground's are along its side.
+    corner: [i64; 2],
+    per: i64,
+    /// The first of the ground's columns known, and how many along a side.
     first: [i64; 2],
+    wide: usize,
     tops: Vec<f64>,
     colors: Vec<[f32; 4]>,
     /// The colour of the bare rock.
@@ -39,9 +44,13 @@ pub struct Skin {
 impl Skin {
     pub fn new(terrain: &Terrain, rock: &Rock) -> Self {
         let plot = rock.plot;
-        let first = [plot.x, plot.y].map(|k| i64::from(k * CHUNK) - ROUND as i64);
+        let corner = [plot.x, plot.y].map(|k| i64::from(k * CHUNK));
+        let per = rock.per();
+        let first = corner.map(|k| k * per - ROUND as i64);
+        let wide = CHUNK as usize * per as usize + 2 * ROUND;
         let columns =
-            (0..WIDE * WIDE).map(|k| [first[0] + (k % WIDE) as i64, first[1] + (k / WIDE) as i64]);
+            (0..wide * wide).map(|k| [first[0] + (k % wide) as i64, first[1] + (k / wide) as i64]);
+        let level = terrain.deepest() + per.ilog2() as u8;
         let [r, g, b] = terrain.tint;
         let bare = if rock.icy() {
             [0.34 + r * 0.12, 0.42 + g * 0.12, 0.52 + b * 0.12]
@@ -49,27 +58,30 @@ impl Skin {
             [0.05 + r * 0.42, 0.05 + g * 0.42, 0.052 + b * 0.42]
         };
         Skin {
+            corner,
+            per,
             first,
-            tops: columns.clone().map(|c| rock.top(c)).collect(),
+            wide,
+            tops: columns.clone().map(|c| rock.ground(Fine(c))).collect(),
             colors: columns
-                .map(|c| crate::terrain::block_color(terrain, plot.face, c))
+                .map(|c| crate::terrain::block_color(terrain, level, plot.face, c))
                 .collect(),
             rock: bare,
         }
     }
 
-    fn index(&self, column: [i64; 2]) -> usize {
-        let within = |k: usize| (column[k] - self.first[k]).clamp(0, WIDE as i64 - 1) as usize;
-        within(1) * WIDE + within(0)
+    fn index(&self, Fine(column): Fine) -> usize {
+        let within = |k: usize| (column[k] - self.first[k]).clamp(0, self.wide as i64 - 1) as usize;
+        within(1) * self.wide + within(0)
     }
 
-    pub fn top(&self, column: [i64; 2]) -> f64 {
+    pub fn top(&self, column: Fine) -> f64 {
         self.tops[self.index(column)]
     }
 
     /// The first column of the plot itself.
     fn corner(&self) -> [i64; 2] {
-        self.first.map(|k| k + ROUND as i64)
+        self.corner
     }
 
     /// The patch a column is in, if it is of this plot.
@@ -85,13 +97,13 @@ impl Skin {
     pub fn surface(&self, rock: &Rock, patch: [i32; 2]) -> Vec<Piece> {
         let corner = self.corner();
         let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
-        for j in -1..=PATCH as i64 {
-            for i in -1..=PATCH as i64 {
-                let column = [
-                    corner[0] + i64::from(patch[0]) * PATCH as i64 + i,
-                    corner[1] + i64::from(patch[1]) * PATCH as i64 + j,
-                ];
-                let top = self.top(column);
+        let side = PATCH as i64 * self.per;
+        for j in -1..=side {
+            for i in -1..=side {
+                let top = self.top(Fine([
+                    corner[0] * self.per + i64::from(patch[0]) * side + i,
+                    corner[1] * self.per + i64::from(patch[1]) * side + j,
+                ]));
                 low = low.min(top);
                 high = high.max(top);
             }
@@ -117,7 +129,7 @@ impl Skin {
                         corner[0] + i64::from(a) * PATCH as i64 + across[0],
                         corner[1] + i64::from(b) * PATCH as i64 + across[1],
                     ];
-                    let top = self.top(column);
+                    let top = self.top(Fine(column.map(|c| c * self.per)));
                     let p = rock.point(column.map(|c| c as f64), top + 0.08);
                     rock.solid(&p, top) > -LATTICE / 2.0 + 1e-6
                 });
@@ -243,7 +255,7 @@ fn grain(rock: &Rock, skin: &Skin, across: [f64; 2], height: f64) -> ([f32; 2], 
         let start = (corner[k] as f64 * BLOCK).rem_euclid(AGAIN);
         (start + (across[k] - corner[k] as f64) * BLOCK) as f32
     });
-    let base = (skin.top([rock.plot.x, rock.plot.y].map(|k| i64::from(k * CHUNK))) / AGAIN).floor();
+    let base = (skin.top(Fine(corner.map(|k| k * skin.per))) / AGAIN).floor();
     (far, (height - base * AGAIN) as f32)
 }
 
@@ -296,7 +308,7 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
     for j in 0..SAMPLES {
         for i in 0..SAMPLES {
             let out = across(i as f64, j as f64);
-            let top = skin.top(out.map(|c| c.floor() as i64));
+            let top = skin.top(rock.fine(out));
             for k in 0..SAMPLES {
                 let p = rock.point(out, height(k as f64));
                 let d = dug.density(&p, top) as f32;
@@ -431,7 +443,7 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
 /// What the rock is at a point of its surface.
 fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> Spot {
     let rock = &dug.rock;
-    let k = skin.index(p.column);
+    let k = skin.index(p.fine);
     let depth = skin.tops[k] - p.height;
     let ground = skin.colors[k];
     let ground = [ground[0], ground[1], ground[2]];
@@ -464,16 +476,20 @@ fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> 
 pub fn blocks(rock: &Rock, skin: &Skin, smooth: &[bool; PATCHES * PATCHES]) -> Soup {
     let mut soup = Soup::default();
     let corner = skin.corner();
-    let n = CHUNK as i64;
+    let per = skin.per;
+    let (n, patch_of) = (CHUNK as i64 * per, PATCH * per as usize);
     let up = vec3(orbit::sub(
-        rock.point(corner.map(|c| c as f64 + n as f64 / 2.0), 1.0)
+        rock.point(corner.map(|c| c as f64 + f64::from(CHUNK) / 2.0), 1.0)
             .at,
-        rock.point(corner.map(|c| c as f64 + n as f64 / 2.0), 0.0)
+        rock.point(corner.map(|c| c as f64 + f64::from(CHUNK) / 2.0), 0.0)
             .at,
     ));
     // Which way round the corners go, seen from above.
     let at = |i: i64, j: i64, h: f64| {
-        let across = [(corner[0] + i) as f64, (corner[1] + j) as f64];
+        let across = [
+            corner[0] as f64 + i as f64 / per as f64,
+            corner[1] as f64 + j as f64 / per as f64,
+        ];
         vec3(rock.point(across, h).at)
     };
     let (o, x, y) = (at(0, 0, 0.0), at(1, 0, 0.0), at(0, 1, 0.0));
@@ -498,20 +514,20 @@ pub fn blocks(rock: &Rock, skin: &Skin, smooth: &[bool; PATCHES * PATCHES]) -> S
     };
     for j in 0..n {
         for i in 0..n {
-            let patch = j as usize / PATCH * PATCHES + i as usize / PATCH;
+            let patch = j as usize / patch_of * PATCHES + i as usize / patch_of;
             if smooth[patch] {
                 continue;
             }
-            let k = skin.index([corner[0] + i, corner[1] + j]);
+            let k = skin.index(Fine([corner[0] * per + i, corner[1] * per + j]));
             let top = skin.tops[k];
             let [r, g, b, _] = skin.colors[k];
             let color = [r, g, b];
             let round = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
             quad(round.map(|(i, j)| at(i, j, top)), up, color);
             let sides = [
-                (0, 1, k - WIDE, [i, j - 1], j == 0),
+                (0, 1, k - skin.wide, [i, j - 1], j == 0),
                 (1, 2, k + 1, [i + 1, j], i == n - 1),
-                (2, 3, k + WIDE, [i, j + 1], j == n - 1),
+                (2, 3, k + skin.wide, [i, j + 1], j == n - 1),
                 (3, 0, k - 1, [i - 1, j], i == 0),
             ];
             for (a, b, next, beside, edge) in sides {
@@ -536,7 +552,7 @@ pub fn blocks(rock: &Rock, skin: &Skin, smooth: &[bool; PATCHES * PATCHES]) -> S
                 // (Nor is there a slit where the smooth rock rounds off a block it meets.)
                 let met = !edge && {
                     let [x, y] = beside;
-                    smooth[y as usize / PATCH * PATCHES + x as usize / PATCH]
+                    smooth[y as usize / patch_of * PATCHES + x as usize / patch_of]
                 };
                 if met || edge {
                     quad(side(low - 3.0 * BLOCK, low), up, color);
@@ -578,7 +594,7 @@ mod tests {
         let (terrain, rock) = plot();
         let skin = Skin::new(&terrain, &rock);
         let column = skin.corner().map(|c| c + 12);
-        let top = skin.top(column);
+        let top = skin.top(Fine(column.map(|c| c * skin.per)));
         let middle = rock.point(column.map(|c| c as f64), top - 0.5).at;
         let stroke = Stroke::new(middle, Tool::Laser).unwrap();
         let plot = rock.plot;

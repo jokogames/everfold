@@ -161,7 +161,7 @@ impl Galaxy {
         let point = warm.rock.locate(at);
         let up = Site::new(terrain, plot.frame()).up();
         if warm.rock.plot_under(at) != plot
-            || warm.top(point.column) - point.height > dig::DEEPEST
+            || warm.top(point.fine) - point.height > dig::DEEPEST
             || mmo_protocol::town::away(&terrain, up).is_some_and(|far| far < dig::TOWN)
         {
             return None;

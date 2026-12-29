@@ -378,6 +378,7 @@ impl Galaxy {
     pub fn load_or_create(data: &Path, id: &str, seed: u64) -> Result<Self> {
         let path = data.join(format!("{id}.json"));
         let properties = Properties::load_or_create(data)?;
+        mmo_protocol::terrain::set_fine(properties.ground);
         if let Some(text) = files::read(&path)? {
             match serde_json::from_str::<Saved>(&text) {
                 Ok(mut saved) if saved.format == FORMAT => {
@@ -682,6 +683,7 @@ impl Galaxy {
             station_edits: self.edits(),
             station_small: self.station_small.packed(),
             grain: self.properties.grain,
+            ground: self.properties.ground,
             ships: self
                 .ships
                 .keys()

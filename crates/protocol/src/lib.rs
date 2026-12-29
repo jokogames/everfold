@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -501,6 +501,9 @@ pub struct Welcome {
     /// How finely one may build here: how many times a cell may be halved.
     #[serde(default)]
     pub grain: u8,
+    /// How fine the ground of the worlds is here ([`terrain::set_fine`]).
+    #[serde(default)]
+    pub ground: u8,
     /// The ships built so far.
     #[serde(default)]
     pub ships: Vec<Ship>,
