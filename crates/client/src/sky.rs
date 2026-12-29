@@ -582,11 +582,14 @@ const PORTRAIT: usize = if cfg!(target_arch = "wasm32") {
 /// Farther than this from where they were drawn, light years, galaxies are drawn anew.
 const ANOTHER_VIEW: f64 = 2_000.0;
 
+/// A galaxy's picture being drawn: what is seen, the light worked out so far, and the task at it.
+type Making = (afar::Portrait, Vec<[f32; 3]>, Option<Task<Vec<[f32; 3]>>>);
+
 /// The galaxies seen whole, from where they were drawn, and those still to draw.
 #[derive(Resource, Default)]
 struct FarGalaxies {
     from: Option<[f64; 3]>,
-    making: Vec<(afar::Portrait, Vec<[f32; 3]>, Option<Task<Vec<[f32; 3]>>>)>,
+    making: Vec<Making>,
 }
 
 /// A galaxy drawn on the sky.
@@ -595,6 +598,7 @@ struct FarGalaxy;
 
 /// The other galaxies on the sky, each a picture worked out from its shape and seen from where one
 /// is, in the background.
+#[allow(clippy::too_many_arguments)]
 fn draw_galaxies(
     mut commands: Commands,
     cosmos: Res<crate::space::Cosmos>,

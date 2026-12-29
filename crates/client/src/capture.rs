@@ -28,6 +28,7 @@
 //!   once the autopilot is off.
 //!   `trip:<beacon>` goes to another place (`trip:0` home, from a world's ground), by its number
 //!   or a part of its English name.
+//!   `trip:andromeda0` and on: the places of Andromeda the navigation proposes.
 //! - `platform` (`--name Special`): Special's platform: a picture (`<file>-<step>.png`) from where
 //!   one arrives, from over it, and at each experiment, its activators turned.
 //! - `views:<file>`: one picture (`<file>-<name>.png`) from each view a file lists (see `views`).
@@ -953,6 +954,13 @@ fn spacewalk(
     }
 }
 
+/// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons.
+fn landfall(cosmos: &crate::space::Cosmos, name: &str) -> Option<u32> {
+    let k: usize = name.strip_prefix("andromeda")?.parse().ok()?;
+    let landfall = mmo_protocol::universe::landfalls().get(k)?;
+    cosmos.nav.star_beacon(landfall.system)
+}
+
 /// The whole trip to the first bookmark, the autopilot alone at work.
 #[allow(clippy::too_many_arguments)]
 fn trip(
@@ -982,7 +990,7 @@ fn trip(
         to.parse().ok().or_else(|| {
             let named = |b: &mmo_protocol::nav::Beacon| b.name(false).contains(to);
             let at = cosmos.nav.beacons.iter().position(named);
-            at.map(|id| id as u32)
+            at.map(|id| id as u32).or_else(|| landfall(&cosmos, to))
         })
     });
     if scenario.step >= 8 {
@@ -1388,12 +1396,7 @@ pub fn views(
                 let at = cosmos.nav.beacons.iter().position(|b| b.en == named);
                 at.map(|i| i as u32)
             });
-            // `andromeda0` and on: its places the navigation proposes.
-            let id = id.or_else(|| {
-                let k: usize = host.strip_prefix("andromeda")?.parse().ok()?;
-                let landfall = mmo_protocol::universe::landfalls().get(k)?;
-                cosmos.nav.star_beacon(landfall.system)
-            });
+            let id = id.or_else(|| landfall(&cosmos, host));
             let frame = if host == "town" {
                 Some(mmo_protocol::town::placed().frame)
             } else {
