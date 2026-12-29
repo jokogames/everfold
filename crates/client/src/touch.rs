@@ -597,7 +597,7 @@ impl Does {
     }
 }
 
-const ALL: [Does; 21] = [
+const ALL: [Does; 22] = [
     Does::Tool,
     Does::Dig,
     Does::Jump,
