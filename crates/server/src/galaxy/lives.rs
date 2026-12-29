@@ -95,6 +95,7 @@ impl Galaxy {
                 ClientMessage::Mode { .. }
                     | ClientMessage::IgnoreQuests { .. }
                     | ClientMessage::Bookmark { .. }
+                    | ClientMessage::Holes { .. }
             )
     }
 
@@ -129,6 +130,10 @@ impl Galaxy {
     pub fn edit_as(&mut self, name: &str, edit: VoxelEdit) -> Result<(), Option<VoxelEdit>> {
         let ore = self.costs(name, None, edit.at, edit.voxel);
         let before = self.station_edits.get(&edit.at).copied();
+        // What the station was built of is nobody's to take: only what players set there.
+        if edit.voxel == 0 && before.unwrap_or(0) == 0 {
+            return Err(None);
+        }
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
             // (Of what was never changed, the server knows nothing; but one places in the air.)
@@ -274,6 +279,7 @@ impl Galaxy {
                 },
             });
         }
+        told.extend(self.fill_again(name));
         self.lots.retain(|l| l.seller != name);
         self.players.remove(name);
         self.told.remove(name);

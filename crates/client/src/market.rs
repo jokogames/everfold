@@ -497,9 +497,10 @@ fn tip_of_good(good: Good) -> Tip {
         )
     } else {
         t(
-            "Found in the caves of the worlds, on foot. The number in gold is the \
-             price of one.",
-            "Se trouve à pied dans les grottes des mondes. Le nombre doré est le prix d'une unité.",
+            "Dug on foot, with a pick or a hand laser (U): in the veins of the worlds, richer the \
+             deeper, and in their caves. The number in gold is the price of one.",
+            "Se creuse à pied, à la pioche ou au laser à main (U) : dans les veines des mondes, plus \
+             riches en profondeur, et dans leurs grottes. Le nombre doré est le prix d'une unité.",
         )
     };
     Tip::new(good.name(french()), text)
@@ -754,7 +755,10 @@ fn head(panel: &mut ChildSpawnerCommands, icons: &Icons, built: &Built, place: S
 /// What is sold and bought there, and for how much.
 fn goods(list: &mut ChildSpawnerCommands, built: &Built, now: f64) {
     let purse = &built.purse;
-    for good in GOODS {
+    // What one has comes first.
+    let mut all = GOODS;
+    all.sort_by_key(|good| purse.has(*good) == 0);
+    for good in all {
         let has = purse.has(good);
         let sells = built.amount.of(has);
         let buys = to_buy(built.amount, built.system, good, purse, now);
@@ -1444,7 +1448,9 @@ mod tests {
         for good in GOODS {
             let count = to_buy(Amount::All, 0, good, &purse, 5.0);
             if good != Good::Gold {
-                assert!(market::bought_for(0, good, count, 5.0) <= 100, "{good:?}");
+                // (One is asked for even of what is too dear: the post says no.)
+                let paid = market::bought_for(0, good, count, 5.0);
+                assert!(paid <= 100 || count == 1, "{good:?}");
                 assert!(count == good.most() || market::bought_for(0, good, count + 1, 5.0) > 100);
             } else {
                 assert_eq!(count, 1);
