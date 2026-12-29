@@ -27,10 +27,11 @@ pub enum Frame {
     #[default]
     Station,
     /// A beacon's frame (by its index in [`beacons`]).
-    Beacon(u32),
+    Beacon(#[serde(with = "crate::universe::wire::beacon")] u32),
     /// Open space, where an ultra-boost was stopped: a point `at` metres from the star of a
     /// system, or from the planet (by index) it goes along with; not turned.
     Open {
+        #[serde(with = "crate::universe::wire::system")]
         system: u32,
         planet: Option<u8>,
         at: [i64; 3],
@@ -38,7 +39,12 @@ pub enum Frame {
     /// The ground of a planet or a moon (by its beacon), around a column of its finest blocks:
     /// its origin on the column's top, its +y straight up, its -z toward the north; it turns
     /// with the ground.
-    Ground { body: u32, face: u8, cell: [u32; 2] },
+    Ground {
+        #[serde(with = "crate::universe::wire::beacon")]
+        body: u32,
+        face: u8,
+        cell: [u32; 2],
+    },
 }
 
 /// A planet or a moon of a system, by its index.
@@ -1939,6 +1945,7 @@ pub enum Way {
 pub struct Warp {
     pub from: Frame,
     pub from_position: [f32; 3],
+    #[serde(with = "crate::universe::wire::beacon")]
     pub to: u32,
     pub start: f64,
     pub duration: f64,

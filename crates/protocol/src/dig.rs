@@ -38,6 +38,7 @@ pub const MOST_STROKES: usize = 20_000;
 /// A tile of the ground, eight plots a side: what a game asks the strokes of at once.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Tile {
+    #[serde(with = "crate::universe::wire::beacon")]
     pub body: u32,
     pub face: u8,
     pub x: u32,
@@ -47,6 +48,7 @@ pub struct Tile {
 /// A plot of ground: one chunk of the finest columns.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Plot {
+    #[serde(with = "crate::universe::wire::beacon")]
     pub body: u32,
     pub face: u8,
     pub x: u32,
