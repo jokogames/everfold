@@ -101,7 +101,8 @@ fn destination(scenario: &str) -> &str {
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
 /// stars; the beacon picked, else the first bookmark), `menu:x,y` or
 /// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
-/// trading post within reach; 1 the auctions).
+/// trading post within reach; 1 the auctions), `workshop` (where tools are bettered), `scan` (a pulse of
+/// the scanner).
 #[derive(Resource)]
 pub struct Show(pub Option<String>);
 
@@ -730,6 +731,10 @@ fn open_over(
     mut context: ResMut<crate::context::Context>,
     mut pause: ResMut<crate::pause::Pause>,
     mut counter: ResMut<crate::market::Counter>,
+    (mut tools, mut scanner): (
+        ResMut<crate::dig::workshop::Tools>,
+        ResMut<crate::dig::scanner::Scanner>,
+    ),
     (compas, mut belt, players, mut places): (
         Option<ResMut<crate::compas::Compas>>,
         ResMut<crate::inventory::Belt>,
@@ -753,6 +758,8 @@ fn open_over(
             settings.open = true;
         }
         ("pause", _) => pause.open = true,
+        ("workshop", _) => tools.open = true,
+        ("scan", _) => scanner.asked = true,
         ("market", tab) => {
             if !counter.show(tab.first() == Some(&1.0)) {
                 return;

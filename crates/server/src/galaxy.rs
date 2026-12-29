@@ -29,6 +29,7 @@ use crate::files;
 use crate::properties::Properties;
 
 mod carving;
+mod gear;
 mod lives;
 mod mining;
 mod perils;
@@ -231,6 +232,8 @@ pub struct PlayerRecord {
     /// What they left at the bottom of the worlds.
     #[serde(default)]
     pub caches: Vec<mmo_protocol::perils::Cache>,
+    #[serde(default)]
+    pub gear: mmo_protocol::gear::Gear,
 }
 
 fn first_photons() -> u64 {
@@ -604,6 +607,7 @@ impl Galaxy {
                 goods: BTreeMap::new(),
                 quests_ignored: false,
                 caches: Vec::new(),
+                gear: Default::default(),
             };
             self.players.insert(name.to_string(), record);
             self.dirty = true;
@@ -715,6 +719,7 @@ impl Galaxy {
             purse: self.purse(name),
             quests_ignored: record.quests_ignored,
             caches: record.caches.clone(),
+            gear: self.gear(name),
         };
         (welcome, out, told)
     }

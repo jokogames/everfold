@@ -360,6 +360,7 @@ fn strike(
     mouse: Res<Mouse>,
     digs: Res<Digs>,
     connection: Option<Res<Connection>>,
+    tools: Res<super::workshop::Tools>,
     mut kit: ResMut<Kit>,
     mut was_held: Local<bool>,
 ) {
@@ -379,7 +380,7 @@ fn strike(
     let Some(tool) = kit.tool.filter(|_| pressed && now >= kit.next) else {
         return;
     };
-    kit.next = now + tool.pace();
+    kit.next = now + tools.gear.pace(tool);
     kit.since = 0.0;
     let (Some(aim), Some(connection)) = (kit.aim, connection) else {
         return;

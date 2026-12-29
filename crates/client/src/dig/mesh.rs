@@ -132,15 +132,18 @@ impl Skin {
     /// The pieces of the plot a stroke is felt in.
     pub fn felt(&self, rock: &Rock, at: V3, tool: Tool) -> Vec<Piece> {
         let mut balls = vec![(at, tool.felt() + LATTICE)];
-        // (A pocket of gas it opens is seen whole.)
-        for (at, _, wide) in rock.pockets_near(at, tool.felt()) {
+        // (A pocket of gas or a geode it opens is seen whole.)
+        for (at, wide) in rock.hollows_near(at, tool.felt()) {
             balls.push((at, wide + 2.0 * LATTICE));
         }
         let mut found: Vec<Piece> = Vec::new();
         for (at, felt) in balls {
-            // (Pieces are narrower than such a ball far from the middle of a face.)
-            for k in 0..27 {
-                let off = [k % 3, k / 3 % 3, k / 9].map(|k| f64::from(k - 1) * felt);
+            // (No step wider than a piece: they are narrower far from the middle of a face.)
+            let n = (felt / 1.1).ceil() as i32;
+            let wide = 2 * n + 1;
+            for k in 0..wide * wide * wide {
+                let off = [k % wide, k / wide % wide, k / (wide * wide)]
+                    .map(|k| f64::from(k - n) * felt / f64::from(n));
                 let p = rock.locate(orbit::add(at, off));
                 if let Some([a, b]) = self.patch(p.column) {
                     let piece = [a, b, (p.height / LAYER).floor() as i32];

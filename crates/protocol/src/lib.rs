@@ -13,6 +13,7 @@ pub mod drive;
 pub mod drone;
 pub mod exotic;
 pub mod gas;
+pub mod gear;
 pub mod givers;
 pub mod laser;
 pub mod logic;
@@ -46,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -238,6 +239,10 @@ pub enum ClientMessage {
     /// Told every [`perils::BREATH`] by who may be under the ground of a world, or whose suit is
     /// worn (answered by [`ServerMessage::Suit`]).
     Breathe,
+    /// One of the player's tools bettered, for what [`gear::price`] says.
+    Better {
+        piece: gear::Piece,
+    },
 }
 
 /// A voxel of Everlasting Encounter changed: where (in voxels of its insides' grid, a quarter of a
@@ -489,6 +494,8 @@ pub enum ServerMessage {
     Cracks { plot: dig::Plot, at: [f32; 3] },
     /// Their suit gone, the player was brought back up there.
     Fainted { place: Place },
+    /// What the player digs with now (sent to them alone).
+    Gear { gear: gear::Gear },
     /// All they left at the bottom of the worlds.
     Caches { caches: Vec<perils::Cache> },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
@@ -553,6 +560,9 @@ pub struct Welcome {
     /// What they left at the bottom of the worlds, to be fetched.
     #[serde(default)]
     pub caches: Vec<perils::Cache>,
+    /// What they dig with.
+    #[serde(default)]
+    pub gear: gear::Gear,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

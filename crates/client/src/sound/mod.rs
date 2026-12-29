@@ -91,6 +91,8 @@ enum Sound {
     Crack,
     Fall,
     Alarm,
+    /// A pulse sent through the rock.
+    Ping,
     Click,
     Open,
     Close,
@@ -117,7 +119,7 @@ enum Sound {
 use Sound::*;
 
 /// In the order they are made: what is heard first, first.
-const ALL: [Sound; 34] = [
+const ALL: [Sound; 35] = [
     Click,
     Chords,
     StepDeck(0),
@@ -150,6 +152,7 @@ const ALL: [Sound; 34] = [
     Fall,
     Burst,
     Alarm,
+    Ping,
     Laser,
     Line,
 ];
@@ -168,6 +171,7 @@ impl Sound {
             Crack => synth::crack(),
             Fall => synth::fall(),
             Alarm => synth::alarm(),
+            Ping => synth::ping(),
             Landing => synth::landing(),
             Click => synth::click(),
             Open => synth::panel(true),
@@ -523,7 +527,7 @@ fn flight(
 /// What was so at the last frame.
 #[derive(Default)]
 struct Before {
-    panels: [bool; 2],
+    panels: [bool; 3],
     done: Option<f64>,
     engaged: bool,
     flying: bool,
@@ -532,6 +536,8 @@ struct Before {
     struck: u32,
     below: [u32; 4],
     failing: bool,
+    pings: u32,
+    bettered: u32,
     started: bool,
 }
 
@@ -542,17 +548,23 @@ fn events(
     journal: Option<Res<Journal>>,
     panel: Res<NavPanel>,
     autopilot: Res<Autopilot>,
-    (helm, kit, descent): (
+    (helm, kit, descent, scanner, tools): (
         Res<Helm>,
         Res<crate::dig::tool::Kit>,
         Res<crate::dig::descent::Descent>,
+        Res<crate::dig::scanner::Scanner>,
+        Res<crate::dig::workshop::Tools>,
     ),
     flown: Query<&Ship, With<Helmed>>,
     mut before: Local<Before>,
 ) {
     let ship = flown.single().ok();
     let is = Before {
-        panels: [panel.open, journal.as_ref().is_some_and(|j| j.open)],
+        panels: [
+            panel.open,
+            journal.as_ref().is_some_and(|j| j.open),
+            tools.open,
+        ],
         done: journal.and_then(|j| j.done_at),
         engaged: autopilot.engaged(),
         flying: helm.ship.is_some(),
@@ -561,6 +573,8 @@ fn events(
         struck: kit.given,
         below: descent.heard,
         failing: descent.failing(),
+        pings: scanner.sent,
+        bettered: tools.bettered,
         started: true,
     };
     let was = std::mem::replace(&mut *before, is);
@@ -609,6 +623,12 @@ fn events(
         if is.below[k] > was.below[k] {
             player.play(sound, loud);
         }
+    }
+    if is.pings > was.pings {
+        player.play(Ping, 0.5);
+    }
+    if is.bettered > was.bettered {
+        player.play(Chime, 0.6);
     }
     if is.failing && !was.failing {
         player.play(Alarm, 0.5);

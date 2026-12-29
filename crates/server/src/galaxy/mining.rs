@@ -182,8 +182,9 @@ impl Galaxy {
                 return None;
             }
         }
+        let pace = self.gear(name).pace(tool);
         let due = self.mining.due.get(&presence).copied().unwrap_or(0.0);
-        if due > now + AHEAD * tool.pace() {
+        if due > now + AHEAD * pace {
             return None;
         }
         let strokes = self.mining.dug.get(&plot).map_or(0, Vec::len);
@@ -208,7 +209,7 @@ impl Galaxy {
         let warm = mining.warm.remove(k);
         mining.warm.push(warm);
         mining.keep(plot, stroke);
-        mining.due.insert(presence, due.max(now) + tool.pace());
+        mining.due.insert(presence, due.max(now) + pace);
         if tester(name).is_some() {
             let theirs = mining.borrowed.entry(name.to_string()).or_default();
             theirs.push((plot, stroke));

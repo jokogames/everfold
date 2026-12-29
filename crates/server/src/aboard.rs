@@ -379,6 +379,7 @@ fn does(
             let loose = galaxy.take_news();
             told.extend(loose.into_iter().map(|m| (To::Everyone, m)));
         }
+        ClientMessage::Better { piece } => galaxy.better(name, piece),
         ClientMessage::Breathe => {
             let others = galaxy.breathe(presence, name);
             told.extend(others.into_iter().map(|m| (To::Others, m)));
@@ -394,6 +395,8 @@ fn does(
             let mode = galaxy.mode(name);
             println!("{from}: {name} plays in {}", mode.name(false));
             told.push((To::Them, ServerMessage::Mode { mode }));
+            let gear = galaxy.gear(name);
+            told.push((To::Them, ServerMessage::Gear { gear }));
         }
         ClientMessage::IgnoreQuests { ignored } => galaxy.ignore_quests(name, ignored),
         ClientMessage::Deal { deal } => {

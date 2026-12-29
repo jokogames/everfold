@@ -138,7 +138,7 @@ struct Case;
 #[derive(Resource)]
 struct Gas(Handle<Mesh>, Handle<StandardMaterial>);
 
-fn start(
+pub(super) fn start(
     mut commands: Commands,
     session: Res<Session>,
     mut descent: ResMut<Descent>,

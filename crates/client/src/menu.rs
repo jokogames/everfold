@@ -593,6 +593,12 @@ fn receive(
                     news.0.push(message);
                 });
             }
+            NetEvent::Message(message @ ServerMessage::Gear { .. }) => {
+                commands.queue(move |world: &mut World| {
+                    let mut tools = world.resource_mut::<crate::dig::workshop::Tools>();
+                    tools.said(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Gathered { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world

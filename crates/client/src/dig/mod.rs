@@ -32,7 +32,9 @@ use crate::{InGame, Screen, Session};
 pub mod bore;
 pub mod descent;
 mod mesh;
+pub mod scanner;
 pub mod tool;
+pub mod workshop;
 
 use mesh::{PATCHES, Piece, Skin, Soup};
 
@@ -45,6 +47,8 @@ impl Plugin for DigPlugin {
             MaterialPlugin::<OreMaterial>::default(),
             tool::ToolPlugin,
             descent::DescentPlugin,
+            scanner::ScannerPlugin,
+            workshop::WorkshopPlugin,
         ))
         .init_resource::<Digs>()
         .init_resource::<DigNews>()

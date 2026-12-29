@@ -344,6 +344,17 @@ pub fn alarm() -> Clip {
     tape.done(0.5)
 }
 
+/// A pulse sent through the rock, and its echo.
+pub fn ping() -> Clip {
+    let mut tape = Tape::new(1.4);
+    for (at, loud) in [(0.0, 0.45), (0.38, 0.16), (0.7, 0.07)] {
+        tape.add(at, 0.6, 0.0, |t| {
+            sine(1180.0 - 160.0 * t, t) * struck(t, 0.004, 7.0) * loud
+        });
+    }
+    tape.done(0.45)
+}
+
 /// Feet back on the ground after a jump.
 pub fn landing() -> Clip {
     let mut tape = Tape::new(0.4);

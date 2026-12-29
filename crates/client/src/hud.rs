@@ -1696,6 +1696,10 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec!["B"], t("Build", "Construire")),
             (vec!["U"], t("Pick, laser", "Pioche, laser")),
+            (
+                vec!["C", "L"],
+                t("Scan the rock, workshop", "Sonder la roche, atelier"),
+            ),
             (vec!["M"], t("Music, sound", "Musique, son")),
             (vec!["O"], t("Settings", "Paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),

@@ -105,6 +105,7 @@ impl Galaxy {
     pub fn breathe(&mut self, presence: u64, name: &str) -> Vec<ServerMessage> {
         let now = self.time();
         let below = self.below(presence, name);
+        let gear = self.gear(name);
         let place = self.present.get(&presence).and_then(|p| p.place);
         let suits = &mut self.perils.suits;
         let suit = suits.entry(name.to_string()).or_insert(Suit {
@@ -121,8 +122,8 @@ impl Galaxy {
         let mut by = None;
         match below.filter(|_| under) {
             Some(b) => {
-                let worn = perils::wear(b.depth, b.bearable);
-                let rays = b.thorium.map_or(0.0, perils::rays);
+                let worn = perils::wear(b.depth, b.bearable + gear.deeper()) * gear.spared();
+                let rays = b.thorium.map_or(0.0, perils::rays) * gear.spared();
                 suit.left -= (worn + rays) * dt;
                 if rays > worn {
                     by = Some(Peril::Rays);

@@ -506,6 +506,13 @@ the ground, and hears `Suit`; what is dug since the open air is a haul, left at 
 (`PlayerRecord::caches`) when the suit gives out, until its owner stands by it. Survival only. On the
 client `dig/descent.rs` is all of it, `hud::marker` leads to what was left.
 
+Then (protocol 33): what one goes down for. Geodes are part of the rock too (`Rock::geodes`: at most one to
+16 m of depth of a plot, one in five a cave one walks in, lined with crystals of a mineral the world has).
+`dig::echoes` tells what there is about (seams, geodes, gas): the scanner (C, `dig/scanner.rs`) asks it on
+the client alone, since all of it follows from the seed. `mmo_protocol::gear`: the pick, the laser, the
+suit and the scanner bettered three times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
+`galaxy/gear.rs`); the workshop (L, `dig/workshop.rs`) is where. Outside survival all is at its best.
+
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before
