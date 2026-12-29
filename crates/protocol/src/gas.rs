@@ -55,13 +55,35 @@ fn hash(p: [f32; 3]) -> f32 {
     ((q[0] + q[1]) * q[2]).rem_euclid(1.0)
 }
 
+/// How many corners of the noise there are along each axis, before it begins again.
+pub const TILE: usize = 64;
+
+/// The noise's corners, from 0 to 255, x first, then y, then z: the game's shader reads them from
+/// a texture, for it to cost little.
+pub fn lattice() -> &'static [u8] {
+    static CORNERS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    CORNERS.get_or_init(|| {
+        let all = 0..TILE * TILE * TILE;
+        all.map(|i| {
+            let at = [i % TILE, i / TILE % TILE, i / (TILE * TILE)];
+            (hash(at.map(|c| c as f32)) * 255.99) as u8
+        })
+        .collect()
+    })
+}
+
 fn noise(p: [f32; 3]) -> f32 {
+    let corners = lattice();
     let i = p.map(f32::floor);
     let u = [0, 1, 2].map(|k| {
         let f = p[k] - i[k];
         f * f * (3.0 - 2.0 * f)
     });
-    let at = |x: f32, y: f32, z: f32| hash([i[0] + x, i[1] + y, i[2] + z]);
+    let turn = |c: f32| c.rem_euclid(TILE as f32) as usize % TILE;
+    let at = |x: f32, y: f32, z: f32| {
+        let (x, y, z) = (turn(i[0] + x), turn(i[1] + y), turn(i[2] + z));
+        f32::from(corners[x + TILE * (y + TILE * z)]) / 255.0
+    };
     let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
     let a = mix(at(0.0, 0.0, 0.0), at(1.0, 0.0, 0.0), u[0]);
     let b = mix(at(0.0, 1.0, 0.0), at(1.0, 1.0, 0.0), u[0]);

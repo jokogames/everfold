@@ -4,17 +4,20 @@
 //! cloud the sky shows from afar, by the light its kind truly has: red where hot stars light
 //! hydrogen, blue where dust sends a star's light back, brown and dark where nothing shines yet.
 
-use bevy::asset::embedded_asset;
+use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::NoFrustumCulling;
+use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{
+    AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat,
+};
 use bevy::shader::ShaderRef;
-use mmo_protocol::gas::{BILLOW, Banks, GLOBULES, REACH, banks};
+use mmo_protocol::gas::{BILLOW, Banks, GLOBULES, REACH, TILE, banks, lattice};
 use mmo_protocol::nav::Frame;
 use mmo_protocol::nebulae::Glow;
 
-use crate::MainCamera;
 use crate::graphics::Graphics;
+use crate::sky::MainCamera;
 use crate::space::Cosmos;
 use crate::system::Frames;
 use crate::{InGame, Screen};
@@ -51,6 +54,9 @@ struct GasUniform {
 struct GasMaterial {
     #[uniform(0)]
     gas: GasUniform,
+    #[texture(1, dimension = "3d")]
+    #[sampler(2)]
+    corners: Handle<Image>,
 }
 
 impl Material for GasMaterial {
@@ -121,6 +127,29 @@ fn uniform(banks: &Banks, star: Vec3) -> GasUniform {
     }
 }
 
+/// The corners of the gas's noise, as a texture that goes on without end.
+fn corners() -> Image {
+    let side = TILE as u32;
+    let mut image = Image::new(
+        Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: side,
+        },
+        TextureDimension::D3,
+        lattice().to_vec(),
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
 /// Hangs the gas on the place where ships arrive, while the system shown is a nebula's.
 fn settle(
     mut commands: Commands,
@@ -128,6 +157,7 @@ fn settle(
     frames: Res<Frames>,
     drawn: Query<(Entity, &Gas)>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<GasMaterial>>,
 ) {
     let system = cosmos.shown;
@@ -167,6 +197,7 @@ fn settle(
         Mesh3d(meshes.add(sphere)),
         MeshMaterial3d(materials.add(GasMaterial {
             gas: uniform(&banks, star),
+            corners: images.add(corners()),
         })),
         Transform::default(),
         Visibility::default(),
@@ -246,6 +277,7 @@ mod tests {
         ] {
             assert!(shader.contains(said), "{said}");
         }
+        assert!(shader.contains(&format!("+ 0.5) / {TILE}.0")));
         assert!(shader.contains(&format!("array<vec4<f32>, {GLOBULES}>")));
     }
 }

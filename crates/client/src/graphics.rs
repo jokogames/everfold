@@ -446,7 +446,7 @@ impl Graphics {
 
     /// How many steps the gas of a nebula is followed in, and whether its finest wisps are drawn.
     pub fn gas_steps(&self) -> (u32, bool) {
-        let steps = self.pick(Param::SkyDetail, &[14, 24, 40, 72]);
+        let steps = self.pick(Param::SkyDetail, &[18, 32, 56, 96]);
         (steps, steps > 24)
     }
 
