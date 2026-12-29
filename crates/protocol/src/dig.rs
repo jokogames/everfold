@@ -1255,8 +1255,18 @@ mod tests {
                             .map(|v| (f64::from(v) - 4.5) / 4.5 * geode.wide * 1.2);
                         let at = orbit::add(geode.at, off);
                         let far = orbit::length(off);
+                        // (A pocket of gas may be right beside.)
+                        let gas = dug
+                            .rock
+                            .pockets_near(at, 0.3)
+                            .iter()
+                            .any(|(middle, _, wide)| {
+                                orbit::length(orbit::sub(*middle, at)) < wide + 0.3
+                            });
                         let solid = dug.density_at(at) > 0.0;
-                        if !solid {
+                        if gas {
+                            continue;
+                        } else if !solid {
                             hollow += 1;
                             assert!(far < geode.wide * 1.2 + 0.2, "{far} {}", geode.wide);
                             assert_eq!(dug.rock.plot_under(at), plot);
