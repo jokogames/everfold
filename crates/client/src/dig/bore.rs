@@ -91,6 +91,12 @@ pub fn over(cosmos: &Cosmos, frame: Frame, at: Vec3, now: f64, within: f64) -> O
 /// no more over the second.
 const CARRIED: (f64, f64) = (600.0, 1_000.0);
 
+/// So low over an asteroid or a comet that ships go round with it: one left there by its pilot
+/// would see the ground come at it.
+pub fn carried(cosmos: &Cosmos, frame: Frame, at: Vec3, now: f64) -> bool {
+    over(cosmos, frame, at, now, CARRIED.1 * 2.0).is_some_and(|o| o.high() < CARRIED.1)
+}
+
 /// The ship moved with the ground since `before`; the speed it keeps to there.
 pub fn carry(
     cosmos: &Cosmos,

@@ -1546,6 +1546,7 @@ impl Help {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mode {
     Foot,
+    Suit,
     Flight,
     Build,
     Ghost,
@@ -1572,6 +1573,23 @@ fn thumbs_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (
                 vec![tap],
                 t("Anything: head there, infos", "Une chose : y aller, infos"),
+            ),
+        ],
+        Mode::Suit => vec![
+            (
+                vec![left],
+                t(
+                    "Float; to the rim, faster",
+                    "Flotter ; jusqu'au bord, plus vite",
+                ),
+            ),
+            (
+                vec![right],
+                t("Turn, every way", "Se tourner, en tous sens"),
+            ),
+            (
+                vec![t("Ship", "Vaisseau")],
+                t("Back to it, get aboard", "Y revenir, monter à bord"),
             ),
         ],
         Mode::Flight => vec![
@@ -1682,6 +1700,22 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (vec!["O"], t("Settings", "Paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),
         ],
+        Mode::Suit => vec![
+            (moves, t("Float", "Flotter")),
+            (vec![space, "C"], t("Up, down", "Monter, descendre")),
+            (vec![shift], t("Faster", "Plus vite")),
+            (
+                vec!["E"],
+                t("Back to the ship, aboard", "Revenir au vaisseau, y monter"),
+            ),
+            (vec!["X"], t("Stop the way back", "Arrêter le retour")),
+            (
+                vec![t("Wheel", "Molette")],
+                t("View nearer, farther", "Rapprocher, éloigner la vue"),
+            ),
+            (vec!["O"], t("Settings", "Paramètres")),
+            (vec![t("Esc", "Échap")], "Menu"),
+        ],
         Mode::Flight => vec![
             (moves, t("Thrust", "Poussée")),
             (vec![space, "C"], t("Up, down", "Monter, descendre")),
@@ -1718,7 +1752,7 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 vec![t("Wheel", "Molette")],
                 t("View nearer, farther", "Rapprocher, éloigner la vue"),
             ),
-            (vec!["F"], t("Leave the controls", "Quitter les commandes")),
+            (vec!["F"], t("Get out of the ship", "Sortir du vaisseau")),
             (vec!["M"], t("Music, sound", "Musique, son")),
             (vec!["O"], t("Settings", "Paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),
@@ -1766,6 +1800,13 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec!["I"], t("All the materials", "Toutes les matières")),
             (
+                vec!["R"],
+                t(
+                    "Smaller or larger voxels",
+                    "Voxels plus petits ou plus gros",
+                ),
+            ),
+            (
                 vec![t("Middle click", "Clic milieu")],
                 t("Take the material aimed at", "Prendre la matière visée"),
             ),
@@ -1797,7 +1838,7 @@ fn help_card(
     session: Res<Session>,
     helm: Option<Res<Helm>>,
     compas: Option<Res<crate::compas::Compas>>,
-    ghost: Res<Ghost>,
+    (ghost, suit): (Res<Ghost>, Res<crate::suit::Suit>),
     mut help: ResMut<Help>,
     travel: Res<crate::travel::Autopilot>,
     mut panels: Query<(Entity, &mut Visibility, Has<Children>), With<HelpPanel>>,
@@ -1810,6 +1851,8 @@ fn help_card(
         Mode::Ghost
     } else if helm.is_some_and(|h| h.ship.is_some()) {
         Mode::Flight
+    } else if suit.on {
+        Mode::Suit
     } else if compas.is_some_and(|c| c.active) {
         Mode::Build
     } else {
@@ -1849,6 +1892,7 @@ fn help_card(
                 kicker(
                     match mode {
                         Mode::Foot => t("ON FOOT", "À PIED"),
+                        Mode::Suit => t("IN YOUR SUIT", "EN COMBINAISON"),
                         Mode::Flight => t("AT THE CONTROLS", "AUX COMMANDES"),
                         Mode::Build => t("BUILDING", "CONSTRUCTION"),
                         Mode::Ghost => t("SPECTATOR", "SPECTATEUR"),
@@ -1922,7 +1966,7 @@ fn spawn_marker(mut commands: Commands, icons: Res<Icons>) {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn marker(
     journal: Option<Res<Journal>>,
-    (session, ghost): (Res<Session>, Res<Ghost>),
+    (session, ghost, suit): (Res<Session>, Res<Ghost>, Res<crate::suit::Suit>),
     (deck, talk): (Res<crate::station::Deck>, Res<crate::givers::Talk>),
     icons: Res<Icons>,
     toasts: Res<Toasts>,
@@ -1957,6 +2001,10 @@ fn marker(
         });
     let target = match followed {
         _ if ghost.on || talk.open => None,
+        _ if suit.on || suit.goal.is_some() => suit
+            .goal
+            .and_then(|ship| ships.get(ship).ok())
+            .map(|(_, at)| (at.translation(), t("My ship", "Mon vaisseau"))),
         None if thread.is_some() && talk.near.is_some() => None,
         None if thread.is_some() => thread.map(|at| (at, t("Main thread", "Trame principale"))),
         Some(_) if on_foot => ships
@@ -2031,8 +2079,10 @@ fn marker(
     }
     turn.rotation = Rot2::radians(angle);
     let straight = eye.translation().distance(world);
-    let along = trail.left.filter(|_| on_foot && followed.is_some());
-    let far = along.unwrap_or(straight);
+    let walks = on_foot && followed.is_some() && suit.goal.is_none();
+    // (Afloat, to the hull, as the panel below says.)
+    let hull = suit.away.filter(|_| suit.on);
+    let far = trail.left.filter(|_| walks).or(hull).unwrap_or(straight);
     set_text_in(&mut texts.p0(), name);
     set_text_in(&mut texts.p1(), &distance_text(f64::from(far)));
 }

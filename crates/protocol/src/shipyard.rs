@@ -87,8 +87,12 @@ pub const LOST: f32 = 100.0;
 /// its middle is not lost for being past the last of them.
 pub const LOST_IN_TOWN: f32 = 400.0;
 
-/// Whether someone on foot there is lost, far from a ship of theirs left at `ship`.
-pub fn lost(frame: Frame, at: [f32; 3], ship: &crate::ShipPlace) -> bool {
+/// Whether someone on foot there is lost, far from a ship of theirs left at `ship`. Who floats in
+/// their suit (`adrift`) flies back to it from any distance, unless it is gone somewhere else.
+pub fn lost(frame: Frame, at: [f32; 3], adrift: bool, ship: &crate::ShipPlace) -> bool {
+    if adrift {
+        return frame != ship.frame;
+    }
     let waits = ship.frame == Frame::Station && rules::in_hangar(ship.position);
     if frame == Frame::Station && waits {
         return false;

@@ -690,6 +690,7 @@ fn ambient(
 fn sunlight(
     graphics: Res<Graphics>,
     helm: Option<Res<Helm>>,
+    suit: Res<crate::suit::Suit>,
     feet: Query<&Footing, With<Player>>,
     mut suns: Query<&mut DirectionalLight>,
 ) {
@@ -698,6 +699,7 @@ fn sunlight(
         &[3_500.0, 6_000.0, 9_000.0, 13_000.0, 18_000.0],
     );
     let aboard = helm.is_none_or(|h| h.ship.is_none())
+        && !suit.on
         && feet
             .single()
             .is_ok_and(|f| f.frame == mmo_protocol::nav::Frame::Station);

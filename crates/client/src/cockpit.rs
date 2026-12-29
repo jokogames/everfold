@@ -556,9 +556,10 @@ fn prompt(
     players: Query<(&Transform, &Footing), With<Player>>,
     ships: Query<(&Ship, &Transform), Without<Player>>,
     flown: Query<&Ship, With<Helmed>>,
-    (context, lift): (
+    (context, lift, suit): (
         Res<crate::context::Context>,
         Res<crate::station::lift::Lift>,
+        Res<crate::suit::Suit>,
     ),
     mut panels: Query<&mut Visibility, (With<PromptPanel>, Without<PromptKey>)>,
     mut caps: Query<(&mut Visibility, &mut Node), With<PromptKey>>,
@@ -595,7 +596,11 @@ fn prompt(
             usable = true;
             line = t("Lift: the whole station", "Ascenseur : toute la station").into();
         }
+    } else if suit.offer != crate::suit::Offer::Nothing && !activator.0 {
+        usable = true;
+        line = suit.offer.line();
     } else if helm.ship.is_none()
+        && !suit.on
         && !building
         && !activator.0
         && let Ok((body, footing)) = players.single()

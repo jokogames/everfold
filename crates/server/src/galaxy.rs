@@ -15,6 +15,7 @@ use mmo_protocol::procgen::galaxy_info;
 use mmo_protocol::rules::{self, distance};
 use mmo_protocol::shipyard::{self, Design};
 use mmo_protocol::sights::SIGHTS;
+use mmo_protocol::small::{self, Divided};
 use mmo_protocol::sol::sol;
 use mmo_protocol::{
     GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Mode, Place, ServerMessage, Ship, ShipPlace,
@@ -24,12 +25,16 @@ use mmo_protocol::{city, deck, laser};
 use serde::{Deserialize, Serialize};
 
 use crate::files;
+use crate::properties::Properties;
 
+mod carving;
 mod lives;
 mod mining;
 mod platform;
 mod tractor;
 mod trade;
+
+pub use carving::Carving;
 
 /// The save file's format. A file of another format is set aside, not read: the galaxy starts
 /// over (v0.4.0 left the probe behind for people aboard Everlasting Encounter).
@@ -43,15 +48,13 @@ const MAX_QUESTS: usize = 256;
 const FIRST_BOOKMARK: &str = "Proxima b";
 
 /// How far from the station's origin a voxel may be changed (in its voxels: 2 km), how many
-/// paints there are at most, and how many changed voxels are kept.
+/// paints there are at most.
 const MAX_EDIT_REACH: i32 = 8_000;
 const MAX_PAINT: u8 = logic::LAST;
-const MAX_EDITS: usize = 1_000_000;
 
-/// Ships in the galaxy at most, ships a player may have started, and voxels a ship may have.
+/// Ships in the galaxy at most, and ships a player may have started.
 const MAX_SHIPS: usize = 1_000;
 const MAX_SHIPS_EACH: usize = 16;
-const MAX_SHIP_VOXELS: usize = 1_000_000;
 /// Bases one may have, and how far from where they stand they may start one, metres.
 const MAX_BASES_EACH: usize = 10;
 const FOUND_REACH: f32 = 700.0;
@@ -65,7 +68,7 @@ fn any_design(id: u64) -> Design {
 }
 
 /// A ship as it is kept.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Clone, Debug)]
 struct ShipRecord {
     name: String,
     owner: String,
@@ -83,9 +86,20 @@ struct ShipRecord {
     base: bool,
     /// Grown of the seed: a base, and not among those one may have.
     tree: bool,
+    /// Its divided cells: `voxels` has [`small::SPLIT`] there.
+    small: Divided,
 }
 
 impl ShipRecord {
+    /// How far from its core its hull may be, any way, metres.
+    fn hull(&self) -> f32 {
+        if self.starter {
+            return 11.0;
+        }
+        let reach = |at: &[i32; 3]| at.iter().map(|v| (v * v) as f32).sum::<f32>().sqrt();
+        self.voxels.keys().map(reach).fold(0.0, f32::max) * 0.25 + 1.0
+    }
+
     /// How far round its place it stands, metres.
     fn room(&self) -> f32 {
         if self.starter {
@@ -112,6 +126,8 @@ struct Presence {
     since: f64,
     /// Extra room for the next move: just stepped off a ship.
     leeway: f32,
+    /// They may float in their suit: they stepped off a ship, and have stood on nothing since.
+    afloat: bool,
     bot: bool,
     /// They look on, out of their body: nobody sees them, nor does any sensor.
     ghost: bool,
@@ -211,6 +227,9 @@ struct Saved {
     /// The station's changed voxels.
     #[serde(default)]
     station_edits: Vec<VoxelEdit>,
+    /// Its divided cells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    station_small: small::Packed,
     /// The plan Special's platform was built from: only what was changed of it is kept.
     #[serde(default)]
     platform: u32,
@@ -261,6 +280,9 @@ struct SavedShip {
     base: bool,
     #[serde(default)]
     tree: bool,
+    /// Its divided cells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    small: small::Packed,
     #[serde(default)]
     links: Vec<([i32; 3], [i32; 3])>,
     #[serde(default)]
@@ -274,6 +296,9 @@ pub struct Galaxy {
     players: BTreeMap<String, PlayerRecord>,
     /// The station's changed voxels: what each is now, by where it is.
     station_edits: BTreeMap<[i32; 3], u8>,
+    /// Its divided cells: `station_edits` has [`small::SPLIT`] there.
+    station_small: Divided,
+    pub(crate) properties: Properties,
     /// Who is aboard now, by connection.
     present: BTreeMap<u64, Presence>,
     next_presence: u64,
@@ -305,7 +330,7 @@ pub struct Galaxy {
     /// When the traders of the station next look at the auctions.
     trading: f64,
     /// What those kept for trying the game changed of the station: what was there before.
-    borrowed: HashMap<String, BTreeMap<[i32; 3], Option<u8>>>,
+    borrowed: HashMap<String, BTreeMap<[i32; 3], carving::Was>>,
     /// What there is to tell a player alone.
     told: HashMap<String, Vec<ServerMessage>>,
     dirty: bool,
@@ -328,6 +353,7 @@ fn now() -> f64 {
 impl Galaxy {
     pub fn load_or_create(data: &Path, id: &str, seed: u64) -> Result<Self> {
         let path = data.join(format!("{id}.json"));
+        let properties = Properties::load_or_create(data)?;
         if let Some(text) = files::read(&path)? {
             match serde_json::from_str::<Saved>(&text) {
                 Ok(mut saved) if saved.format == FORMAT => {
@@ -344,6 +370,7 @@ impl Galaxy {
                             aside.display()
                         );
                         saved.station_edits.clear();
+                        saved.station_small.clear();
                         for record in saved.players.values_mut() {
                             record.place = None;
                         }
@@ -400,6 +427,8 @@ impl Galaxy {
                             .into_iter()
                             .map(|e| (e.at, e.voxel))
                             .collect(),
+                        station_small: Divided::new(&saved.station_small),
+                        properties,
                         present: BTreeMap::new(),
                         next_presence: 1,
                         ships: saved
@@ -422,6 +451,7 @@ impl Galaxy {
                                     hold: ship.hold as f32,
                                     base: ship.base,
                                     tree: ship.tree,
+                                    small: Divided::new(&ship.small),
                                 };
                                 (id, record)
                             })
@@ -448,6 +478,7 @@ impl Galaxy {
                         told: HashMap::new(),
                         dirty: replanned || renamed || forgotten,
                     };
+                    galaxy.agree();
                     galaxy.ready_platform(built);
                     return Ok(galaxy);
                 }
@@ -468,6 +499,8 @@ impl Galaxy {
             epoch: now(),
             players: BTreeMap::new(),
             station_edits: BTreeMap::new(),
+            station_small: Divided::default(),
+            properties,
             present: BTreeMap::new(),
             next_presence: 1,
             ships: BTreeMap::new(),
@@ -578,8 +611,19 @@ impl Galaxy {
         let ship = starter
             .and_then(|id| self.ships.get(&id))
             .map(|s| s.place.frame);
+        // Afloat, there must be a ship of theirs to fly back to: left out there, not on a pad.
+        let left = |frame: Frame| {
+            self.ships.values().any(|s| {
+                let place = &s.place;
+                let home = frame == Frame::Station && rules::in_hangar(place.position);
+                s.owner == name && !s.base && place.frame == frame && !home
+            })
+        };
+        let afloat = self.players[name].place.filter(|p| p.drift.is_some());
+        let may_float = afloat.is_some_and(|p| left(p.frame));
         if let Some(record) = self.players.get_mut(name) {
             record.place = record.place.filter(|p| match p.frame {
+                _ if p.drift.is_some() => may_float,
                 // Never inside a wall.
                 Frame::Station => {
                     let [x, _, z] = p.position;
@@ -595,9 +639,9 @@ impl Galaxy {
                 self.dirty = true;
             }
         }
-        let landed = self.players[name]
-            .place
-            .is_some_and(|p| p.frame != Frame::Station);
+        let landed = self.players[name].place.is_some_and(|p| {
+            p.frame != Frame::Station || (p.drift.is_some() && ship == Some(p.frame))
+        });
         let out = starter.and_then(|id| self.unstow(id, landed || helm == Some(id)));
         let record = &self.players[name];
         let welcome = Welcome {
@@ -609,6 +653,8 @@ impl Galaxy {
             quests_done: record.quests_done.clone(),
             players: self.players.len() as u64,
             station_edits: self.edits(),
+            station_small: self.station_small.packed(),
+            grain: self.properties.grain,
             ships: self
                 .ships
                 .keys()
@@ -671,6 +717,7 @@ impl Galaxy {
                 hold: 0.0,
                 base: false,
                 tree: false,
+                small: Divided::default(),
             },
         );
         self.draw(id, any_design(id));
@@ -714,15 +761,22 @@ impl Galaxy {
         let id = self.players.get(name)?.starter?;
         let here = self.present.get(&presence)?;
         let (frame, at) = (here.frame, here.from);
+        let afloat = here.afloat && here.place.is_some_and(|p| p.drift.is_some());
         let old = self.ships.get(&id)?.place;
         if !design.is_sane()
-            || !shipyard::lost(frame, at, &old)
+            || !shipyard::lost(frame, at, afloat, &old)
             || self.pilots.contains_key(&id)
             || self.pilots.values().any(|p| p == name)
         {
             return None;
         }
         let place = match frame {
+            // Beside who floats, clear of them.
+            _ if afloat => Some(ShipPlace {
+                position: [at[0], at[1], at[2] - 16.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                frame,
+            }),
             Frame::Station => None,
             Frame::Ground { body, .. } => {
                 let (_, _, terrain) = self.nav.body(body)?;
@@ -791,6 +845,7 @@ impl Galaxy {
                 position,
                 heading,
                 frame: place.frame,
+                drift: None,
             });
             let place = here.place;
             self.players.get_mut(name)?.place = place;
@@ -883,6 +938,7 @@ impl Galaxy {
                 frame: place.map_or(Frame::Station, |p| p.frame),
                 since: self.time(),
                 leeway: 0.0,
+                afloat: place.is_some_and(|p| p.drift.is_some()),
                 bot,
                 ghost: self.mode(name) == Mode::Spectator,
             },
@@ -922,6 +978,23 @@ impl Galaxy {
         self.homes.remove(&id).map(|_| id)
     }
 
+    /// What is read as divided and is not, or the other way round, made one again.
+    fn agree(&mut self) {
+        fn agree(voxels: &mut BTreeMap<[i32; 3], u8>, small: &mut Divided) {
+            voxels.retain(|at, v| *v != small::SPLIT || small.get(*at).is_some());
+            let lost: Vec<_> = (small.cells())
+                .filter(|at| voxels.get(at) != Some(&small::SPLIT))
+                .collect();
+            for at in lost {
+                small.whole(at);
+            }
+        }
+        agree(&mut self.station_edits, &mut self.station_small);
+        for ship in self.ships.values_mut() {
+            agree(&mut ship.voxels, &mut ship.small);
+        }
+    }
+
     fn edits(&self) -> Vec<VoxelEdit> {
         self.station_edits
             .iter()
@@ -940,11 +1013,12 @@ impl Galaxy {
         }
         edit.voxel = logic::unlit(edit.voxel);
         let sane = edit.at.iter().all(|c| c.abs() <= MAX_EDIT_REACH) && edit.voxel <= MAX_PAINT;
-        let room =
-            self.station_edits.len() < MAX_EDITS || self.station_edits.contains_key(&edit.at);
+        let room = self.station_edits.len() < self.properties.station_voxels
+            || self.station_edits.contains_key(&edit.at);
         if !(sane && room) {
             return false;
         }
+        self.station_small.whole(edit.at);
         self.station_edits.insert(edit.at, edit.voxel);
         self.circuits
             .entry(None)
@@ -1108,6 +1182,7 @@ impl Galaxy {
             owner: record.owner.clone(),
             place: record.place,
             voxels,
+            small: record.small.packed(),
             pilot: self.pilots.get(&id).cloned(),
             starter: record.starter,
             design: record.design,
@@ -1156,6 +1231,7 @@ impl Galaxy {
                 hold: 0.0,
                 base: false,
                 tree: false,
+                small: Divided::default(),
             },
         );
         self.dirty = true;
@@ -1245,6 +1321,7 @@ impl Galaxy {
                 hold: 0.0,
                 base: true,
                 tree: false,
+                small: Divided::default(),
             },
         );
         self.dirty = true;
@@ -1280,11 +1357,13 @@ impl Galaxy {
             MAX_SHIP_REACH
         };
         let sane = edit.at.iter().all(|c| c.abs() <= reach) && edit.voxel <= MAX_PAINT;
-        let room = ship.voxels.len() < MAX_SHIP_VOXELS || ship.voxels.contains_key(&edit.at);
+        let room =
+            ship.voxels.len() < self.properties.ship_voxels || ship.voxels.contains_key(&edit.at);
         if !(sane && room) {
             return ShipEdit::Refused;
         }
         self.hulls.remove(&id);
+        ship.small.whole(edit.at);
         if edit.voxel == 0 {
             ship.voxels.remove(&edit.at);
         } else {
@@ -1319,8 +1398,12 @@ impl Galaxy {
             let free = self.pilots.get(&id).is_none_or(|p| p == name);
             let reachable = self.ships.get(&id).is_some_and(|s| {
                 let near = self.present.get(&presence).is_some_and(|p| {
-                    (s.place.frame == p.frame
-                        && distance(p.from, s.place.position) <= rules::BOARD_REACH)
+                    // (Afloat, by its hull; with some room for the way between two reports.)
+                    let reach = match p.place.and_then(|p| p.drift) {
+                        Some(_) if p.afloat => s.hull() + rules::SUIT_BOARD + 6.0,
+                        _ => rules::BOARD_REACH,
+                    };
+                    (s.place.frame == p.frame && distance(p.from, s.place.position) <= reach)
                         || self.pilots.get(&id).is_some_and(|p| p == name)
                 });
                 near && !s.base && (!s.starter || s.owner == name) && self.seen(id)
@@ -1351,6 +1434,7 @@ impl Galaxy {
                 here.frame = at.frame;
                 here.since = now;
                 here.leeway = MAX_SHIP_REACH as f32 * 0.25 + 4.0;
+                here.afloat = !matches!(at.frame, Frame::Ground { .. });
             }
             changed.push((id, None));
         }
@@ -1373,8 +1457,8 @@ impl Galaxy {
         changed
     }
 
-    /// Whether a player may leave the controls they hold: only by the station or landed (out in
-    /// space there is nowhere to step off to).
+    /// Whether a player may leave the controls they hold: anywhere, floating in their suit where
+    /// there is nothing to stand on, but not in ultra-boost.
     pub fn may_leave_controls(&self, name: &str) -> bool {
         self.pilots
             .iter()
@@ -1384,11 +1468,8 @@ impl Galaxy {
                     .flights
                     .get(id)
                     .is_some_and(|f| self.time() < f.arrives);
-                self.ships.get(id).is_none_or(|s| match s.place.frame {
-                    Frame::Station => true,
-                    Frame::Ground { .. } => !flying,
-                    frame => frame.has_deck() && !flying,
-                })
+                let place = self.ships.get(id).map(|s| s.place.frame);
+                place.is_none_or(|frame| frame == Frame::Station || !flying)
             })
     }
 
@@ -1800,26 +1881,37 @@ impl Galaxy {
     }
 
     /// Where a player stands now, on the connection `presence`. Nonsense (not a number, or far off
-    /// the station) is ignored, and so is a step farther than one runs. Whether it was taken.
+    /// the station) is ignored, and so is a step farther than one runs, or flies in a suit. Whether
+    /// it was taken.
     pub fn moved(&mut self, presence: u64, name: &str, place: Place) -> bool {
-        let sane = place
-            .position
-            .iter()
-            .chain(std::iter::once(&place.heading))
-            .all(|v| v.is_finite() && v.abs() < rules::STATION_REACH);
+        let floats = place.drift.is_some();
+        let stands = place.frame.has_deck() || matches!(place.frame, Frame::Ground { .. });
         let now = self.time();
+        // From a deck, one flies up to one's ship, left outside it.
+        let outside = floats
+            && place.frame.has_deck()
+            && self.ships.values().any(|s| {
+                let at = &s.place;
+                let home = at.frame == Frame::Station && rules::in_hangar(at.position);
+                s.owner == name && !s.base && at.frame == place.frame && !home
+            });
         let Some(here) = self.present.get_mut(&presence) else {
             return false;
         };
         let d = distance(here.from, place.position);
         let dt = (now - here.since) as f32;
-        let fast = !rules::within_speed(
-            d,
-            dt,
-            rules::MAX_WALK_SPEED,
-            rules::WALK_SLACK + here.leeway,
-        );
-        if !sane || fast || here.name != name || here.frame != place.frame {
+        // (Who has just set foot on a deck flew until then.)
+        let (speed, slack) = match floats || here.afloat {
+            true => (rules::SUIT_FAST, rules::SHIP_SLACK),
+            false => (rules::MAX_WALK_SPEED, rules::WALK_SLACK),
+        };
+        let fast = !rules::within_speed(d, dt, speed, slack + here.leeway);
+        let held = if floats {
+            here.afloat || outside
+        } else {
+            stands
+        };
+        if !place.is_sane() || !held || fast || here.name != name || here.frame != place.frame {
             return false;
         }
         let Some(record) = self.players.get_mut(name) else {
@@ -1831,6 +1923,7 @@ impl Galaxy {
         here.from = place.position;
         here.since = now;
         here.leeway = 0.0;
+        here.afloat = floats;
         true
     }
 
@@ -1850,6 +1943,7 @@ impl Galaxy {
             position: to.exit()?,
             heading: std::f32::consts::PI,
             frame: Frame::Station,
+            drift: None,
         };
         here.place = Some(place);
         here.from = place.position;
@@ -1868,6 +1962,7 @@ impl Galaxy {
     pub fn save(&mut self) -> Result<()> {
         // (Those kept for trying the game are not: they are made anew.)
         let lasts = |owner: &str| tester(owner).is_none();
+        let lasting = self.lasting_edits();
         let saved = Saved {
             format: FORMAT,
             id: self.info.id.clone(),
@@ -1881,7 +1976,8 @@ impl Galaxy {
                 .filter(|(name, _)| lasts(name))
                 .map(|(name, record)| (name.clone(), record.clone()))
                 .collect(),
-            station_edits: self.lasting_edits(),
+            station_edits: lasting.0,
+            station_small: lasting.1,
             lots: self
                 .lots
                 .iter()
@@ -1917,6 +2013,7 @@ impl Galaxy {
                         hold: ship.hold as u32,
                         base: ship.base,
                         tree: ship.tree,
+                        small: ship.small.packed(),
                         links,
                         latched: self
                             .circuits
@@ -1968,6 +2065,7 @@ fn deep_in_the_station() -> Place {
             position: [far[0], 0.0, far[1]],
             heading: 0.0,
             frame: Frame::Station,
+            drift: None,
         }
     })
 }
@@ -2016,6 +2114,7 @@ mod tests {
             position: [5.0, 0.0, -78.0],
             heading: 1.5,
             frame: Frame::Station,
+            drift: None,
         };
         assert!(galaxy.moved(pa, "Alpha", place));
         // Farther than one runs in no time.
@@ -2026,6 +2125,7 @@ mod tests {
                 position: [5.0, 0.0, -10.0],
                 heading: 0.0,
                 frame: Frame::Station,
+                drift: None,
             },
         ));
         assert!(!galaxy.moved(
@@ -2035,6 +2135,7 @@ mod tests {
                 position: [f32::NAN, 0.0, 0.0],
                 heading: 0.0,
                 frame: Frame::Station,
+                drift: None,
             },
         ));
         galaxy.quest_done("Alpha", "given-reach-ship");
@@ -2065,6 +2166,7 @@ mod tests {
             position: [5.5, 0.0, -78.0],
             heading: 0.5,
             frame: Frame::Station,
+            drift: None,
         };
         assert!(galaxy.moved(a, "Alpha", place));
         galaxy.arrive("Beta", false);
@@ -2099,7 +2201,13 @@ mod tests {
         .unwrap();
         let galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
         assert_eq!(galaxy.player_count(), 0);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // (Beside it, only the server's properties.)
+        let kept: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != crate::properties::FILE)
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -2272,6 +2380,7 @@ mod tests {
                 position: [10.0, 1.0, -150.0],
                 heading: 0.0,
                 frame: Frame::Station,
+                drift: None,
             }
         ));
         assert_eq!(
@@ -2439,7 +2548,10 @@ mod tests {
             let made = galaxy.ship(ship.id).unwrap().place;
             let here = &galaxy.present[&alpha];
             assert_eq!(here.frame, made.frame);
-            assert!(!shipyard::lost(here.frame, here.from, &made), "{from:?}");
+            assert!(
+                !shipyard::lost(here.frame, here.from, false, &made),
+                "{from:?}"
+            );
             // Asked again, it stays where it waits.
             assert_eq!(galaxy.rebuild(alpha, "Alpha", design), None);
         }
@@ -2585,7 +2697,7 @@ mod tests {
         let mut on = stopped;
         on.position[2] += 5.0;
         assert!(galaxy.ship_moved("Alpha", ship.id, on));
-        assert!(!galaxy.may_leave_controls("Alpha"));
+        assert!(galaxy.may_leave_controls("Alpha"));
         // At speed again, on to the portal.
         galaxy.flights.get_mut(&ship.id).unwrap().speed = rules::CRUISE_SPEED;
         galaxy.warp("Alpha", ship.id, gate).unwrap();
@@ -2601,8 +2713,7 @@ mod tests {
         let now = galaxy.time();
         galaxy.flights.get_mut(&ship.id).unwrap().since = now - 10.0;
         assert!(galaxy.ship_moved("Alpha", ship.id, there));
-        // No stepping off out here; then through.
-        assert!(!galaxy.may_leave_controls("Alpha"));
+        // Then through.
         let out = galaxy.jump("Alpha", ship.id).unwrap();
         let twin = nav::portal_beacon(&galaxy.nav.beacons, 1);
         assert_eq!(out.frame, Frame::Beacon(twin));
@@ -2720,6 +2831,78 @@ mod tests {
     }
 
     #[test]
+    fn one_floats_out_of_a_ship_in_space_and_back() {
+        let dir = temp("suit-test");
+        let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
+        let ship = galaxy.arrive("Alpha", false).1.unwrap();
+        let (alpha, _) = galaxy.come_aboard("Alpha", false);
+        let afloat = |position: [f32; 3], frame| Place {
+            position,
+            heading: 0.0,
+            frame,
+            drift: Some([0.0, 0.0, 0.0, 1.0]),
+        };
+        // Nobody floats off from where they walk.
+        assert!(!galaxy.moved(alpha, "Alpha", afloat([6.0, 1.0, -78.0], Frame::Station)));
+        galaxy.present.get_mut(&alpha).unwrap().from = ship.place.position;
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        let out = Frame::Beacon(3);
+        let mut place = ship.place;
+        place.frame = out;
+        place.position = [900.0, 0.0, 0.0];
+        galaxy.ships.get_mut(&ship.id).unwrap().place = place;
+        galaxy.homes.remove(&ship.id);
+        assert!(galaxy.may_leave_controls("Alpha"));
+        galaxy.pilot(alpha, "Alpha", None);
+        // There is nothing to stand on, nor any way to lie that is none.
+        let mut on_foot = afloat([905.0, 0.0, 0.0], out);
+        on_foot.drift = None;
+        assert!(!galaxy.moved(alpha, "Alpha", on_foot));
+        let mut askew = afloat([905.0, 0.0, 0.0], out);
+        askew.drift = Some([0.0; 4]);
+        assert!(!galaxy.moved(alpha, "Alpha", askew));
+        assert!(galaxy.moved(alpha, "Alpha", afloat([905.0, 4.0, 0.0], out)));
+        // Too far at once; then as far as the suit goes in the time.
+        let far = afloat([1_105.0, 4.0, 0.0], out);
+        assert!(!galaxy.moved(alpha, "Alpha", far));
+        galaxy.epoch -= 6.0;
+        assert!(galaxy.moved(alpha, "Alpha", far));
+        // Not aboard from there, nor lost: the ship is where it was.
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        assert!(galaxy.pilots.is_empty());
+        let design = any_design(9);
+        assert!(galaxy.rebuild(alpha, "Alpha", design).is_none());
+
+        // Gone and back: floating there still, the ship where it was left.
+        galaxy.let_go(alpha, "Alpha");
+        galaxy.leave(alpha);
+        let (welcome, back, _) = galaxy.arrive("Alpha", false);
+        assert_eq!(welcome.place, Some(far));
+        assert_eq!(back.unwrap().place, place);
+        let (alpha, _) = galaxy.come_aboard("Alpha", false);
+        galaxy.epoch -= 6.0;
+        assert!(galaxy.moved(alpha, "Alpha", afloat([912.0, 0.0, 0.0], out)));
+
+        // Their ship gone elsewhere, another is made beside them, and boarded.
+        galaxy.ships.get_mut(&ship.id).unwrap().place.frame = Frame::Beacon(4);
+        assert_eq!(galaxy.rebuild(alpha, "Alpha", design), Some(ship.id));
+        let made = galaxy.ships[&ship.id].place;
+        assert_eq!((made.frame, made.position), (out, [912.0, 0.0, -16.0]));
+        assert!(galaxy.moved(alpha, "Alpha", afloat([912.0, 0.0, -4.0], out)));
+        galaxy.pilot(alpha, "Alpha", Some(ship.id));
+        assert_eq!(galaxy.pilots.len(), 1);
+
+        // Left with no ship out there, one is back in the station.
+        galaxy.pilot(alpha, "Alpha", None);
+        assert!(galaxy.moved(alpha, "Alpha", afloat([912.0, 0.0, -4.0], out)));
+        galaxy.ships.get_mut(&ship.id).unwrap().place = ship.place;
+        galaxy.let_go(alpha, "Alpha");
+        galaxy.leave(alpha);
+        assert_eq!(galaxy.arrive("Alpha", false).0.place, None);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn a_rebuilt_station_puts_everyone_back_at_its_entrance() {
         let dir = temp("plan-test");
         let mut galaxy = Galaxy::load_or_create(&dir, "test", 1).unwrap();
@@ -2729,6 +2912,7 @@ mod tests {
             position: [5.0, 0.0, -80.0],
             heading: 0.0,
             frame: Frame::Station,
+            drift: None,
         };
         assert!(galaxy.moved(alpha, "Alpha", place));
         galaxy.quest_done("Alpha", "given-reach-ship");
@@ -2850,6 +3034,7 @@ mod tests {
             position: [x, 0.5, 0.0],
             heading: 0.0,
             frame,
+            drift: None,
         };
         assert!(!galaxy.moved(me, TESTING, walked(6.0, Frame::Station)));
         assert!(galaxy.moved(me, TESTING, walked(6.0, site)));

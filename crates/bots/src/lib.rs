@@ -577,6 +577,7 @@ fn walk_on(
                 position: *feet,
                 heading,
                 frame: mmo_protocol::nav::Frame::Station,
+                drift: None,
             },
         });
     }
