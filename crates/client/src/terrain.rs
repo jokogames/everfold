@@ -701,24 +701,20 @@ fn stream_ground(
             *slot = Slot::Ready(entity.id(), 0);
         }
 
-        // Missing chunks are started, coarse ones first, then the nearest.
-        let mut missing: Vec<Node> = tree
+        // Missing chunks are started, those that are the largest in sight first: what is at one's
+        // feet does not wait for the whole horizon.
+        let mut missing: Vec<(f64, Node)> = tree
             .iter()
             .filter(|node| !ground.chunks.contains_key(node))
-            .copied()
-            .collect();
-        missing.sort_by(|a, b| {
-            a.level.cmp(&b.level).then_with(|| {
-                let far = |n: &Node| {
-                    let at = n.middle() * radius;
-                    eyes.iter()
-                        .map(|eye| eye.at.distance_squared(at))
-                        .fold(f64::INFINITY, f64::min)
-                };
-                far(a).total_cmp(&far(b))
+            .map(|node| {
+                let at = node.middle() * radius;
+                let far = eyes.iter().map(|eye| eye.at.distance(at));
+                let far = far.fold(f64::INFINITY, f64::min);
+                (far / node.width(radius), *node)
             })
-        });
-        for node in missing {
+            .collect();
+        missing.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.level.cmp(&b.1.level)));
+        for (_, node) in missing {
             if in_flight >= most_building {
                 break;
             }

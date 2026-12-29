@@ -60,9 +60,15 @@ pub struct Settled {
 
 impl Settled {
     fn holds(&self, terrain: &Terrain, dir: V3) -> bool {
+        self.near(terrain, dir, 0.0)
+    }
+
+    /// Whether it is in it, or no more than so far from it.
+    fn near(&self, terrain: &Terrain, dir: V3, more: f64) -> bool {
+        let reach = self.reach + more;
         let off = [0, 1, 2].map(|k| (dir[k] - self.dir[k]) * terrain.radius);
         self.seed == terrain.seed
-            && off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < self.reach * self.reach
+            && off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < reach * reach
     }
 }
 
@@ -249,7 +255,7 @@ impl Terrain {
         let dir = face_direction(face, across(i), across(j));
         // (Where a whole block is settled, all of it is.)
         let up = level.saturating_sub(self.deepest());
-        if up > 0 && settled.iter().any(|s| s.seed == self.seed) {
+        if up > 0 && settled.iter().any(|s| s.near(self, dir, 2.0 * BLOCK)) {
             let whole = self.column_with(&[], level - up, face, i >> up, j >> up);
             if settled.iter().any(|s| s.holds(self, whole.0)) {
                 return (dir, whole.1, whole.2);
