@@ -284,6 +284,7 @@ fn instruments(
     cosmos: Res<Cosmos>,
     helm: Option<Res<Helm>>,
     passage: Res<Passage>,
+    bore: Res<crate::dig::bore::Bore>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
     mut roots: Query<&mut Visibility, With<Cockpit>>,
     mut texts: Query<(&Says, &mut Text)>,
@@ -342,6 +343,24 @@ fn instruments(
         t("Through the portal", "Passage du portail").to_string()
     } else if helm.launching() > 0 {
         t("Leaving the hangar", "Sortie du hangar").to_string()
+    } else if bore.near {
+        if helm.mining {
+            t("Digging", "Creusement en cours").to_string()
+        } else {
+            let there = match bore.at.and_then(|(_, mineral)| mineral) {
+                Some(mineral) => mineral.name(crate::lang::french()),
+                None => t("Rock", "Roche"),
+            };
+            let how = if crate::touch::on() {
+                t("keep a thumb on Laser", "gardez le pouce sur Laser")
+            } else {
+                t(
+                    "hold the left button to dig",
+                    "maintenez le clic gauche pour creuser",
+                )
+            };
+            format!("{there}{}{how}", t(": ", " : "))
+        }
     } else if rock.is_none_or(|far| !home && far > 1_500.0) {
         String::new()
     } else if ship.hold >= rules::HOLD {

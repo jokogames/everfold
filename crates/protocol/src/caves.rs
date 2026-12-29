@@ -111,7 +111,7 @@ impl Ore {
 
 /// Whether a world has caves.
 pub fn has_caves(terrain: &Terrain) -> bool {
-    terrain.landable() && terrain.kind != PlanetKind::GasGiant
+    terrain.landable() && !terrain.small && terrain.kind != PlanetKind::GasGiant
 }
 
 /// The ores a world has, the commonest first: three of the five.

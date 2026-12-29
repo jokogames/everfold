@@ -452,6 +452,18 @@ pub fn beacons() -> Vec<Beacon> {
             all.push(beacon(m.en, m.fr, system, Anchor::Moon(i)));
         }
     }
+    const SMALL: [(&str, &str); crate::sol::SMALL] = [
+        ("Ceres", "Cérès"),
+        ("Vesta", "Vesta"),
+        ("Psyche", "Psyché"),
+        ("Eros", "Éros"),
+        ("Halley's Comet", "Comète de Halley"),
+        ("Comet Schwassmann-Wachmann", "Comète Schwassmann-Wachmann"),
+    ];
+    for (i, (en, fr)) in SMALL.iter().enumerate() {
+        let planet = crate::sol::FIRST_SMALL + i;
+        all.push(beacon(en, fr, SOL, Anchor::Planet(planet)));
+    }
     all
 }
 
@@ -963,6 +975,13 @@ impl Nav {
             }
             Anchor::Planet(i) => {
                 let planet = &system.planets[i];
+                let ground = Terrain::of(planet);
+                if ground.small {
+                    // Near enough to fly down to it.
+                    let over = (planet.radius * 0.45).min(4_000.0);
+                    let far = planet.radius + ground.max_height() + over;
+                    return lit_side(system.planet_state(i, t).position, far);
+                }
                 let k = if planet.kind == PlanetKind::GasGiant {
                     3.2
                 } else {
@@ -1280,7 +1299,8 @@ impl Nav {
             [1.0, 0.0, 0.0],
         );
         let side = orbit::scale(behind, if climbing { -1.0 } else { 1.0 });
-        let reach = 1.5 * AIR_TOP;
+        // (Round a small body it would wind like a thread on its reel.)
+        let reach = (1.5 * AIR_TOP).min(if terrain.small { low * 0.2 } else { f64::MAX });
         let path = |gone: f64| {
             let eased = if gone < ease {
                 gone * gone / (ease * (2.0 - ease))
@@ -1328,7 +1348,16 @@ impl Nav {
     /// Whether a ship may be stopped on its way at `t`: always in ultra-boost, not in the air of
     /// the world it lands on or leaves.
     pub fn may_stop(&self, warp: &Warp, t: f64) -> bool {
-        self.altitude(warp, t).is_none_or(|a| a > AIR_TOP)
+        let body = |site| match site {
+            Frame::Ground { body, .. } => self.body(body),
+            _ => None,
+        };
+        let top = match warp.way {
+            Way::Land { site } | Way::Climb { site } => body(site).map(|(_, _, t)| t.air_top()),
+            Way::Boost => None,
+        };
+        self.altitude(warp, t)
+            .is_none_or(|a| a > top.unwrap_or(AIR_TOP))
     }
 
     /// The warp as its pilot stops it at `t`; none where nothing stops, by then or while slowing
@@ -1384,6 +1413,10 @@ impl Nav {
             Way::Boost => radius * 1.04,
             _ => radius + AIR_TOP * 0.8,
         };
+        let round = |planet: &Planet| match Terrain::of(planet) {
+            ground if ground.small => planet.radius + ground.air_top(),
+            _ => room(planet.radius),
+        };
         let mut bodies = vec![([0.0; 3], system.star.extent(t) * 2.0)];
         bodies.extend((0..system.companions.len()).map(|i| {
             let star = &system.companions[i].star;
@@ -1393,7 +1426,7 @@ impl Nav {
             planets
                 .iter()
                 .zip(&system.planets)
-                .map(|(p, planet)| (*p, room(planet.radius))),
+                .map(|(p, planet)| (*p, round(planet))),
         );
         bodies.extend(
             (self.moons(index).iter().enumerate())

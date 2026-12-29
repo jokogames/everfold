@@ -208,6 +208,7 @@ impl Plugin for CapturePlugin {
                 build_house,
                 open_over,
                 dig,
+                bore,
                 capture,
             )
                 .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
@@ -322,6 +323,89 @@ fn dig(
             }
         }
         _ => {}
+    }
+}
+
+/// `bore:<seconds>`: at the controls of a ship by an asteroid or a comet, flown down to its nearest
+/// lode, dug for so long.
+#[allow(clippy::type_complexity)]
+fn bore(
+    time: Res<Time>,
+    mut wanted: ResMut<CaptureScenario>,
+    digs: Res<crate::dig::Digs>,
+    helm: Option<ResMut<crate::ship::Helm>>,
+    mut input: ResMut<crate::ship::HelmInput>,
+    session: Res<crate::Session>,
+    cosmos: Res<crate::space::Cosmos>,
+    ships: Query<(&crate::ship::Ship, &Transform, &GlobalTransform), With<crate::ship::Helmed>>,
+    placed: Query<&GlobalTransform>,
+    mut began: Local<Option<f64>>,
+    mut told: Local<f64>,
+) {
+    let Some(asked) = wanted.name.as_deref().and_then(|n| n.strip_prefix("bore:")) else {
+        return;
+    };
+    let long: f64 = asked.parse().unwrap_or(8.0);
+    let (Some(mut helm), Ok((ship, at, global))) = (helm, ships.single()) else {
+        return;
+    };
+    if wanted.step > 0 {
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let universe = session.universe_time(&time);
+    let over = crate::dig::bore::over(&cosmos, ship.frame, at.translation, universe, 1.0e6);
+    let Some(over) = over else {
+        return;
+    };
+    // The way to the lode once its ground is known, else to the body's middle.
+    let lode = digs.site().zip(digs.root()).and_then(|(site, root)| {
+        let root = placed.get(root).ok()?;
+        digs.lodes
+            .iter()
+            .filter_map(|l| {
+                let at = Vec3::from_array(site.seen_from_here(l.frame)?.0);
+                Some(root.transform_point(at) - global.translation())
+            })
+            .min_by(|a, b| a.length().total_cmp(&b.length()))
+    });
+    let parent = at.rotation * global.rotation().inverse();
+    let (way, left) = match lode {
+        Some(to) => (parent * to, to.length()),
+        None => {
+            let (origin, turn) = cosmos.nav.frame_at(ship.frame, universe);
+            let middle = cosmos.system().planet_state(over.planet, universe).position;
+            let turn = bevy::math::DQuat::from_array(turn).inverse();
+            let from = crate::space::dvec(middle) - crate::space::dvec(origin);
+            let to = (turn * from).as_vec3() - at.translation;
+            (to, over.high() as f32)
+        }
+    };
+    let up = way.any_orthonormal_vector();
+    let looking = Transform::from_translation(at.translation).looking_to(way, up);
+    helm.teleport = Some(looking);
+    let near = lode.is_some() && left < 75.0;
+    let push = if near {
+        0.0
+    } else {
+        -(left / 400.0).clamp(0.2, 1.0)
+    };
+    input.0 = Some((Vec3::new(0.0, 0.0, push), Vec3::ZERO, left > 3_000.0));
+    if now - *told > 4.0 {
+        *told = now;
+        println!(
+            "bore: {:.0} m high, {left:.0} m left, lode {}",
+            over.high(),
+            lode.is_some()
+        );
+    }
+    if near {
+        let began = *began.get_or_insert(now);
+        helm.fire = now - began > 3.0;
+        if now - began > 3.0 + long {
+            println!("bore: done");
+            wanted.step = 9;
+        }
     }
 }
 
@@ -696,6 +780,7 @@ fn after(scenario: &CaptureScenario) -> f64 {
             let long = s.split(':').nth(2).and_then(|v| v.parse::<f64>().ok());
             12.0 + long.unwrap_or(9.0)
         }
+        Some(s) if s.starts_with("bore:") => 170.0,
         Some("drone" | "platform") => 240.0,
         Some(s) if s.starts_with("views:") => 900.0,
         Some("cave" | "cave-out") => 30.0,

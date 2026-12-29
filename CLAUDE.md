@@ -472,6 +472,14 @@ meet), `tool.rs` (U: pick, hand laser), `ore.wgsl` (the veins' edges, drawn poin
 `dig:<pick|laser|look|tunnel|down>[:<seconds>]`, a named player already on that world (`where_to_dig` in
 `dig.rs` prints places).
 
+Then (protocol 28, 2026-12-29): asteroids and comets. Ceres, Vesta, Psyche, Eros, Halley's comet and
+Schwassmann-Wachmann are planets of the Sun like the others (`sol::FIRST_SMALL`, their beacons at the
+very end of `nav::beacons`); under `terrain::ROUND` a body is `small`: a lump (`Terrain::lump`), no
+air, no caves. A ship flies low over a small one (`ship::obstacles`), carried round with its ground
+(`dig/bore.rs`, `carry`: they turn in hours), and its laser digs there (`Tool::Ship`, wide, of which
+one part in nine is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
+`bore:<seconds>`, a named player already at the controls by one of them.
+
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before

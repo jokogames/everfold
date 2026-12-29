@@ -36,7 +36,7 @@ struct Body {
     ring: bool,
 }
 
-const BODIES: [Body; 12] = [
+const BODIES: [Body; 18] = [
     Body {
         name: "Mercury",
         kind: PlanetKind::Rocky,
@@ -222,7 +222,75 @@ const BODIES: [Body; 12] = [
         color: [0.86, 0.86, 0.85],
         ring: false,
     },
+    // The asteroids and the comets one lands on: from JPL's small-body database, brought back to
+    // J2000. The comets at the end.
+    Body {
+        name: "Ceres",
+        kind: PlanetKind::Rocky,
+        elements: [2.765_553, 0.079_692, 10.588, 158.7456, 153.5428, 80.2486],
+        radius: 4.697e5,
+        mass: 9.384e20,
+        day: 9.074_17,
+        color: [0.2, 0.19, 0.185],
+        ring: false,
+    },
+    Body {
+        name: "Vesta",
+        kind: PlanetKind::Rocky,
+        elements: [2.361_366, 0.090_204, 7.1439, 233.749, 255.1699, 103.7013],
+        radius: 2.6139e5,
+        mass: 2.590e20,
+        day: 5.342_13,
+        color: [0.42, 0.38, 0.33],
+        ring: false,
+    },
+    Body {
+        name: "Psyche",
+        kind: PlanetKind::Rocky,
+        elements: [2.925_72, 0.134_932, 3.0987, 358.1318, 20.0081, 149.9754],
+        radius: 1.11e5,
+        mass: 2.4e19,
+        day: 4.196,
+        color: [0.36, 0.33, 0.31],
+        ring: false,
+    },
+    Body {
+        name: "Eros",
+        kind: PlanetKind::Rocky,
+        elements: [1.458_244, 0.222_878, 10.8285, 181.4695, 123.1861, 304.268],
+        radius: 8.42e3,
+        mass: 6.687e15,
+        day: 5.27,
+        color: [0.4, 0.3, 0.21],
+        ring: false,
+    },
+    // As its passages of July 2061 and March 2134 have it: at 9.8 years after the last one here.
+    Body {
+        name: "Halley",
+        kind: PlanetKind::Ice,
+        elements: [17.416, 0.967, 162.2, 226.2, 171.2, 59.4],
+        radius: 5.5e3,
+        mass: 2.2e14,
+        day: 52.8,
+        color: [0.06, 0.055, 0.05],
+        ring: false,
+    },
+    // Its burst of gas never quite ends, out by Jupiter's path.
+    Body {
+        name: "Schwassmann-Wachmann",
+        kind: PlanetKind::Ice,
+        elements: [6.045_977, 0.044_798, 9.3648, 255.9849, 3.0536, 312.3909],
+        radius: 3.02e4,
+        mass: 5.8e16,
+        day: 1_380.0,
+        color: [0.085, 0.06, 0.045],
+        ring: false,
+    },
 ];
+
+/// The first of the asteroids and the comets among the planets of [`sol`], and how many they are.
+pub const FIRST_SMALL: usize = 12;
+pub const SMALL: usize = BODIES.len() - FIRST_SMALL;
 
 /// The true anomaly for a mean anomaly `m` (radians) on an ellipse of eccentricity `e`.
 fn true_anomaly(m: f64, e: f64) -> f64 {
@@ -314,7 +382,7 @@ mod tests {
     #[test]
     fn the_planets_are_where_they_should_be() {
         let system = sol();
-        assert_eq!(system.planets.len(), 12);
+        assert_eq!(system.planets.len(), FIRST_SMALL + SMALL);
         assert_eq!(system.planets[EARTH].name, "Earth");
         let year = orbit::period(
             &system.planets[EARTH]

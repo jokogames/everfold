@@ -45,6 +45,7 @@ impl Plugin for SystemPlugin {
                 (
                     aim_starlight,
                     place_far_stars,
+                    blow_tails,
                     fade_belts.run_if(resource_changed::<crate::relativity::Rush>),
                 )
                     .after(crate::player::follow_camera)
@@ -286,6 +287,7 @@ pub fn spawn_system(
             Transform::default(),
             Visibility::default(),
         ));
+        let whole = body.id();
         // Its ground, streamed in chunks of blocks (see terrain.rs), coloured block by block.
         body.insert((
             Turning(Body::Planet(index)),
@@ -305,6 +307,31 @@ pub fn spawn_system(
                 }),
             ),
         ));
+        if Terrain::of(planet).comet() {
+            let ion = tail_mesh(radius, [0.10, 0.26, 0.6], 95.0, [0.7, 4.0], 0.0);
+            let dust = tail_mesh(radius, [0.5, 0.4, 0.26], 60.0, [1.0, 13.0], 0.3);
+            for mesh in [ion, dust] {
+                commands.spawn((
+                    InGame,
+                    SystemThing,
+                    Tail(index),
+                    Rails::Planet(index),
+                    WorldPos(dvec(state.position)),
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: Color::WHITE,
+                        unlit: true,
+                        alpha_mode: AlphaMode::Add,
+                        cull_mode: None,
+                        ..default()
+                    })),
+                    Transform::default(),
+                    bevy::light::NotShadowCaster,
+                    bevy::camera::visibility::NoFrustumCulling,
+                ));
+            }
+        }
+        let mut body = commands.entity(whole);
         let air = atmospheres.add(planet, &mut meshes);
         body.with_children(|body| {
             for shell in air {
@@ -584,6 +611,83 @@ fn spin_portals(time: Res<Time>, mut rings: Query<&mut Transform, With<PortalRin
 }
 
 /// A planet's rings: an annulus in its equator (the mesh's xz plane), banded, more or less opaque.
+/// A comet's tail: gas or dust driven away from the star.
+#[derive(Component)]
+struct Tail(usize);
+
+/// The tails point away from the star, the way their comet goes behind them.
+fn blow_tails(
+    cosmos: Res<Cosmos>,
+    session: Res<Session>,
+    time: Res<Time>,
+    mut tails: Query<(&Tail, &mut Transform)>,
+) {
+    if tails.is_empty() {
+        return;
+    }
+    let now = session.universe_time(&time);
+    for (tail, mut at) in &mut tails {
+        if tail.0 >= cosmos.system().planets.len() {
+            continue;
+        }
+        let state = cosmos.system().planet_state(tail.0, now);
+        let away = dvec(state.position).normalize().as_vec3();
+        let behind = -dvec(state.velocity).normalize().as_vec3();
+        // Along its +z, bent toward its +x.
+        let side = (behind - away * behind.dot(away)).normalize_or(away.any_orthonormal_vector());
+        at.rotation = Quat::from_mat3(&Mat3::from_cols(side, away.cross(side), away));
+    }
+}
+
+/// Cones one in the other, each faint, thinning out to nothing: `long` and `wide` (at its start,
+/// at its end) in radii of the comet, `bend` a share of its length.
+fn tail_mesh(radius: f32, color: [f32; 3], long: f32, wide: [f32; 2], bend: f32) -> Mesh {
+    const SHELLS: usize = 9;
+    const RINGS: usize = 28;
+    const SIDES: usize = 40;
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for shell in 0..SHELLS {
+        let share = (shell as f32 + 0.6) / SHELLS as f32;
+        let first = positions.len() as u32;
+        for ring in 0..=RINGS {
+            let t = ring as f32 / RINGS as f32;
+            let r = share * (wide[0] + (wide[1] - wide[0]) * t.powf(0.8)) * radius;
+            let thin = (1.0 - t).powi(2) * (t * 9.0).min(1.0) * (1.0 - share * 0.75) * 0.085;
+            for side in 0..SIDES {
+                let a = side as f32 / SIDES as f32 * std::f32::consts::TAU;
+                positions.push([
+                    r * a.cos() + bend * long * radius * t * t,
+                    r * a.sin(),
+                    long * radius * t,
+                ]);
+                // (Streaks along it.)
+                let streak = 0.75 + 0.25 * (a * 7.0 + shell as f32 * 2.1).sin();
+                let c = color.map(|c| c * thin * streak);
+                colors.push([c[0], c[1], c[2], 1.0]);
+            }
+        }
+        for ring in 0..RINGS as u32 {
+            for side in 0..SIDES as u32 {
+                let next = (side + 1) % SIDES as u32;
+                let at = |r: u32, s: u32| first + r * SIDES as u32 + s;
+                indices.extend([at(ring, side), at(ring + 1, side), at(ring, next)]);
+                indices.extend([at(ring, next), at(ring + 1, side), at(ring + 1, next)]);
+            }
+        }
+    }
+    let normals = vec![[0.0f32, 0.0, 1.0]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
 fn ring_mesh(radius: f32, ring: &nav::Ring, seed: usize) -> Mesh {
     let steps = 256;
     let bands = 48;

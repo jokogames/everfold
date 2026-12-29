@@ -29,6 +29,7 @@ use crate::system::SystemThing;
 use crate::terrain::{Covered, Ground};
 use crate::{InGame, Screen, Session};
 
+pub mod bore;
 mod mesh;
 pub mod tool;
 
@@ -42,10 +43,11 @@ impl Plugin for DigPlugin {
         app.add_plugins((MaterialPlugin::<OreMaterial>::default(), tool::ToolPlugin))
             .init_resource::<Digs>()
             .init_resource::<DigNews>()
+            .init_resource::<bore::Bore>()
             .add_systems(OnExit(Screen::Playing), forget)
             .add_systems(
                 Update,
-                (hear, settle, shape)
+                (hear, settle, shape, bore::bore)
                     .chain()
                     .in_set(Step::Late)
                     .run_if(in_state(Screen::Playing)),
@@ -87,6 +89,8 @@ impl Ores {
 /// How near the player what is dug is drawn, metres, and dropped beyond.
 const NEAR: f64 = 130.0;
 const FAR: f64 = 170.0;
+/// The same from a ship over an asteroid or a comet.
+const NEAR_FLYING: f64 = 270.0;
 /// Pieces worked out at once.
 const AT_ONCE: usize = 6;
 /// Frames before something new takes the place of what was there: it is on the GPU by then.
@@ -212,6 +216,12 @@ impl Smooth {
 }
 
 impl Digs {
+    /// What its frame is drawn under.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn root(&self) -> Option<Entity> {
+        self.world.as_ref().map(|w| w.root)
+    }
+
     pub fn site(&self) -> Option<&Site> {
         self.world.as_ref().map(|w| &w.site)
     }
@@ -460,7 +470,10 @@ fn settle(
     digs: ResMut<Digs>,
     mut covered: ResMut<Covered>,
     connection: Option<Res<Connection>>,
-    flown: Query<&Ship, With<Helmed>>,
+    (flown, piloted): (
+        Query<&Ship, With<Helmed>>,
+        Query<(&Ship, &Transform), With<Helmed>>,
+    ),
     walkers: Query<&Footing, With<Player>>,
     cameras: Query<&GlobalTransform, With<crate::sky::MainCamera>>,
     roots: Query<&GlobalTransform>,
@@ -469,7 +482,21 @@ fn settle(
     plain: Res<Assets<StandardMaterial>>,
 ) {
     let digs = digs.into_inner();
-    let frame = ground_frame(&flown, &walkers);
+    let above = piloted
+        .single()
+        .ok()
+        .filter(|(ship, _)| ship.warp.is_none())
+        .and_then(|(ship, at)| {
+            let now = session.universe_time(&time);
+            let over = bore::over(&cosmos, ship.frame, at.translation, now, 600.0)?;
+            bore::hovering(&cosmos, &over, digs.world.as_ref().map(|w| w.site.frame))
+        });
+    let (near, beyond) = if above.is_some() {
+        (NEAR_FLYING, NEAR_FLYING + 60.0)
+    } else {
+        (NEAR, FAR)
+    };
+    let frame = ground_frame(&flown, &walkers).or(above);
     if digs.world.as_ref().map(|w| w.site.frame) != frame {
         if let Some(world) = digs.world.take() {
             commands.entity(world.root).try_despawn();
@@ -555,13 +582,14 @@ fn settle(
 
     // The strokes of the tiles about, asked for once.
     let wide = f64::from(CHUNK) * BLOCK;
-    let round = (NEAR / wide).ceil() as i64;
+    let round = (near / wide).ceil() as i64;
     let middle = world.plot_at(out);
-    if high < NEAR
+    if high < near
         && let Some(connection) = &connection
     {
-        for dx in [-round, 0, round] {
-            for dy in [-round, 0, round] {
+        // (A tile is eight plots wide: none is stepped over.)
+        for dx in (-round..=round).step_by(4) {
+            for dy in (-round..=round).step_by(4) {
                 let (Ok(x), Ok(y)) = (
                     u32::try_from(i64::from(middle.x) + dx),
                     u32::try_from(i64::from(middle.y) + dy),
@@ -580,7 +608,7 @@ fn settle(
     digs.lodes = dig::lodes_near(&world.terrain, &world.makeup, world.body, dir, 400.0);
     let mut wanted: HashSet<Plot> = digs.aimed.clone();
     for lode in &digs.lodes {
-        let Some(plot) = Plot::of(lode.frame).filter(|_| far(lode.frame) < NEAR) else {
+        let Some(plot) = Plot::of(lode.frame).filter(|_| far(lode.frame) < near) else {
             continue;
         };
         // The plots its mound may stand on.
@@ -600,13 +628,13 @@ fn settle(
     wanted.extend(
         digs.felt
             .iter()
-            .filter(|p| p.body == world.body && far(p.frame()) < NEAR),
+            .filter(|p| p.body == world.body && far(p.frame()) < near),
     );
     let (body, terrain, makeup) = (world.body, world.terrain, world.makeup);
     let kept: HashSet<Plot> = digs
         .plots
         .keys()
-        .filter(|p| wanted.contains(*p) || far(p.frame()) < FAR)
+        .filter(|p| wanted.contains(*p) || far(p.frame()) < beyond)
         .copied()
         .collect();
     digs.plots.retain(|plot, plotted| {
