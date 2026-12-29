@@ -917,6 +917,14 @@ fn spawn_hud(mut commands: Commands, icons: Res<crate::ui::Icons>) {
                         min_width: Val::Px(74.0),
                         ..default()
                     },
+                    crate::tips::Tip::new(
+                        t("Size of the voxels", "Taille des voxels"),
+                        t(
+                            "What the Compass sets or takes off, from a metre down to the finest this server allows. With Shift, larger.",
+                            "Ce que le Compas pose ou enlève, d'un mètre au plus fin que permet ce serveur. Avec Maj, plus grand.",
+                        ),
+                    )
+                    .key("R"),
                     children![
                         ui::kicker(t("SIZE", "TAILLE"), WARM),
                         (SizeWords, ui::label("", 16.0, 700, BRIGHT)),

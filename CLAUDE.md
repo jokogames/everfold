@@ -253,19 +253,16 @@ The project will be renamed (probably "Big Rip").
   as a spectator. Real players' saves are never touched by it.
 - 2026-12-27: Who only looks on goes anywhere, at once, and makes the server keep nothing: what is
   seen is worked out by their own game, the same for everyone.
-<<<<<<< HEAD
-- 2026-12-28: The smallest voxel is four times smaller (6.25 cm), and the size is easy to change while
-  building; the server's file of properties sets how small it may be, with as few limits as can be. To
-  come: whole regions, a computer of logic blocks or a galaxy, inside one voxel one places, nested
-  without limit in principle.
-=======
 - 2026-12-28: One starts with no quest at all. In the hangar, someone beside the player, with a
   sign for the main thread, gives it; people in the pleasant or interesting places of the station
   give the ones on the side. The quests of interest are for later (not shown before they are done).
 - 2026-12-28: The autopilot is the normal way to travel: always in sight, a clear key (P). The wheel
   draws the view nearer and farther, everywhere. The version is at the bottom left, discreet. Much
   is explained by tooltips.
->>>>>>> origin/main
+- 2026-12-28: The smallest voxel is four times smaller (6.25 cm), and the size is easy to change while
+  building; the server's file of properties sets how small it may be, with as few limits as can be. To
+  come: whole regions, a computer of logic blocks or a galaxy, inside one voxel one places, nested
+  without limit in principle.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
@@ -466,16 +463,6 @@ and `ghost.rs` (the spectator: a place in 64 bits in a frame of its own; nothing
 Captures: `--show market:<0 or 1>` with a trading post within reach, `views:` lines with
 `ghost:<beacon>` for `--name Observer`.
 
-<<<<<<< HEAD
-Then (protocol 25, 2026-12-28): voxels smaller than a cell. A cell of 25 cm is one voxel until someone
-works on it finely, then a tree of eighths (`mmo_protocol::small`: `Node`, `Divided`): the grid has
-`SPLIT` there, and what the server does not know of the station is `KEPT`. On the server
-`galaxy/carving.rs` (`Carve`, `Carved`), on the client `voxel/small.rs` (rays, floors, faces) and
-`brush.rs`: the size of what the Compas sets, R in build mode, from the server's finest to a metre.
-Active blocks are whole cells for now. `server.properties` in the data folder
-(`server/src/properties.rs`), found or written when the server starts: the smallest voxel (down to
-about a millimetre), how much may be built, the port, the bots; the command line goes before.
-=======
 Then (0.13.1, 2026-12-28): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before
@@ -485,6 +472,14 @@ button. `tips.rs`: put a `Tip` on anything of the interface and it explains itse
 it, finger held on it); any new block, button or gauge that is not obvious should have one, in
 French and English. Captures: `MMO_TIP=<start of a title>` points at one, `MMO_PRESS` has `IN` and
 `OUT` for the wheel.
->>>>>>> origin/main
+
+Then (protocol 25, 2026-12-28): voxels smaller than a cell. A cell of 25 cm is one voxel until someone
+works on it finely, then a tree of eighths (`mmo_protocol::small`: `Node`, `Divided`): the grid has
+`SPLIT` there, and what the server does not know of the station is `KEPT`. On the server
+`galaxy/carving.rs` (`Carve`, `Carved`), on the client `voxel/small.rs` (rays, floors, faces) and
+`brush.rs`: the size of what the Compas sets, R in build mode, from the server's finest to a metre.
+Active blocks are whole cells for now. `server.properties` in the data folder
+(`server/src/properties.rs`), found or written when the server starts: the smallest voxel (down to
+about a millimetre), how much may be built, the port, the bots; the command line goes before.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").
