@@ -220,7 +220,9 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-28: The sky aims at the photograph of the Milky Way the user gave: a model of the galaxy
   followed ray by ray (`mmo_protocol::milkyway`: golden middle, torn dust) with some fifty real
   clouds at their true places (`nebulae.rs`). `mmo-starmap sky` writes the map the game ships
-  (`crates/client/assets/sky.jpg`); far from the Sun it is worked out anew. `mmo-starmap view` sets
+  (`crates/client/assets/sky.jpg`), through the dust truly measured in each direction (the maps of
+  Schlegel, Finkbeiner and Davis, `starmap/src/dust.rs` says where from, not kept here:
+  `milkyway::glow_measured`); far from the Sun it is worked out anew from the model alone. `mmo-starmap view` sets
   it beside the photograph: compare after any change. Those clouds are systems one goes to, after
   the rare objects; round their beacon hang banks of gas (`gas.rs`, drawn by the client's `gas.wgsl`:
   one sum, written twice; its noise comes from one lattice of bytes, `gas::lattice`, a 3D texture
@@ -551,13 +553,16 @@ server's too (`Presence::afloat`); one who floats must have a ship of theirs in 
 `avatar.rs`: `Gait::Floating`, and `Suited` on a body puts the helmet and the thrusters on (`wear`).
 Captures `suit` (before the hangar) and `suit-saturn`, a picture at each step.
 
-Then (2026-12-29): the players. `people.rs` (client) knows who is there, one's friends (kept by the
+Then (protocol 35, 2026-12-29): the players. `people.rs` (client) knows who is there, one's friends (kept by the
 server, `galaxy/friends.rs`) and whom the server finds by a name (`Find`, `Known`); it is the fourth
 tab of the navigation (K). `portrait.rs` paints a face on the CPU from the body's own mesh, by name:
 `PORTRAITS=<folder> cargo test -p mmo-client portrait` writes some. `join.rs` goes to someone: a pure
 `plan` from where both are, worked out again at each step, given to the autopilot or to the walk of
-`context.rs`. `others.rs`: the plates over heads and ships, players from farther than bots, friends
-through walls. Capture `--show nav:3`.
+`context.rs`; into the hangar by `Helm::berth`, the ship flying itself along a rounded way (the autopilot
+cannot steer in there). `others.rs`: the plates over heads and ships, players from farther than bots,
+friends through walls. What `Galaxy::tell` keeps for someone goes out every second, even to one who does
+nothing. Captures `--show nav:3` (`MMO_WHO=<name>`: their card), `--scenario join:<name>`; players who only
+stand there: `cargo run -p mmo-bots --example someone -- --server <url> Ada Lin`.
 
 Then (protocol 33, 2026-12-29): the whole universe, first step, Andromeda. The rule: what is known
 comes from the catalogue, the rest is made by the most likely law, always the same, and only what
