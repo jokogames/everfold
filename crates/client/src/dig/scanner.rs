@@ -1,6 +1,6 @@
 //! What one hears through the rock: a pulse goes out from the player (C), and what it meets
 //! ([`mmo_protocol::dig::echoes`]: seams, geodes, pockets of gas) shows for a while, on the screen, where
-//! it is. All of it follows from the world's seed: nothing is asked of the server.
+//! it is, and its veins light up through the rock ([`super::veins`]). All of it follows from the world's seed: nothing is asked of the server.
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
@@ -8,6 +8,7 @@ use mmo_protocol::dig::{self, Echo};
 use mmo_protocol::nav::{conjugate, rotate};
 use mmo_protocol::orbit;
 
+use super::veins::Lit;
 use super::workshop::Tools;
 use super::{Digs, tool::Kit};
 use crate::lang::{french, t};
@@ -24,7 +25,10 @@ impl Plugin for ScannerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Scanner>()
             .add_systems(OnEnter(Screen::Playing), start)
-            .add_systems(Update, listen.run_if(in_state(Screen::Playing)))
+            .add_systems(
+                Update,
+                (listen, tell).chain().run_if(in_state(Screen::Playing)),
+            )
             .add_systems(
                 PostUpdate,
                 show.after(TransformSystems::Propagate)
@@ -35,7 +39,7 @@ impl Plugin for ScannerPlugin {
 
 /// How long the pulse takes to go as far as it does, and how long what it met is seen, seconds.
 const GOES: f64 = 0.9;
-const LASTS: f64 = 14.0;
+const LASTS: f64 = 22.0;
 /// Between two pulses.
 const RESTS: f64 = 3.0;
 /// So many things are shown at most.
@@ -52,7 +56,13 @@ pub struct Scanner {
     task: Option<Task<Vec<(Echo, Vec3)>>>,
     /// What was met, where in the site's frame, and how far when it was.
     met: Vec<(Echo, Vec3, f64)>,
+    /// Nothing big was met: the nearest lode is shown, however far.
+    beyond: bool,
 }
+
+/// What the last pulse met, in words, under the tool in hand.
+#[derive(Component)]
+pub(super) struct Heard;
 
 #[derive(Component)]
 struct Pulse;
@@ -118,7 +128,9 @@ fn start(mut commands: Commands, mut scanner: ResMut<Scanner>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn listen(
+pub(super) fn listen(
+    mut commands: Commands,
+    mut lit: ResMut<Lit>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     typing: Res<crate::typing::Typing>,
@@ -135,10 +147,21 @@ fn listen(
     if !kit.can {
         if scanner.since.is_some() {
             scanner.since = None;
+            lit.clear(&mut commands);
             scanner.met.clear();
             scanner.task = None;
         }
         return;
+    }
+    if let Some(since) = scanner.since {
+        // (The pulse goes on a little past what it hears, for all of it to be lit.)
+        let since = now - since;
+        let left = ((LASTS - since) / 2.5).clamp(0.0, 1.0);
+        let far = scanner.hears * since / GOES;
+        lit.how = Vec4::new(far as f32, scanner.hears as f32, left as f32, since as f32);
+        if left <= 0.0 {
+            scanner.since = None;
+        }
     }
     if let Some(task) = &mut scanner.task
         && let Some(met) = block_on(future::poll_once(task))
@@ -153,6 +176,23 @@ fn listen(
             .take(MOST)
             .map(|(echo, at)| (echo, at, f64::from(at.distance(from))))
             .collect();
+        scanner.beyond = scanner.met.iter().all(|(echo, ..)| *echo == Echo::Gas);
+        if scanner.beyond
+            && let Some(world) = &digs.world
+        {
+            // (Where to go, then: the nearest lode there is.)
+            let nearest = (digs.lodes.iter())
+                .filter_map(|lode| {
+                    let (at, _) = world.site.seen_from_here(lode.frame)?;
+                    Some((Echo::Vein(lode.minerals[0]), Vec3::from_array(at)))
+                })
+                .min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from)));
+            // (Shown as soon as the pulse is over.)
+            let hears = scanner.hears;
+            scanner
+                .met
+                .extend(nearest.map(|(echo, at)| (echo, at, hears)));
+        }
     }
     let rested = scanner.since.is_none_or(|since| now - since > RESTS);
     let (true, true, Some(world), Ok(at)) = (asked, rested, digs.world.as_ref(), players.single())
@@ -164,6 +204,9 @@ fn listen(
     scanner.sent += 1;
     scanner.hears = hears;
     scanner.met.clear();
+    scanner.beyond = false;
+    lit.how = Vec4::new(0.0, hears as f32, 1.0, 0.0);
+    lit.pulse(&mut commands, &digs, at.translation + Vec3::Y, hears);
     let from = world.out_of((at.translation + Vec3::Y).to_array().map(f64::from));
     let (terrain, makeup, body) = (world.terrain, world.makeup, world.body);
     let (foot, back) = (world.foot, conjugate(world.turn));
@@ -178,17 +221,90 @@ fn listen(
     }));
 }
 
-/// The name of what was met: which mineral, only with a better scanner.
-fn words(echo: Echo, level: u8) -> String {
-    let of = |what: &str, m: mmo_protocol::minerals::Mineral| match level {
-        0 => what.to_string(),
-        _ => format!("{what} · {}", m.name(french())),
-    };
+/// The name of what was met.
+fn words(echo: Echo) -> String {
+    let of =
+        |what: &str, m: mmo_protocol::minerals::Mineral| format!("{what} · {}", m.name(french()));
     match echo {
-        Echo::Vein(m) => of(t("Vein", "Filon"), m),
+        Echo::Vein(m) => of(t("Lode", "Gisement"), m),
         Echo::Geode(m) => of(t("Geode", "Géode"), m),
         Echo::Cave(m) => of(t("Crystal cave", "Grotte de cristal"), m),
         Echo::Gas => t("Gas", "Gaz").to_string(),
+    }
+}
+
+/// Which way something is from who looks along `yaw`, in words.
+fn way(to: Vec3, yaw: f32) -> &'static str {
+    let turned = Quat::from_rotation_y(-yaw) * to;
+    let flat = turned.xz().length();
+    if flat < 2.0 || turned.y < -flat * 1.6 {
+        return t("under your feet", "sous vos pieds");
+    }
+    if turned.x.abs() > turned.z.abs() {
+        if turned.x > 0.0 {
+            t("to your right", "à votre droite")
+        } else {
+            t("to your left", "à votre gauche")
+        }
+    } else if turned.z < 0.0 {
+        t("straight ahead", "droit devant")
+    } else {
+        t("behind you", "derrière vous")
+    }
+}
+
+/// The last pulse, told in a line: what is nearest, how far, which way.
+fn tell(
+    time: Res<Time>,
+    scanner: Res<Scanner>,
+    rig: Option<Res<crate::player::CameraRig>>,
+    players: Query<&Transform, With<Player>>,
+    mut heard: Query<(&mut Text, &mut Node), With<Heard>>,
+) {
+    let since = scanner.since.map(|at| time.elapsed_secs_f64() - at);
+    let told = since.filter(|s| *s > GOES && scanner.task.is_none());
+    let line = (|| {
+        told?;
+        let (rig, at) = (rig?, players.single().ok()?.translation);
+        let big = |e: &Echo| *e != Echo::Gas;
+        let count = scanner.met.iter().filter(|(e, ..)| big(e)).count();
+        let nearest = scanner.met.iter().find(|(e, ..)| big(e));
+        let Some((echo, there, _)) = nearest else {
+            return Some(
+                t(
+                    "Nothing big within 400 m: go and scan farther away",
+                    "Rien de gros à moins de 400 m : allez sonder plus loin",
+                )
+                .to_string(),
+            );
+        };
+        let to = *there - at;
+        let (what, far, way) = (words(*echo), to.length(), way(to, rig.yaw));
+        Some(if scanner.beyond {
+            let head = t(
+                "Nothing big here. Nearest",
+                "Rien de gros ici. Le plus proche",
+            );
+            format!("{head} : {what}, {far:.0} m, {way}")
+        } else if count > 1 {
+            let more = t("found, nearest", "trouvés, le plus proche");
+            format!("{count} {more} : {what}, {far:.0} m, {way}")
+        } else {
+            format!("{what}, {far:.0} m, {way}")
+        })
+    })();
+    for (mut text, mut node) in &mut heard {
+        let display = if line.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        if let Some(line) = &line {
+            ui::set_text(&mut text, line);
+        }
     }
 }
 
@@ -196,7 +312,6 @@ fn words(echo: Echo, level: u8) -> String {
 fn show(
     time: Res<Time>,
     scanner: Res<Scanner>,
-    tools: Res<Tools>,
     digs: Res<Digs>,
     roots: Query<&GlobalTransform>,
     windows: Query<&Window>,
@@ -274,7 +389,7 @@ fn show(
         let Some((echo, _, far, fades)) = place(says.0) else {
             continue;
         };
-        let words = words(echo, tools.gear.scanner);
+        let words = words(echo);
         ui::set_text(&mut text, format!("{words}  {far:.0} m"));
         paint.set_if_neq(TextColor(BRIGHT.with_alpha(fades)));
     }
@@ -288,9 +403,8 @@ fn size(far: f32) -> f32 {
 fn color(echo: Echo) -> Color {
     match echo {
         Echo::Vein(m) | Echo::Geode(m) | Echo::Cave(m) => {
-            let [r, g, b] = m.look().color;
-            let most = r.max(g).max(b).max(0.05);
-            Color::linear_rgb(r / most, g / most, b / most)
+            let [r, g, b] = super::veins::color(m);
+            Color::linear_rgb(r, g, b)
         }
         Echo::Gas => Color::srgb(0.85, 0.95, 0.3),
     }
