@@ -331,8 +331,8 @@ fn show(
         .map(|arm| format!("{} ×{}", arm.name(french()), of.has(*arm)))
         .collect();
     let lasts = match of.lasts() {
-        Some(s) => format!("{:.0} /s  ·  {s:.0} s", of.strength()),
-        None => format!("{:.0} /s", of.strength()),
+        Some(s) => format!("  ·  {} {s:.0} s", t("lasts", "tient")),
+        None => String::new(),
     };
     let own = ship.owner == session.name;
     let build = &bench.build;
@@ -358,7 +358,7 @@ fn show(
                 build.room,
             ),
             Says::Energy => format!(
-                "{} {:.0}  ·  +{:.0} /s",
+                "{} {:.0}  ·  +{:.0} /s{lasts}",
                 t("Energy", "Énergie"),
                 of.energy,
                 of.charge
@@ -366,7 +366,7 @@ fn show(
             Says::Cost => bench.cost.clone(),
             Says::Arms if arms.is_empty() => t("No weapon", "Aucune arme").to_string(),
             Says::Arms => arms.join("  ·  "),
-            Says::Power => lasts.clone(),
+            Says::Power => format!("{:.0} /s", of.strength()),
             Says::Shield => format!("{:.0}", of.shield),
             Says::Hull => format!("{:.0}", of.hull),
             Says::Advice => advice(of, build, bench.aside).to_string(),

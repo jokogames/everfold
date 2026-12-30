@@ -39,7 +39,7 @@ impl Plugin for PlacesPlugin {
             .add_systems(OnEnter(Screen::Playing), spawn_panel)
             .add_systems(
                 Update,
-                (show_panel, fill, bookmark, pick, refresh, scroll)
+                (show_panel, fill, bookmark, pick, refresh, war_card, scroll)
                     .chain()
                     .after(crate::pilot::HearsKey)
                     .run_if(in_state(Screen::Playing)),
@@ -306,6 +306,7 @@ fn spawn_panel(
         // The place picked.
         panel
             .spawn((
+                PlaceCard,
                 Node {
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(4.0),
@@ -1107,6 +1108,33 @@ fn bookmark(
         }
         if let Some(connection) = &connection {
             connection.send(ClientMessage::Bookmark { beacon: id, kept });
+        }
+    }
+}
+
+/// The card of the place picked.
+#[derive(Component)]
+struct PlaceCard;
+
+/// Among the fronts, only a front is kept picked; with none, they have the card's room.
+fn war_card(
+    cosmos: Res<Cosmos>,
+    mut panel: ResMut<NavPanel>,
+    mut cards: Query<&mut Node, With<PlaceCard>>,
+    mut before: Local<View>,
+) {
+    let came = std::mem::replace(&mut *before, panel.view) != View::War;
+    let war = panel.view == View::War;
+    if war && came {
+        let fronts = mmo_protocol::fronts::beacons(&cosmos.nav);
+        panel.person = None;
+        panel.picked = panel.picked.filter(|p| fronts.contains(&Some(*p)));
+    }
+    let shown = !war || panel.picked.is_some() || panel.person.is_some();
+    let display = if shown { Display::Flex } else { Display::None };
+    for mut node in &mut cards {
+        if node.display != display {
+            node.display = display;
         }
     }
 }

@@ -1559,6 +1559,10 @@ pub struct Help {
 }
 
 impl Help {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Opened, until it is closed.
     pub fn show(&mut self) {
         self.open = true;
@@ -1867,10 +1871,12 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec![t("Backspace", "Retour")], t("Undo", "Annuler")),
             (
-                vec!["V"],
-                t("Link two active blocks", "Relier deux blocs actifs"),
+                vec!["V", "E"],
+                t(
+                    "Link two active blocks, turn a switch",
+                    "Relier deux blocs actifs, actionner",
+                ),
             ),
-            (vec!["E"], t("Turn a switch", "Actionner un activateur")),
             (
                 vec!["K", "K"],
                 t(
@@ -1886,12 +1892,11 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 ),
             ),
             (
-                vec![t("Shift", "Maj"), "N"],
-                t("Mining drone (station)", "Drone mineur (station)"),
-            ),
-            (
-                vec!["T"],
-                t("Sentry, a war drone", "Sentinelle, drone de guerre"),
+                vec![t("Shift", "Maj"), "N", "T"],
+                t(
+                    "Mining drone, or a sentry (T)",
+                    "Drone mineur, ou sentinelle (T)",
+                ),
             ),
             (vec!["B"], t("Put the Compass away", "Ranger le Compas")),
         ],

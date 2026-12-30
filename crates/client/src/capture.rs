@@ -146,7 +146,12 @@ fn fight(
     (mut since, mut told): (Local<Option<f64>>, Local<f64>),
 ) {
     use mmo_protocol::fronts;
-    if scenario.step != 40 {
+    if scenario.step != 7
+        || !scenario
+            .name
+            .as_deref()
+            .is_some_and(|n| n.starts_with("war:"))
+    {
         return;
     }
     let now = time.elapsed_secs_f64();
@@ -2702,7 +2707,7 @@ fn scenario(
             if done {
                 println!("travel: {name} after {t:.1} s ({phase:?})");
                 *started = elapsed;
-                wanted.step = if fights { 40 } else { 4 };
+                wanted.step = if fights { 7 } else { 4 };
             } else if t > 240.0 {
                 println!("travel: {name} not reached ({phase:?})");
                 wanted.step = 9;

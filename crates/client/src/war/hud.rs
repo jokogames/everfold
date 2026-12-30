@@ -116,8 +116,8 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(16.0),
-                // (Over the version on a computer; over the thumb's circle on a phone.)
-                bottom: if touch { Val::Auto } else { Val::Px(30.0) },
+                // (Over the round buttons on a computer; over the thumb's circle on a phone.)
+                bottom: if touch { Val::Auto } else { Val::Px(142.0) },
                 top: if touch { Val::Px(60.0) } else { Val::Auto },
                 width: Val::Px(if touch { 206.0 } else { 250.0 }),
                 flex_direction: FlexDirection::Column,
@@ -355,7 +355,7 @@ fn say(texts: &mut Query<(&Says, &mut Text)>, what: Says, said: &str) {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn own(
     cosmos: Res<Cosmos>,
-    helm: Res<Helm>,
+    (helm, help): (Res<Helm>, Res<crate::hud::Help>),
     mut war: ResMut<War>,
     flown: Query<(&Ship, &VoxelBody), With<Helmed>>,
     mut panels: Query<&mut Visibility, With<Panel>>,
@@ -376,7 +376,8 @@ fn own(
     let known = war.know(ship, body).clone();
     let hurt = known.now.shield + 1.0 < known.of.shield || known.now.hull + 1.0 < known.of.hull;
     // (In peace, whole and with the weapons away, there is nothing to say.)
-    let wanted = helm.armed || hurt || front.is_some();
+    // (And the card of the keys, open, lies where it is.)
+    let wanted = (helm.armed || hurt || front.is_some()) && !help.is_open();
     seen.set_if_neq(shown(wanted));
     if !wanted {
         return;
