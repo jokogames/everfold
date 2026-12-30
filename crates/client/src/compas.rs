@@ -11,6 +11,10 @@
 //! where the place box is, turned the way the Compas looks ([`crate::ship`]); Shift+N a whole
 //! mining drone, standing there ([`mmo_protocol::drone`]). R changes how large a piece it sets
 //! ([`crate::brush`]).
+//!
+//! On a ship, X does the same on its other side at once, and G fills or empties all that is between
+//! two corners. Afloat in space, one works on one's own ship, level with it. What a ship is worth in
+//! a fight, and copies of it: `workshop.rs`.
 
 use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseScroll;
@@ -66,6 +70,7 @@ impl Plugin for CompasPlugin {
                 (
                     toggle.run_if(crate::loading::loaded),
                     resize,
+                    tools,
                     fly,
                     aim,
                     act,
@@ -99,6 +104,12 @@ pub struct Compas {
     /// How large a piece it sets, and the finest there may be here ([`crate::brush`]).
     grain: i8,
     finest: u8,
+    /// On a ship, both sides at once.
+    pub mirror: bool,
+    /// A click is a corner, and the next one does all that is between them.
+    pub volume: bool,
+    /// The first corner: of which body, and whether it is to be filled (or emptied).
+    corner: Option<(Entity, IVec3, bool)>,
     /// The changes made, to undo them: to which body, and what puts back what was there.
     undo: Vec<(Entity, Option<u64>, Vec<Change>)>,
 }
@@ -272,16 +283,24 @@ fn start(mut commands: Commands, session: Res<crate::Session>) {
         ground: None,
         begun: f64::NEG_INFINITY,
         grain: 0,
+        mirror: false,
+        volume: false,
+        corner: None,
         finest: session.welcome.grain.min(mmo_protocol::small::FINEST),
         undo: Vec::new(),
     });
 }
 
 fn look_of(rig: &CameraRig) -> Quat {
-    Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch)
+    // (Out in space, level with the ship one works on.)
+    rig.tilt * Quat::from_rotation_y(rig.yaw) * Quat::from_rotation_x(rig.pitch)
 }
 
+/// From how far one's ship is worked on, afloat, metres from its hull.
+const AFLOAT: f32 = 60.0;
+
 /// B: out of the holder, or back into it.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut compas: ResMut<Compas>,
@@ -293,20 +312,48 @@ fn toggle(
         Res<crate::suit::Suit>,
         Res<crate::dig::descent::Descent>,
     ),
+    (time, session, mut rig, mut autopilot): (
+        Res<Time>,
+        Res<crate::Session>,
+        ResMut<CameraRig>,
+        ResMut<crate::travel::Autopilot>,
+    ),
+    ships: Query<(&Ship, &Transform), Without<Player>>,
 ) {
-    // (Who only looks on has none in hand; afloat, one's hands hold the thrusters.)
+    // (Who only looks on has none in hand.)
     let away = ghost.on && compas.active;
     let asked = keys.just_pressed(KeyCode::KeyB) && !ghost.on;
-    if !away && (!asked || suit.on || helm.is_some_and(|h| h.ship.is_some())) {
+    if !away && (!asked || helm.is_some_and(|h| h.ship.is_some())) {
         return;
     }
     let Ok((player, body, footing)) = players.single() else {
         return;
     };
-    // Aboard the station, on Special's platform, or on the ground of a world.
-    if !away && !footing.frame.has_deck() && !matches!(footing.frame, Frame::Ground { .. }) {
+    // Aboard the station, on Special's platform, on the ground of a world, or afloat.
+    let stands = footing.frame.has_deck() || matches!(footing.frame, Frame::Ground { .. });
+    if !away && !stands && !suit.on {
         return;
     }
+    if suit.on && !compas.active {
+        // One's own ship near, if there is one, gives the up and the down.
+        let near = (ships.iter())
+            .filter(|(s, _)| s.frame == footing.frame && s.owner == session.name && !s.wrecked)
+            .map(|(s, at)| (at.translation.distance(body.translation) - s.extent, at))
+            .filter(|(far, _)| *far < AFLOAT)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, at)) = near else {
+            let far = t(
+                "Out here one works on one's own ship: come nearer to it",
+                "Ici on travaille sur son propre vaisseau : approchez-vous-en",
+            );
+            autopilot.notice = Some((far.into(), time.elapsed_secs_f64() + 4.0));
+            return;
+        };
+        let look = at.rotation.inverse() * suit.look;
+        let (yaw, pitch, _) = look.to_euler(EulerRot::YXZ);
+        (rig.yaw, rig.pitch, rig.tilt) = (yaw, pitch.clamp(-1.55, 1.55), at.rotation);
+    }
+    compas.corner = None;
     compas.active = !compas.active;
     if compas.active {
         // (Down a hole there is no room to look over one's own back: from before the eyes.)
@@ -315,7 +362,11 @@ fn toggle(
         } else {
             COMPAS_DOCK
         };
-        compas.at = body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * from;
+        compas.at = if suit.on {
+            body.translation + suit.look * Vec3::new(0.0, 0.4, -0.8)
+        } else {
+            body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * from
+        };
     }
     compas.target = None;
     compas.ground = None;
@@ -333,6 +384,47 @@ fn resize(keys: Res<ButtonInput<KeyCode>>, mut compas: ResMut<Compas>) {
     if compas.active && keys.just_pressed(KeyCode::KeyR) {
         let larger = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         compas.grain = brush::next(compas.grain, compas.finest, larger);
+    }
+}
+
+/// Both sides at once, and whole volumes: the keys, and what they are now, for a moment.
+pub const MIRROR: KeyCode = KeyCode::KeyX;
+pub const VOLUME: KeyCode = KeyCode::KeyG;
+
+fn tools(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut compas: ResMut<Compas>,
+    mut autopilot: ResMut<crate::travel::Autopilot>,
+) {
+    if !compas.active {
+        return;
+    }
+    let mut say = |text: &str| {
+        autopilot.notice = Some((text.to_string(), time.elapsed_secs_f64() + 3.0));
+    };
+    if keys.just_pressed(MIRROR) {
+        compas.mirror = !compas.mirror;
+        say(if compas.mirror {
+            t(
+                "Both sides of a ship at once",
+                "Les deux côtés du vaisseau à la fois",
+            )
+        } else {
+            t("One side at a time", "Un seul côté à la fois")
+        });
+    }
+    if keys.just_pressed(VOLUME) {
+        compas.volume = !compas.volume;
+        compas.corner = None;
+        say(if compas.volume {
+            t(
+                "Whole volumes: a click on each of two corners",
+                "Des volumes entiers : un clic à chacun des deux coins",
+            )
+        } else {
+            t("Piece by piece", "Pièce par pièce")
+        });
     }
 }
 
@@ -371,11 +463,12 @@ fn fly(
     if keys.any_pressed([KeyCode::KeyD, KeyCode::ArrowRight]) {
         wish += look * Vec3::X;
     }
+    let up = rig.tilt * Vec3::Y;
     if keys.pressed(KeyCode::Space) {
-        wish += Vec3::Y;
+        wish += up;
     }
     if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::KeyC]) {
-        wish -= Vec3::Y;
+        wish -= up;
     }
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let finely = if compas.grain > 0 { FINELY } else { 1.0 };
@@ -547,6 +640,22 @@ enum Ask {
     Back(Vec<Change>),
     Take(Piece),
     Fill(Piece, Voxel),
+    /// All these cells, filled where nothing is, or emptied.
+    Volume(Vec<IVec3>, Voxel),
+}
+
+/// What is to be set, turned as it is to be: away from what it is set on; but a ship's weapons all
+/// look ahead, or they would not shoot.
+fn laid(paint: Voxel, ship: bool, normal: IVec3) -> Voxel {
+    use mmo_protocol::arms::AHEAD;
+    let weapon = Kind::of(paint).is_some_and(Kind::is_weapon);
+    let way = if ship && weapon { AHEAD } else { normal.to_array() };
+    mmo_protocol::logic::turned(paint, way)
+}
+
+/// The corner of a volume a click is: the cell aimed at, or the one before its face.
+fn corner_of(aim: &Aim, fills: bool) -> IVec3 {
+    if fills { aim.cell + aim.normal } else { aim.cell }
 }
 
 /// Left click takes the voxel aimed at off, right click sets one against it, the middle button
@@ -572,6 +681,7 @@ pub fn act(
     ),
     mut was_held: Local<bool>,
 ) {
+    let mut too_large = None;
     let held = mouse.held;
     // The click that takes the mouse is only that.
     let ready = held && *was_held;
@@ -620,17 +730,46 @@ pub fn act(
         let grid = &bodies.get(aim.body).ok()?.1.grid;
         Some((aim.taken(grid, compas.grain), aim.set(compas.size(grid))))
     });
+    let of_ship = (compas.target.and_then(|aim| bodies.get(aim.body).ok()))
+        .is_some_and(|(_, _, _, s)| s.is_some_and(|s| s.base.is_none()));
     let mut change = |compas: &mut Compas, body: Entity, ship: Option<u64>, ask: Ask| {
         let Ok((_, mut target, _, of)) = bodies.get_mut(body) else {
             return;
         };
         let base = of.is_some_and(|s| s.base.is_some());
+        if of.is_some_and(|s| s.starter) {
+            let lent = t(
+                "This ship stays as it is: N makes a copy of it, in blocks to change",
+                "Ce vaisseau reste tel quel : N en fait une copie, en blocs à modifier",
+            );
+            autopilot.notice = Some((lent.into(), time.elapsed_secs_f64() + 4.0));
+            return;
+        }
         let undoing = matches!(ask, Ask::Back(_));
-        let changes = match ask {
+        let both = compas.mirror && ship.is_some() && !base && !undoing;
+        let mut changes = match ask {
             Ask::Back(changes) => changes,
             Ask::Take(piece) => piece.take(&target.grid),
             Ask::Fill(piece, paint) => piece.fill(&target.grid, paint),
+            Ask::Volume(cells, paint) => (cells.into_iter())
+                .filter(|cell| {
+                    let node = target.grid.node(*cell);
+                    paint == AIR || node.part(Small::WHOLE).all(&|v| v == AIR)
+                })
+                .map(|cell| (cell, Small::WHOLE, paint))
+                .collect(),
         };
+        if both {
+            let mut done: HashSet<(IVec3, Small)> = changes.iter().map(|c| (c.0, c.1)).collect();
+            for k in 0..changes.len() {
+                let (cell, small, voxel) = brush::mirror(changes[k]);
+                let node = target.grid.node(cell);
+                let room = voxel == AIR || node.part(small).all(&|v| v == AIR);
+                if room && done.insert((cell, small)) {
+                    changes.push((cell, small, voxel));
+                }
+            }
+        }
         let (mut back, mut refused) = (Vec::new(), false);
         for (at, small, voxel) in changes {
             if base {
@@ -739,12 +878,39 @@ pub fn act(
     let (Some(aim), Some((taken, set))) = (compas.target, aimed.take()) else {
         return;
     };
-    if buttons.just_pressed(MouseButton::Left) {
+    let paint = laid(compas.paint, of_ship, aim.normal);
+    let (takes, fills) = (
+        buttons.just_pressed(MouseButton::Left),
+        buttons.just_pressed(MouseButton::Right) && aim.normal != IVec3::ZERO,
+    );
+    // (Worlds held in blocks are set one by one.)
+    if compas.volume && (takes || fills) && !(fills && Kind::of(paint) == Some(Kind::World)) {
+        let here = corner_of(&aim, fills);
+        match compas.corner.take() {
+            // The second corner, of the same kind: all that is between.
+            Some((body, first, filled)) if body == aim.body && filled == fills => {
+                if let Some(cells) = brush::volume(first, here) {
+                    let paint = if fills { paint } else { AIR };
+                    change(&mut compas, body, aim.ship, Ask::Volume(cells, paint));
+                } else {
+                    compas.corner = Some((body, first, filled));
+                    let large = t(
+                        "Too large at once: 4,096 blocks at most",
+                        "Trop grand d'un coup : 4 096 blocs au plus",
+                    );
+                    too_large = Some(large);
+                }
+            }
+            _ => compas.corner = Some((aim.body, here, fills)),
+        }
+    } else if takes {
         change(&mut compas, aim.body, aim.ship, Ask::Take(taken));
-    } else if buttons.just_pressed(MouseButton::Right) && aim.normal != IVec3::ZERO {
+    } else if fills {
         // (A laser looks away from what it is set on.)
-        let paint = mmo_protocol::logic::turned(compas.paint, aim.normal.to_array());
         change(&mut compas, aim.body, aim.ship, Ask::Fill(set, paint));
+    }
+    if let Some(large) = too_large {
+        autopilot.notice = Some((large.into(), time.elapsed_secs_f64() + 3.0));
     }
     if buttons.just_pressed(MouseButton::Middle)
         && let Ok((_, body, _, _)) = bodies.get(aim.body)
@@ -766,10 +932,18 @@ fn new_ship(
     keys: Res<ButtonInput<KeyCode>>,
     rig: Res<CameraRig>,
     connection: Option<Res<Connection>>,
-    compas: Res<Compas>,
+    (compas, session): (Res<Compas>, Res<crate::Session>),
     feet: Query<&Footing, With<Player>>,
     bodies: Bodies,
 ) {
+    // (On a ship of one's own, N is a copy of it: `workshop.rs`.)
+    if compas.target.is_some_and(|aim| {
+        (bodies.get(aim.body).ok()).is_some_and(|(_, _, _, s)| {
+            s.is_some_and(|s| s.base.is_none() && s.owner == session.name)
+        })
+    }) {
+        return;
+    }
     // (Ships are built at the station, or on Special's platform.)
     let here = feet.single().map(|f| f.frame).ok().filter(|f| f.has_deck());
     let Some(here) = here.filter(|_| compas.active && keys.just_pressed(KeyCode::KeyN)) else {
@@ -845,6 +1019,9 @@ pub fn apply_remote(
 struct AimBox;
 #[derive(Component)]
 struct PlaceBox;
+/// The same on the ship's other side, while both are worked on.
+#[derive(Component)]
+struct TwinBox;
 
 /// The two boxes of the aim, hanging from the station, hidden until there is something to aim at.
 fn spawn_cursor(
@@ -865,6 +1042,14 @@ fn spawn_cursor(
             ..default()
         })
     };
+    commands.spawn((
+        TwinBox,
+        Mesh3d(cube.clone()),
+        MeshMaterial3d(glass(&mut materials, Color::srgba(0.75, 0.7, 1.0, 0.4))),
+        Transform::default(),
+        Visibility::Hidden,
+        ChildOf(station),
+    ));
     commands.spawn((
         AimBox,
         Mesh3d(cube.clone()),
@@ -891,14 +1076,19 @@ fn show_cursor(
     compas: Res<Compas>,
     ships: Option<Res<ShipGrid>>,
     players: Query<(&Footing, &ChildOf), With<Player>>,
-    boxes: Query<(Entity, &ChildOf), Or<(With<AimBox>, With<PlaceBox>)>>,
+    boxes: Query<(Entity, &ChildOf), Or<(With<AimBox>, With<PlaceBox>, With<TwinBox>)>>,
     bodies: Query<
         (Entity, &VoxelBody, &Transform, Option<&Ship>),
         (
             Or<(With<Insides>, With<Ship>)>,
             Without<AimBox>,
             Without<PlaceBox>,
+            Without<TwinBox>,
         ),
+    >,
+    mut twins: Query<
+        (&mut Transform, &mut Visibility),
+        (With<TwinBox>, Without<AimBox>, Without<PlaceBox>),
     >,
     mut aims: Query<(&mut Transform, &mut Visibility), (With<AimBox>, Without<PlaceBox>)>,
     mut places: Query<
@@ -930,6 +1120,7 @@ fn show_cursor(
         .target
         .filter(|_| compas.active)
         .and_then(|t| Some((t, bodies.get(t.body).ok()?)));
+    let mut twin = None;
     if let (None, Some(point), true, Ok((footing, _)), Some(ships)) = (
         &target,
         compas.ground,
@@ -978,7 +1169,41 @@ fn show_cursor(
             };
             *aim = boxed(aimed.taken(grid, compas.grain), 1.06);
             aim_seen.set_if_neq(Visibility::Inherited);
-            if aimed.normal != IVec3::ZERO {
+            // The box between two corners, of cells; and the same on the other side.
+            let between = |a: IVec3, b: IVec3| {
+                let (low, size) = (a.min(b).as_vec3(), ((a - b).abs() + 1).as_vec3());
+                let middle = grid.origin + (low + size / 2.0) * grid.scale;
+                Transform {
+                    translation: at.transform_point(middle),
+                    rotation: at.rotation,
+                    scale: size * grid.scale * 1.02,
+                }
+            };
+            let across = |c: IVec3| c.with_x(-c.x);
+            let ship = bodies.get(aimed.body).ok().and_then(|(_, _, _, s)| s);
+            let both = compas.mirror && ship.is_some_and(|s| s.base.is_none());
+            let corner = compas.corner.filter(|(body, ..)| *body == aimed.body);
+            if both {
+                twin = Some(match corner {
+                    Some((_, a, fills)) => between(across(a), across(corner_of(&aimed, fills))),
+                    None if aimed.normal != IVec3::ZERO => {
+                        boxed(aimed.set(compas.size(grid)).mirrored(), 0.9)
+                    }
+                    None => boxed(aimed.taken(grid, compas.grain).mirrored(), 1.06),
+                });
+            }
+            if let Some((_, a, fills)) = corner {
+                *place = between(a, corner_of(&aimed, fills));
+                place_seen.set_if_neq(Visibility::Inherited);
+                let [r, g, b, _] = if fills {
+                    grid.color(compas.paint)
+                } else {
+                    [1.0, 0.35, 0.25, 1.0]
+                };
+                if let Some(mut m) = materials.get_mut(&material.0) {
+                    m.base_color = Color::linear_rgba(r.min(1.0), g.min(1.0), b.min(1.0), 0.5);
+                }
+            } else if aimed.normal != IVec3::ZERO {
                 *place = boxed(aimed.set(compas.size(grid)), 0.9);
                 place_seen.set_if_neq(Visibility::Inherited);
                 let [r, g, b, _] = grid.color(compas.paint);
@@ -992,6 +1217,16 @@ fn show_cursor(
         None => {
             aim_seen.set_if_neq(Visibility::Hidden);
             place_seen.set_if_neq(Visibility::Hidden);
+        }
+    }
+    if let Ok((mut there, mut seen)) = twins.single_mut() {
+        seen.set_if_neq(if twin.is_some() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        if let Some(twin) = twin {
+            *there = twin;
         }
     }
 }
@@ -1090,16 +1325,70 @@ fn spawn_hud(mut commands: Commands, icons: Res<crate::ui::Icons>) {
                     ],
                 ),
                 ui::key("R"),
+                tool_words(
+                    Tool::Mirror,
+                    "X",
+                    crate::tips::Tip::new(
+                        t("Both sides", "Les deux côtés"),
+                        t(
+                            "On a ship, what is done on one side is done on the other at once.",
+                            "Sur un vaisseau, ce qu'on fait d'un côté se fait aussi de l'autre.",
+                        ),
+                    ),
+                ),
+                tool_words(
+                    Tool::Volume,
+                    "G",
+                    crate::tips::Tip::new(
+                        t("Whole volumes", "Volumes entiers"),
+                        t(
+                            "A click on each of two corners fills, or takes off, all that is between them.",
+                            "Un clic à chacun des deux coins remplit, ou enlève, tout ce qui est entre eux.",
+                        ),
+                    ),
+                ),
             ],
         )],
     ));
+}
+
+/// The ways of working that go on and off.
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Tool {
+    Mirror,
+    Volume,
+}
+
+fn tool_words(tool: Tool, key: &'static str, tip: crate::tips::Tip) -> impl Bundle {
+    use crate::ui::{self, SOFT};
+    let words = match tool {
+        Tool::Mirror => t("Both sides", "Miroir"),
+        Tool::Volume => "Volume",
+    };
+    (
+        Node {
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(6.0),
+            ..default()
+        },
+        tip.key(key),
+        children![(tool, ui::label(words, 14.0, 700, SOFT)), ui::key(key)],
+    )
 }
 
 fn show_hud(
     compas: Res<Compas>,
     mut huds: Query<&mut Visibility, With<BuildHud>>,
     mut sizes: Query<&mut Text, With<SizeWords>>,
+    mut tools: Query<(&Tool, &mut TextColor)>,
 ) {
+    for (tool, mut color) in &mut tools {
+        let on = match tool {
+            Tool::Mirror => compas.mirror,
+            Tool::Volume => compas.volume,
+        };
+        color.set_if_neq(TextColor(if on { crate::ui::GO } else { crate::ui::FAINT }));
+    }
     for mut text in &mut sizes {
         // (An active block is no larger than a cell: what is set, not what is taken.)
         let grain = match Kind::of(compas.paint) {

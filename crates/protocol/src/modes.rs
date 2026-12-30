@@ -82,6 +82,13 @@ pub const FIRST_PHOTONS: u64 = 100;
 /// What a whole mining drone costs in survival, photons.
 pub const DRONE_PRICE: u64 = 400;
 
+/// What the hull of the ship one was given costs in survival, made again in blocks to be changed,
+/// photons. (One built is paid for in ore, as it was the first time.)
+pub const HULL_PRICE: u64 = 300;
+
+/// From how far one's ship is copied, metres.
+pub const COPY_REACH: f32 = 80.0;
+
 /// The ore it takes to place a voxel in survival (taking one off gives nothing back).
 pub fn cost(voxel: u8) -> u64 {
     match voxel {

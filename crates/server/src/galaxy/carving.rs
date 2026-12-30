@@ -95,7 +95,7 @@ impl Galaxy {
             return Carving::Refused(self.still(&edit));
         }
         let was = edit.ship.is_none().then(|| self.was(edit.at));
-        if !self.may_carve(&edit) {
+        if !self.may_carve(&edit) || !self.may_rebuild(name, edit.ship) {
             return Carving::Refused(self.still(&edit));
         }
         self.pay(name, ore);

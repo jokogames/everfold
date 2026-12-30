@@ -218,21 +218,7 @@ impl Loadout {
 
     /// What a ship that is given comes with, by its model: there is no block for it on its hull.
     pub fn given(design: Option<Design>, size: usize) -> Loadout {
-        let (arms, fittings) = match design.map_or(0, |d| d.model) {
-            // The dart, the dragonfly: quick to shoot.
-            1 => ([3, 0, 0, 0], [0, 1, 0]),
-            10 => ([2, 1, 0, 0], [0, 1, 0]),
-            // The manta and the halo burn.
-            2 | 7 => ([1, 2, 0, 0], [1, 1, 0]),
-            // The hammerhead and the trident send missiles.
-            3 | 9 => ([2, 0, 2, 0], [0, 0, 1]),
-            // The large ones have turrets, and hold.
-            4 | 11 | 13 => ([1, 0, 0, 2], [2, 0, 2]),
-            5 => ([0, 1, 0, 2], [2, 1, 0]),
-            // The lone wolf: a little of everything.
-            12 => ([2, 1, 1, 0], [0, 1, 0]),
-            _ => ([2, 0, 1, 0], [1, 0, 0]),
-        };
+        let (arms, fittings) = gifts(design);
         Loadout::with(arms, fittings, size as u32)
     }
 
@@ -262,6 +248,95 @@ impl Loadout {
             .sum();
         (spent > self.charge).then(|| self.energy / (spent - self.charge))
     }
+}
+
+/// The weapons, and the shields, reactors and armour, of a model given.
+fn gifts(design: Option<Design>) -> ([u32; 4], [u32; 3]) {
+    match design.map_or(0, |d| d.model) {
+        // The dart, the dragonfly: quick to shoot.
+        1 => ([3, 0, 0, 0], [0, 1, 0]),
+        10 => ([2, 1, 0, 0], [0, 1, 0]),
+        // The manta and the halo burn.
+        2 | 7 => ([1, 2, 0, 0], [1, 1, 0]),
+        // The hammerhead and the trident send missiles.
+        3 | 9 => ([2, 0, 2, 0], [0, 0, 1]),
+        // The large ones have turrets, and hold.
+        4 | 11 | 13 => ([1, 0, 0, 2], [2, 0, 2]),
+        5 => ([0, 1, 0, 2], [2, 1, 0]),
+        // The lone wolf: a little of everything.
+        12 => ([2, 1, 1, 0], [0, 1, 0]),
+        _ => ([2, 0, 1, 0], [1, 0, 0]),
+    }
+}
+
+/// A ship given, made of blocks one can change: its hull, and in blocks what it fights with. The
+/// guns go by twos before its foremost voxels, the turrets on its back, the rest deep in its hull.
+pub fn fitted(design: Option<Design>) -> Vec<(Cell, u8)> {
+    use std::cmp::Reverse;
+    use std::collections::BTreeMap;
+    let mut hull: BTreeMap<Cell, u8> = crate::shipyard::given(design).into_iter().collect();
+    let (arms, fittings) = gifts(design);
+    let next = |at: Cell, way: Cell| [0, 1, 2].map(|i| at[i] + way[i]);
+    // Deep within: the most voxels round it, the nearest to the core.
+    let mut within: Vec<Cell> = hull.keys().copied().filter(|at| *at != [0; 3]).collect();
+    within.sort_by_key(|at| {
+        let round = crate::logic::WAYS.iter();
+        let round = round.filter(|way| hull.contains_key(&next(*at, **way)));
+        let far: i32 = at.iter().map(|c| c.abs()).sum();
+        (Reverse(round.count()), far, *at)
+    });
+    let kinds = [Kind::Shield, Kind::Reactor, Kind::Armour];
+    let wanted = (kinds.into_iter().zip(fittings))
+        .flat_map(|(kind, n)| std::iter::repeat_n(kind, n as usize));
+    for (at, kind) in within.into_iter().zip(wanted) {
+        hull.insert(at, kind.paint());
+    }
+    // The foremost voxel of each column, and the topmost.
+    let mut noses: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+    let mut backs: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+    for [x, y, z] in hull.keys().copied() {
+        let nose = noses.entry((x, y)).or_insert(z);
+        *nose = z.min(*nose);
+        let back = backs.entry((x, z)).or_insert(y);
+        *back = y.max(*back);
+    }
+    for (kind, n) in [
+        (Kind::Launcher, arms[Arm::Missile.index()]),
+        (Kind::Lance, arms[Arm::Lance.index()]),
+        (Kind::Cannon, arms[Arm::Cannon.index()]),
+    ] {
+        let paint = kind.facing(AHEAD);
+        let mut left = n;
+        while left > 0 {
+            let pair = (noses.keys().copied())
+                .filter(|(x, y)| left >= 2 && *x > 1 && noses.contains_key(&(-x, *y)))
+                .min_by_key(|(x, y)| ((y + 2).abs() * 2 + (x - 5).abs(), *x, *y));
+            let alone =
+                || (noses.keys().copied()).min_by_key(|(x, y)| (x.abs() * 2 + (y + 1).abs(), *x));
+            let columns = match (pair, alone()) {
+                (Some((x, y)), _) => vec![(x, y), (-x, y)],
+                (None, Some(one)) => vec![one],
+                _ => break,
+            };
+            for (x, y) in columns {
+                if let Some(z) = noses.remove(&(x, y)) {
+                    hull.insert([x, y, z - 1], paint);
+                    left -= 1;
+                }
+            }
+        }
+    }
+    for k in 0..arms[Arm::Turret.index()] {
+        let along = [-6, 8, 1, 14][k as usize % 4];
+        let place = (backs.keys().copied())
+            .min_by_key(|(x, z)| (x.abs() * 3 + (z - along).abs(), *x, *z));
+        if let Some((x, z)) = place
+            && let Some(y) = backs.remove(&(x, z))
+        {
+            hull.insert([x, y + 1, z], Kind::Turret.facing(AHEAD));
+        }
+    }
+    hull.into_iter().collect()
 }
 
 /// How a ship is now: what is left of its shield, its hull and its energy.
@@ -442,6 +517,22 @@ mod tests {
         let bare = Loadout::of([([1, 0, 0], 1), ([2, 0, 0], 1)]);
         assert!(!bare.is_armed());
         let ahead = Kind::Cannon.facing(AHEAD);
+        // (And a ship given fights the same once it is made of blocks.)
+        for model in 0..crate::shipyard::MODELS.len() as u8 {
+            let design = Some(Design {
+                model,
+                livery: 0,
+                seed: 7,
+            });
+            let blocks = fitted(design);
+            let (of, given) = (
+                Loadout::of(blocks.iter().copied()),
+                Loadout::given(design, blocks.len()),
+            );
+            assert_eq!(of.arms, given.arms, "model {model}");
+            assert_eq!((of.shield, of.energy), (given.shield, given.energy));
+            assert!(blocks.iter().all(|(at, _)| *at != [0; 3]));
+        }
         let armed = Loadout::of([
             ([1, 0, 0], ahead),
             ([2, 0, 0], Kind::Cannon.facing([0, 0, 1])),

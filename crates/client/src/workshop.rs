@@ -1,0 +1,294 @@
+//! The shipwright's bench, while one builds: what the ship aimed at is worth in a fight, counted
+//! again at each block, and what it lacks; N on a ship of one's own makes a copy of it, over it, in
+//! blocks to change ([`mmo_protocol::arms::fitted`] for the one a player was given).
+
+use bevy::prelude::*;
+use mmo_protocol::ClientMessage;
+use mmo_protocol::arms::{AHEAD, ARMS, Arm, Loadout};
+use mmo_protocol::logic::{Kind, way_of};
+use mmo_protocol::modes::{self, Mode};
+
+use crate::compas::Compas;
+use crate::lang::{french, t};
+use crate::net::Connection;
+use crate::ship::Ship;
+use crate::tips::Tip;
+use crate::ui::{self, ACCENT, BRIGHT, GO, Gauge, Icon, Icons, SOFT, WARM, icon, kicker, label};
+use crate::voxel::VoxelBody;
+use crate::{InGame, Screen, Session};
+
+pub struct WorkshopPlugin;
+
+impl Plugin for WorkshopPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(Screen::Playing), spawn)
+            .init_resource::<Bench>()
+            .add_systems(
+                Update,
+                (copy, weigh, show)
+                    .chain()
+                    .after(crate::compas::act)
+                    .run_if(in_state(Screen::Playing)),
+            );
+    }
+}
+
+/// Counts that fill the gauges.
+const MUCH_SHIELD: f32 = 1_500.0;
+const MUCH_HULL: f32 = 1_500.0;
+const MUCH_POWER: f32 = 600.0;
+
+/// What is on the bench: the last ship aimed at.
+#[derive(Resource, Default)]
+struct Bench {
+    ship: Option<Entity>,
+    shape: u32,
+    of: Option<Loadout>,
+    /// Weapons that do not look ahead: they never shoot.
+    aside: u32,
+    /// When a copy was last asked for.
+    asked: f64,
+    changed: bool,
+}
+
+/// N on one's own ship.
+#[allow(clippy::too_many_arguments)]
+fn copy(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    (compas, session): (Res<Compas>, Res<Session>),
+    (wallet, mode): (Res<crate::market::Wallet>, Res<crate::ghost::Playing>),
+    connection: Option<Res<Connection>>,
+    mut autopilot: ResMut<crate::travel::Autopilot>,
+    mut bench: ResMut<Bench>,
+    ships: Query<&Ship>,
+) {
+    if !compas.active || !keys.just_pressed(KeyCode::KeyN) {
+        return;
+    }
+    let ship = compas.aimed().and_then(|aim| ships.get(aim.body).ok());
+    let own = ship.filter(|s| s.base.is_none() && s.owner == session.name);
+    let (Some(ship), Some(connection)) = (own, &connection) else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    if now - bench.asked < 2.0 {
+        return;
+    }
+    let survives = mode.0 == Mode::Survival;
+    let said = if survives && ship.starter && wallet.0.photons < modes::HULL_PRICE {
+        format!(
+            "{} {} photons",
+            t("A copy of this hull costs", "Une copie de cette coque coûte"),
+            modes::HULL_PRICE
+        )
+    } else {
+        bench.asked = now;
+        connection.send(ClientMessage::CopyShip { ship: ship.id });
+        t(
+            "A copy of this ship comes out of the yard, right over it",
+            "Une copie de ce vaisseau sort du chantier, juste au-dessus",
+        )
+        .to_string()
+    };
+    autopilot.notice = Some((said, now + 4.0));
+}
+
+/// The ship aimed at, weighed when it changes.
+fn weigh(compas: Res<Compas>, mut bench: ResMut<Bench>, ships: Query<(&Ship, &VoxelBody)>) {
+    if !compas.active {
+        if bench.ship.is_some() {
+            bench.ship = None;
+            bench.changed = true;
+        }
+        return;
+    }
+    let aimed = compas.aimed().map(|aim| aim.body);
+    let on = aimed.or(bench.ship).and_then(|e| Some((e, ships.get(e).ok()?)));
+    let Some((entity, (ship, body))) = on.filter(|(_, (s, _))| s.base.is_none()) else {
+        // (Something else is aimed at: the panel goes.)
+        if aimed.is_some() || bench.ship.is_some_and(|e| !ships.contains(e)) {
+            bench.changed |= bench.ship.take().is_some();
+        }
+        return;
+    };
+    if bench.ship == Some(entity) && bench.shape == body.shape() {
+        return;
+    }
+    let voxels = || body.grid.voxels().map(|(at, v)| (at.to_array(), v));
+    bench.of = Some(if ship.starter {
+        Loadout::given(ship.design, ship.count.saturating_sub(1))
+    } else {
+        Loadout::of(voxels())
+    });
+    bench.aside = voxels()
+        .filter(|(_, v)| {
+            Kind::of(*v).is_some_and(|k| Arm::of(k).is_some())
+                && way_of(*v).is_some_and(|way| way != AHEAD)
+        })
+        .count() as u32;
+    bench.ship = Some(entity);
+    bench.shape = body.shape();
+    bench.changed = true;
+}
+
+#[derive(Component)]
+struct Panel;
+
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Line {
+    Power,
+    Shield,
+    Hull,
+}
+
+#[derive(Component, Clone, Copy, PartialEq)]
+enum Says {
+    Name,
+    Arms,
+    Power,
+    Shield,
+    Hull,
+    Advice,
+    Copy,
+}
+
+fn spawn(mut commands: Commands, icons: Res<Icons>) {
+    let touch = crate::touch::on();
+    commands
+        .spawn((
+            InGame,
+            Panel,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(16.0),
+                top: Val::Px(if touch { 60.0 } else { 120.0 }),
+                width: Val::Px(if touch { 216.0 } else { 264.0 }),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                ..ui::panel(UiRect::axes(Val::Px(14.0), Val::Px(11.0)))
+            },
+            ui::paper(ACCENT),
+            Tip::new(
+                t("What this ship is worth", "Ce que vaut ce vaisseau"),
+                t(
+                    "Counted again at each block. The blocks of war are in the catalogue (I), under \
+                     War.",
+                    "Recompté à chaque bloc. Les blocs de guerre sont dans le catalogue (I), à \
+                     l'onglet Guerre.",
+                ),
+            ),
+        ))
+        .with_children(|card| {
+            card.spawn(kicker(t("ON THE BENCH", "SUR L'ÉTABLI"), ACCENT));
+            card.spawn((Says::Name, label("", 15.0, 700, BRIGHT)));
+            card.spawn((Says::Arms, label("", 12.0, 500, SOFT)));
+            let rows = [
+                (Line::Power, Says::Power, Icon::Target, WARM),
+                (Line::Shield, Says::Shield, Icon::Gate(Kind::Shield), ACCENT),
+                (Line::Hull, Says::Hull, Icon::Ship, GO),
+            ];
+            for (line, says, sign, color) in rows {
+                card.spawn(Node {
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn(icon(&icons, sign, 16.0, color));
+                    ui::gauge(row, line, color, 10);
+                    row.spawn((says, label("", 12.0, 600, BRIGHT)));
+                });
+            }
+            card.spawn((Says::Advice, label("", 12.0, 500, WARM)));
+            card.spawn((Says::Copy, label("", 12.0, 500, SOFT)));
+        });
+}
+
+/// What it lacks most.
+fn advice(of: &Loadout, aside: u32) -> &'static str {
+    if aside > 0 {
+        return t(
+            "Some weapons do not look ahead: they will not shoot",
+            "Des armes ne regardent pas devant : elles ne tireront pas",
+        );
+    }
+    if !of.is_armed() {
+        return t(
+            "No weapon: a cannon ahead would do for a start",
+            "Aucune arme : un canon à l'avant suffit pour commencer",
+        );
+    }
+    if of.lasts().is_some_and(|s| s < 8.0) {
+        return t(
+            "Its weapons soon run dry: a reactor would feed them",
+            "Ses armes s'épuisent vite : un réacteur les nourrirait",
+        );
+    }
+    if of.shield < of.hull * 0.5 {
+        return t(
+            "A shield generator would spare its hull",
+            "Un générateur de bouclier épargnerait sa coque",
+        );
+    }
+    t("Ready for the front", "Prêt pour le front")
+}
+
+fn show(
+    mut bench: ResMut<Bench>,
+    session: Res<Session>,
+    ships: Query<&Ship>,
+    mut panels: Query<&mut Visibility, With<Panel>>,
+    mut gauges: Query<(&Line, &mut Gauge)>,
+    mut texts: Query<(&Says, &mut Text)>,
+) {
+    if !std::mem::take(&mut bench.changed) {
+        return;
+    }
+    let ship = bench.ship.and_then(|e| ships.get(e).ok());
+    let Ok(mut seen) = panels.single_mut() else {
+        return;
+    };
+    seen.set_if_neq(ui::shown(ship.is_some()));
+    let (Some(ship), Some(of)) = (ship, &bench.of) else {
+        return;
+    };
+    for (line, mut gauge) in &mut gauges {
+        let (share, color) = match line {
+            Line::Power => (of.strength() / MUCH_POWER, WARM),
+            Line::Shield => (of.shield / MUCH_SHIELD, ACCENT),
+            Line::Hull => (of.hull / MUCH_HULL, GO),
+        };
+        Gauge::show(&mut gauge, share.min(1.0), color);
+    }
+    let arms: Vec<String> = ARMS
+        .iter()
+        .filter(|arm| of.has(**arm) > 0)
+        .map(|arm| format!("{} ×{}", arm.name(french()), of.has(*arm)))
+        .collect();
+    let lasts = match of.lasts() {
+        Some(s) => format!("{:.0} /s  ·  {s:.0} s", of.strength()),
+        None => format!("{:.0} /s", of.strength()),
+    };
+    let own = ship.owner == session.name;
+    for (says, mut text) in &mut texts {
+        let said = match says {
+            Says::Name => format!(
+                "{}  ·  {} {}",
+                ship.name,
+                ship.count,
+                t("blocks", "blocs")
+            ),
+            Says::Arms if arms.is_empty() => t("No weapon", "Aucune arme").to_string(),
+            Says::Arms => arms.join("  ·  "),
+            Says::Power => lasts.clone(),
+            Says::Shield => format!("{:.0}", of.shield),
+            Says::Hull => format!("{:.0}", of.hull),
+            Says::Advice => advice(of, bench.aside).to_string(),
+            Says::Copy if own => t("N: a copy of it to change", "N : une copie à modifier").into(),
+            Says::Copy => String::new(),
+        };
+        ui::set_text(&mut text, &said);
+    }
+}

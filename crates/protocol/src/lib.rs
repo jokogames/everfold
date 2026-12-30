@@ -116,6 +116,11 @@ pub enum ClientMessage {
         #[serde(default)]
         drone: bool,
     },
+    /// A ship of the player's made again, in blocks they can change, over the one there: the one
+    /// they were given with its weapons ([`arms::fitted`]), or one they built.
+    CopyShip {
+        ship: u64,
+    },
     /// The player's own ship drawn otherwise, before its first flight and from beside it
     /// (answered to everyone by [`ServerMessage::Redrawn`]).
     Redraw {

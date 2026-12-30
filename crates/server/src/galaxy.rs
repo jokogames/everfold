@@ -37,6 +37,7 @@ mod lives;
 mod mining;
 mod perils;
 mod platform;
+mod shipwright;
 mod tractor;
 mod trade;
 mod war;

@@ -526,6 +526,11 @@ enum Does {
     Weapons,
     Shoot,
     Missile,
+    /// Building: both sides of a ship at once, whole volumes, a new ship or a copy. Afloat: build.
+    Mirror,
+    Volume,
+    Ship,
+    Rebuild,
 }
 
 impl Does {
@@ -540,6 +545,10 @@ impl Does {
             }
             Does::Place | Does::Missile => return Press::Mouse(MouseButton::Right),
             Does::Weapons => crate::war::KEY,
+            Does::Mirror => crate::compas::MIRROR,
+            Does::Volume => crate::compas::VOLUME,
+            Does::Ship => KeyCode::KeyN,
+            Does::Rebuild => KeyCode::KeyB,
             Does::Stop => KeyCode::KeyX,
             Does::Pilot => crate::pilot::KEY,
             Does::Leave | Does::Ground => KeyCode::KeyF,
@@ -583,6 +592,10 @@ impl Does {
             Does::Weapons => t("Arms", "Armes"),
             Does::Shoot => t("Fire", "Tirer"),
             Does::Missile => "Missile",
+            Does::Mirror => t("Mirror", "Miroir"),
+            Does::Volume => "Volume",
+            Does::Ship => t("Ship", "Coque"),
+            Does::Rebuild => t("Build", "Bâtir"),
         }
     }
 
@@ -597,6 +610,10 @@ impl Does {
             Does::Laser | Does::Return | Does::Shoot => (68.0, 60.0, 144.0),
             Does::Missile => (56.0, 132.0, 190.0),
             Does::Weapons => (52.0, 206.0, 172.0),
+            Does::Mirror => (50.0, 270.0, 134.0),
+            Does::Volume => (50.0, 122.0, 250.0),
+            Does::Ship => (50.0, 196.0, 226.0),
+            Does::Rebuild => (52.0, 206.0, 106.0),
             Does::Stop | Does::Pilot => (58.0, 136.0, 120.0),
             Does::Leave => (52.0, 212.0, 42.0),
             Does::Wonder => (52.0, 206.0, 106.0),
@@ -626,7 +643,11 @@ impl Does {
     }
 }
 
-const ALL: [Does; 27] = [
+const ALL: [Does; 31] = [
+    Does::Mirror,
+    Does::Volume,
+    Does::Ship,
+    Does::Rebuild,
     Does::Weapons,
     Does::Shoot,
     Does::Missile,
@@ -696,6 +717,7 @@ fn offered(does: Does, now: Now) -> bool {
         return match does {
             Does::Up | Does::Down => true,
             Does::Return => now.asks,
+            Does::Rebuild => true,
             Does::Trade => now.trades,
             Does::Stop => now.steered,
             Does::Pilot => !now.steered,
@@ -703,7 +725,7 @@ fn offered(does: Does, now: Now) -> bool {
         };
     }
     match does {
-        Does::Ground | Does::Return => false,
+        Does::Ground | Does::Return | Does::Rebuild => false,
         Does::Trade => free && now.trades,
         Does::Tool => now.digs,
         Does::Dig => now.digs && now.tool,
@@ -714,6 +736,9 @@ fn offered(does: Does, now: Now) -> bool {
         | Does::Size
         | Does::Corner
         | Does::Link
+        | Does::Mirror
+        | Does::Volume
+        | Does::Ship
         | Does::PutAway => now.building,
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,
@@ -831,7 +856,7 @@ fn offer(
         wonders: ship.is_some_and(|(s, _)| crate::sights::sight_of(s.frame).is_some()),
         ghost: ghost.on,
         trades: asked(KeyCode::KeyT),
-        afloat: suit.on,
+        afloat: suit.on && !compas.active,
         digs: kit.can,
         tool: kit.tool.is_some(),
         arms: ship.is_some_and(|(s, _)| {

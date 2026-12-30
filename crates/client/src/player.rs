@@ -491,7 +491,7 @@ fn look(
     let building = compas.is_some_and(|c| c.active);
     let held = mouse.held || (buttons.pressed(MouseButton::Right) && !building);
     // (Floating, the view turns every way: `suit.rs`.)
-    if held && (!suit.on || ghost.on) {
+    if held && (!suit.on || ghost.on || building) {
         let moved = motion.delta * graphics.mouse() * LOOK_SENSITIVITY;
         rig.yaw -= moved.x;
         // The Compas, and one's own eyes, may look straight up and down.

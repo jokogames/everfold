@@ -185,7 +185,7 @@ impl Galaxy {
         edit: VoxelEdit,
     ) -> Result<ShipEdit, Option<VoxelEdit>> {
         let ore = self.costs(name, edit.ship, edit.at, edit.voxel);
-        if !self.may_pay(name, ore) {
+        if !self.may_pay(name, ore) || !self.may_rebuild(name, edit.ship) {
             self.tell_purse(name);
             let voxel = self.voxel(edit.ship, edit.at);
             let voxel = if voxel == SPLIT { 0 } else { voxel };

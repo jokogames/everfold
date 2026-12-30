@@ -3,6 +3,7 @@
 //! one is many cells. R goes from one size to the next.
 
 use bevy::prelude::*;
+use mmo_protocol::logic::{turned, way_of};
 use mmo_protocol::small::{Small, size_of};
 
 use crate::voxel::{AIR, Finish, Grid, Voxel};
@@ -99,11 +100,55 @@ impl Piece {
             .collect()
     }
 
+    /// The same on the other side of a ship: its left and its right change places round its core.
+    pub fn mirrored(&self) -> Self {
+        let parts = self.parts.iter().map(|(cell, small)| {
+            let (cell, small, _) = mirror((*cell, *small, AIR));
+            (cell, small)
+        });
+        Self {
+            // (The core is the middle of its cell, not a side of it.)
+            corner: self.corner.with_x(1.0 - self.corner.x - self.side),
+            side: self.side,
+            parts: parts.collect(),
+        }
+    }
+
     /// Its middle, in the grid's frame, and its side, metres.
     pub fn placed(&self, grid: &Grid) -> (Vec3, f32) {
         let middle = self.corner + self.side / 2.0;
         (grid.origin + middle * grid.scale, self.side * grid.scale)
     }
+}
+
+/// A change on the other side of a ship; what looks somewhere looks the other way across.
+pub fn mirror((cell, small, voxel): Change) -> Change {
+    let mut there = small;
+    there.at[0] = ((1u32 << small.grain) - 1) as u16 - small.at[0];
+    let voxel = match way_of(voxel) {
+        Some([x, y, z]) => turned(voxel, [-x, y, z]),
+        None => voxel,
+    };
+    (cell.with_x(-cell.x), there, voxel)
+}
+
+/// How many cells a volume filled at once may have.
+pub const MOST: i32 = 4_096;
+
+/// The cells of the box between two, both in it; none when there are too many.
+pub fn volume(a: IVec3, b: IVec3) -> Option<Vec<IVec3>> {
+    let (low, high) = (a.min(b), a.max(b));
+    let size = (high - low).as_i64vec3() + 1;
+    if size.x * size.y * size.z > i64::from(MOST) {
+        return None;
+    }
+    let mut cells = Vec::new();
+    for y in low.y..=high.y {
+        for z in low.z..=high.z {
+            cells.extend((low.x..=high.x).map(|x| IVec3::new(x, y, z)));
+        }
+    }
+    Some(cells)
 }
 
 /// The next size: finer, or larger; round again from the end.
@@ -165,6 +210,34 @@ mod tests {
         assert!(cell.fill(&grid, gate).is_empty());
         assert_eq!(cell.take(&grid), vec![(IVec3::ZERO, Small::WHOLE, AIR)]);
         assert!(Piece::whole(IVec3::X).take(&grid).is_empty());
+    }
+
+    #[test]
+    fn the_other_side_is_the_same_the_other_way_round() {
+        use mmo_protocol::logic::Kind;
+        let small = Small {
+            grain: 2,
+            at: [0, 1, 3],
+        };
+        let left = Kind::Thruster.facing([-1, 0, 0]);
+        let there = mirror((IVec3::new(4, 1, -2), small, left));
+        assert_eq!(there.0, IVec3::new(-4, 1, -2));
+        assert_eq!(there.1.at, [3, 1, 3]);
+        assert_eq!(there.2, Kind::Thruster.facing([1, 0, 0]));
+        assert_eq!(mirror(there), (IVec3::new(4, 1, -2), small, left));
+        // A large piece: from 2 to 6 across, so from -5 to -1.
+        let piece = Piece::at(Vec3::new(2.5, 0.5, 0.5), IVec3::X, -2).mirrored();
+        assert_eq!((piece.corner.x, piece.side), (-5.0, 4.0));
+        let lowest = piece.parts.iter().map(|(c, _)| c.x).min();
+        assert_eq!(lowest, Some(-5));
+    }
+
+    #[test]
+    fn a_volume_has_both_its_corners() {
+        let cells = volume(IVec3::new(1, 0, 0), IVec3::new(-1, 2, 1)).unwrap();
+        assert_eq!(cells.len(), 18);
+        assert!(cells.contains(&IVec3::new(1, 0, 0)) && cells.contains(&IVec3::new(-1, 2, 1)));
+        assert!(volume(IVec3::ZERO, IVec3::splat(200)).is_none());
     }
 
     #[test]

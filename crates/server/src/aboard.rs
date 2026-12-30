@@ -293,6 +293,14 @@ fn does(
                 told.push((To::Everyone, ServerMessage::ShipAdded { ship }));
             }
         }
+        ClientMessage::CopyShip { ship } => {
+            let id = galaxy.copy_ship(presence, name, ship);
+            if let Some(ship) = ship_of(galaxy, id) {
+                println!("{from}: {name} copies a ship into {} (ship {})", ship.name, ship.id);
+                let ship = Box::new(ship);
+                told.push((To::Everyone, ServerMessage::ShipAdded { ship }));
+            }
+        }
         ClientMessage::Redraw { design } => {
             let id = galaxy.redraw(presence, name, design);
             if let Some(ship) = ship_of(galaxy, id) {

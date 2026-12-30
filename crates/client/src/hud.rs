@@ -1746,6 +1746,10 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec!["X"], t("Stop the way back", "Arrêter le retour")),
             (
+                vec!["B"],
+                t("Work on one's ship", "Travailler sur son vaisseau"),
+            ),
+            (
                 vec![t("Wheel", "Molette")],
                 t("View nearer, farther", "Rapprocher, éloigner la vue"),
             ),
@@ -1767,6 +1771,13 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (
                 vec![t("Click", "Clic")],
                 t("Mining laser", "Laser de minage"),
+            ),
+            (
+                vec!["R"],
+                t(
+                    "Weapons: left guns, right missiles",
+                    "Armes : gauche canons, droit missiles",
+                ),
             ),
             (
                 vec!["P"],
@@ -1843,6 +1854,13 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 ),
             ),
             (
+                vec!["X", "G"],
+                t(
+                    "Both sides at once, whole volumes",
+                    "Deux côtés à la fois, volumes entiers",
+                ),
+            ),
+            (
                 vec![t("Middle click", "Clic milieu")],
                 t("Take the material aimed at", "Prendre la matière visée"),
             ),
@@ -1861,7 +1879,10 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (
                 vec!["N"],
-                t("New ship (station)", "Nouveau vaisseau (station)"),
+                t(
+                    "New ship; on one's own, a copy",
+                    "Nouveau vaisseau ; sur le sien, une copie",
+                ),
             ),
             (
                 vec![t("Shift", "Maj"), "N"],
