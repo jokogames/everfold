@@ -92,10 +92,32 @@ pub(crate) fn body(role: Role, pose: Pose, look: usize) -> Mesh {
     posed(&colors, who, if sitting { 0.62 } else { HIP }, legs, arms)
 }
 
-/// The station's people, each where the plan puts them.
+/// What makes someone's body: those of the same are one mesh.
+pub type Look = (Role, Pose, usize);
+
+/// How one of the plan's people looks, by their number. Any order will do, as long as neighbours
+/// differ.
+fn look_of(i: usize, npc: &Npc) -> Look {
+    (npc.role, npc.pose, (i * 7 + i / 3) % LOOKS)
+}
+
+/// All the looks there are aboard, each once.
+pub fn looks(npcs: &[Npc]) -> Vec<Look> {
+    let mut looks = Vec::new();
+    for (i, npc) in npcs.iter().enumerate() {
+        let look = look_of(i, npc);
+        if !looks.contains(&look) {
+            looks.push(look);
+        }
+    }
+    looks
+}
+
+/// The station's people, each where the plan puts them, their bodies made before.
 pub fn spawn_people(
     aboard: &mut ChildSpawnerCommands,
     npcs: &[Npc],
+    made: Vec<(Look, Mesh)>,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
@@ -103,14 +125,14 @@ pub fn spawn_people(
         perceptual_roughness: 0.7,
         ..default()
     });
-    let mut bodies: HashMap<(Role, Pose, usize), Handle<Mesh>> = HashMap::new();
+    let mut bodies: HashMap<Look, Handle<Mesh>> = (made.into_iter())
+        .map(|(look, mesh)| (look, meshes.add(mesh)))
+        .collect();
     for (i, npc) in npcs.iter().enumerate() {
-        // Any order will do, as long as neighbours differ.
-        let look = (i * 7 + i / 3) % LOOKS;
-        let key = (npc.role, npc.pose, look);
+        let look = look_of(i, npc);
         let mesh = bodies
-            .entry(key)
-            .or_insert_with(|| meshes.add(body(npc.role, npc.pose, look)));
+            .entry(look)
+            .or_insert_with(|| meshes.add(body(look.0, look.1, look.2)));
         // Not all of a size.
         let tall = 0.95 + (i * 5 % 11) as f32 * 0.01;
         aboard.spawn((

@@ -18,6 +18,7 @@ pub mod halls;
 pub(crate) mod life;
 pub mod lift;
 mod outside;
+mod works;
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -31,6 +32,7 @@ use deck::{HANGAR, bounds, rooms};
 
 pub use life::{LIGHTS, Person, room_here};
 pub use outside::Outside;
+pub use works::Works;
 
 pub struct StationPlugin;
 
@@ -94,6 +96,8 @@ pub fn spawn_station(
     session: Res<Session>,
     time: Res<Time>,
     deck: Res<Deck>,
+    // What the loading screen has built.
+    works: Option<ResMut<Works>>,
     mut queue: ResMut<MeshQueue>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -101,7 +105,9 @@ pub fn spawn_station(
 ) {
     let now = session.universe_time(&time);
     let state = mmo_protocol::sol::station_state(&session.welcome.system, now);
-    let mut insides = build::station(&deck);
+    let works = works.map(|mut works| std::mem::take(&mut *works));
+    commands.remove_resource::<Works>();
+    let (mut insides, people, outside) = works.unwrap_or_default().finish(&deck);
     // As the players have changed it.
     for edit in &session.welcome.station_edits {
         if (edit.voxel as usize) < insides.paint_count() {
@@ -151,10 +157,10 @@ pub fn spawn_station(
         ));
 
         life::spawn_lights(aboard);
-        life::spawn_people(aboard, &deck.npcs, &mut meshes, &mut materials);
+        life::spawn_people(aboard, &deck.npcs, people, &mut meshes, &mut materials);
         crate::givers::spawn_signs(aboard, &deck.givers, &mut meshes, &mut materials);
 
-        outside::spawn_outside(aboard, &mut queue);
+        outside::spawn_outside(aboard, outside, &mut queue);
     });
 }
 
