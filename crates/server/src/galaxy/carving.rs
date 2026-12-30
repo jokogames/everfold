@@ -81,6 +81,9 @@ impl Galaxy {
         if edit.ship.is_none() && edit.voxel == 0 && !self.set_by_someone(&edit) {
             return Carving::Refused(Vec::new());
         }
+        if edit.ship.is_none() && self.lent(name, edit.at) {
+            return Carving::Refused(self.still(&edit));
+        }
         let empty = self.voxel(edit.ship, edit.at) == 0;
         let ore = if empty {
             self.costs(name, edit.ship, edit.at, edit.voxel)
@@ -205,7 +208,7 @@ impl Galaxy {
             return;
         }
         let circuit = self.circuits.entry(ship).or_default();
-        circuit.set(Spot { cell: at, small }, voxel);
+        circuit.set(Spot::new(at, small), voxel);
         if circuit.is_empty() {
             self.circuits.remove(&ship);
         }
@@ -213,7 +216,7 @@ impl Galaxy {
 
     /// What is where a refused change was to be. (Of what was never changed of the station, the
     /// server knows nothing; but one places in the air.)
-    fn still(&self, edit: &SmallEdit) -> Vec<ServerMessage> {
+    pub(super) fn still(&self, edit: &SmallEdit) -> Vec<ServerMessage> {
         if !edit.small.is_sane() {
             return Vec::new();
         }
@@ -391,10 +394,7 @@ mod tests {
         };
         assert_eq!(set(&mut galaxy, switch, Kind::Activator), Carving::Taken);
         assert_eq!(set(&mut galaxy, gate, Kind::Not), Carving::Taken);
-        let spot = |small: (u8, [u16; 3])| Spot {
-            cell,
-            small: edit(None, cell, small, 0).small,
-        };
+        let spot = |small: (u8, [u16; 3])| Spot::new(cell, edit(None, cell, small, 0).small);
         let (from, to) = (spot(switch), spot(gate));
         assert_eq!(galaxy.block_at(Some(id), to), Kind::Not.paint());
         assert_eq!(galaxy.block_at(Some(id), spot((1, [0; 3]))), 0);

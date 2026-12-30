@@ -372,6 +372,11 @@ impl Graphics {
         self.pick(Param::Ground, &[1.1, 1.45, 1.8, 2.3, 2.9])
     }
 
+    /// The same for the small chunks round one's feet, whose blocks are under a metre.
+    pub fn ground_near(&self) -> f64 {
+        self.pick(Param::Ground, &[1.1, 1.6, 2.2, 3.0, 4.0])
+    }
+
     /// Chunks of ground built at once, and shown for the first time in a frame, at most.
     pub fn ground_speed(&self) -> (usize, usize) {
         self.pick(Param::GroundSpeed, &[(8, 3), (24, 8), (48, 20)])
@@ -893,6 +898,7 @@ mod tests {
                 let mut g = Graphics::default();
                 g.set(spec.param, value);
                 g.ground_split();
+                g.ground_near();
                 g.ground_speed();
                 g.ground_shadows();
                 g.lamps();

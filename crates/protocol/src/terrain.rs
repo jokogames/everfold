@@ -7,19 +7,77 @@
 //! world has seas: below the sea's level the ground shown is the water's surface.
 //!
 //! It is made of voxels: the body is a cube blown up into a sphere, each face a square grid of
-//! columns, [`CHUNK`] times a power of two along a side. At the finest level a block is about
-//! [`BLOCK`] wide and exactly that high: what one walks on ([`Terrain::top`]). Each level above
+//! columns, [`CHUNK`] times a power of two along a side. At its [`Terrain::deepest`] level a block
+//! is about [`BLOCK`] wide and exactly that high: places are named by those columns (the frames of
+//! the ground, the bases, the plots dug), and that never changes. The ground itself goes finer, its
+//! blocks halved [`fine`] times more, as the server's properties say: what one walks on
+//! ([`Terrain::top`]), the same for everyone, whatever each one's game draws of it. Each level above
 //! has blocks twice as big, for what is seen from farther: from space a whole world is a few
 //! thousand blocks.
+
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use serde::{Deserialize, Serialize};
 
 use crate::moons::Moon;
 use crate::orbit::V3;
 use crate::{Planet, PlanetKind};
 
-/// A block's height at the finest level, metres (its width is about the same).
+/// How high a block of the columns that name places is, metres (its width is about the same).
 pub const BLOCK: f64 = 0.5;
 /// Columns along a chunk's side.
 pub const CHUNK: u32 = 32;
+
+/// How many times a server nobody has set halves [`BLOCK`] for its ground: an eighth of a metre.
+pub const FINE: u8 = 2;
+/// The finest there may be, about a centimetre and a half.
+pub const FINEST: u8 = 5;
+/// No level goes past this: columns are counted in 32 bits.
+const LAST_LEVEL: u8 = 26;
+
+/// How fine the ground of this galaxy is: one for the whole program, for grounds are worked out
+/// everywhere. The server sets it as it starts, a game when it is welcomed.
+static GROUND: AtomicU8 = AtomicU8::new(FINE);
+
+pub fn set_fine(fine: u8) {
+    GROUND.store(fine.min(FINEST), Ordering::Relaxed);
+}
+
+pub fn fine() -> u8 {
+    GROUND.load(Ordering::Relaxed)
+}
+
+/// Ground that keeps its blocks of half a metre, however fine the rest is: what was built there was
+/// laid on them.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct Settled {
+    /// Of the world whose seed that is, round that direction from its centre, so far (metres).
+    pub seed: u64,
+    pub dir: V3,
+    pub reach: f64,
+}
+
+impl Settled {
+    fn holds(&self, terrain: &Terrain, dir: V3) -> bool {
+        self.near(terrain, dir, 0.0)
+    }
+
+    /// Whether it is in it, or no more than so far from it.
+    fn near(&self, terrain: &Terrain, dir: V3, more: f64) -> bool {
+        let reach = self.reach + more;
+        let off = [0, 1, 2].map(|k| (dir[k] - self.dir[k]) * terrain.radius);
+        self.seed == terrain.seed
+            && off[0] * off[0] + off[1] * off[1] + off[2] * off[2] < reach * reach
+    }
+}
+
+/// All there is of it in this galaxy: like [`fine`], one for the whole program.
+static SETTLED: RwLock<Vec<Settled>> = RwLock::new(Vec::new());
+
+pub fn settle(places: Vec<Settled>) {
+    *SETTLED.write().unwrap_or_else(|e| e.into_inner()) = places;
+}
 
 /// The ground of one planet.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,6 +93,8 @@ pub struct Terrain {
     pub tint: [f32; 3],
     /// An asteroid or a comet, too small to be round.
     pub small: bool,
+    /// How many times its blocks are halved, from [`BLOCK`].
+    pub fine: u8,
 }
 
 /// Bodies under this radius (metres) are lumps, their own weight not having made them round.
@@ -97,6 +157,11 @@ impl Terrain {
             ocean,
             tint: planet.color,
             small,
+            fine: if planet.kind == PlanetKind::GasGiant {
+                0
+            } else {
+                fine()
+            },
         }
     }
 
@@ -110,6 +175,7 @@ impl Terrain {
             ocean: false,
             tint: moon.color,
             small: false,
+            fine: fine(),
         }
     }
 
@@ -143,14 +209,19 @@ impl Terrain {
         }
     }
 
-    /// The finest level of its blocks: level 0 is [`CHUNK`] columns across a whole face, each
-    /// level has twice as many.
+    /// The level whose columns name places, its blocks [`BLOCK`] high: level 0 is [`CHUNK`] columns
+    /// across a whole face, each level has twice as many.
     pub fn deepest(&self) -> u8 {
         let face = self.radius * std::f64::consts::FRAC_PI_2;
         (face / (f64::from(CHUNK) * BLOCK))
             .log2()
             .round()
             .clamp(0.0, 24.0) as u8
+    }
+
+    /// The finest level of its blocks: what one walks on.
+    pub fn finest(&self) -> u8 {
+        (self.deepest() + self.fine).min(LAST_LEVEL)
     }
 
     /// Columns along a face's side at a level.
@@ -160,24 +231,54 @@ impl Terrain {
 
     /// How high a block is at a level, metres.
     pub fn block(&self, level: u8) -> f64 {
-        BLOCK * (1u64 << (self.deepest() - level.min(self.deepest()))) as f64
+        BLOCK * 2f64.powi(i32::from(self.deepest()) - i32::from(level))
     }
 
     /// A column of a level: the direction of its middle, how high its top is above the mean
-    /// radius, and the height of the ground it was made from (below zero under a sea).
+    /// radius, and the height of the ground it was made from (below zero under a sea), but for
+    /// what is small on it.
     pub fn column(&self, level: u8, face: u8, i: i64, j: i64) -> (V3, f64, f64) {
+        let settled = SETTLED.read().unwrap_or_else(|e| e.into_inner());
+        self.column_with(&settled, level, face, i, j)
+    }
+
+    fn column_with(
+        &self,
+        settled: &[Settled],
+        level: u8,
+        face: u8,
+        i: i64,
+        j: i64,
+    ) -> (V3, f64, f64) {
         let n = f64::from(Self::columns(level));
         let across = |k: i64| (k as f64 + 0.5) / n * 2.0 - 1.0;
         let dir = face_direction(face, across(i), across(j));
+        // (Where a whole block is settled, all of it is.)
+        let up = level.saturating_sub(self.deepest());
+        if up > 0 && settled.iter().any(|s| s.near(self, dir, 2.0 * BLOCK)) {
+            let whole = self.column_with(&[], level - up, face, i >> up, j >> up);
+            if settled.iter().any(|s| s.holds(self, whole.0)) {
+                return (dir, whole.1, whole.2);
+            }
+        }
         let block = self.block(level);
         let ground = self.elevation_at(dir, block);
-        let top = (ground / block).round() * block;
+        let high = if level > self.deepest() {
+            ground + self.grit(dir, ground, block)
+        } else {
+            ground
+        };
+        let top = (high / block).round() * block;
         (dir, if self.ocean { top.max(0.0) } else { top }, ground)
     }
 
-    /// The column of the finest level under a direction.
+    /// The column under a direction, of those that name places.
     pub fn cell_of(&self, dir: V3) -> (u8, [u32; 2]) {
-        let n = Self::columns(self.deepest());
+        self.column_under(dir, self.deepest())
+    }
+
+    fn column_under(&self, dir: V3, level: u8) -> (u8, [u32; 2]) {
+        let n = Self::columns(level);
         let (face, s, t) = face_of(dir);
         let cell = |a: f64| (((a + 1.0) * 0.5 * f64::from(n)) as u32).min(n - 1);
         (face, [cell(s), cell(t)])
@@ -185,9 +286,9 @@ impl Terrain {
 
     /// How high what one stands on is there, above the mean radius: the top of the block.
     pub fn top(&self, dir: V3) -> f64 {
-        let (face, [i, j]) = self.cell_of(dir);
-        self.column(self.deepest(), face, i64::from(i), i64::from(j))
-            .1
+        let finest = self.finest();
+        let (face, [i, j]) = self.column_under(dir, finest);
+        self.column(finest, face, i64::from(i), i64::from(j)).1
     }
 
     /// The height above the mean radius of what is underfoot in direction `dir` (a unit vector in
@@ -399,6 +500,47 @@ impl Terrain {
         } else {
             sum
         }
+    }
+
+    /// What shows only in blocks smaller than [`BLOCK`]: the unevenness of the ground at one's feet,
+    /// and stones; `ground` high there, seen in blocks `cell` metres wide.
+    fn grit(&self, dir: V3, ground: f64, cell: f64) -> f64 {
+        // (A city's ground is paved.)
+        if crate::town::away(self, dir).is_some_and(|far| far < crate::town::RIM) {
+            return 0.0;
+        }
+        let dry = if self.ocean {
+            smoothstep(0.4, 6.0, ground)
+        } else {
+            1.0
+        };
+        if dry == 0.0 {
+            return 0.0;
+        }
+        let s = self.seed;
+        let at = |wave: f64| dir.map(|c| c * self.radius / wave);
+        let mut sum = 0.0;
+        for (k, (wave, high)) in [
+            (8.3, 0.2),
+            (3.4, 0.1),
+            (1.5, 0.055),
+            (0.65, 0.03),
+            (0.3, 0.015),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if wave > cell * 3.0 {
+                sum += noise(s.wrapping_add(430 + k as u64), at(wave)) * high;
+            }
+        }
+        // More stones in some places than in others.
+        let stony = noise(s.wrapping_add(440), at(60.0)) * 0.12;
+        for (k, (wave, high)) in [(2.6, 1.5), (1.1, 0.7)].into_iter().enumerate() {
+            let stone = noise(s.wrapping_add(441 + k as u64), at(wave)) - 0.5 + stony;
+            sum += stone.max(0.0) * high;
+        }
+        sum * dry
     }
 
     /// No ground rises higher than this above the mean radius, metres.
@@ -635,7 +777,8 @@ mod tests {
             let back = face_direction(face, s, t);
             assert!((0..3).all(|k| (back[k] - dir[k]).abs() < 1e-12));
         }
-        let terrain = Terrain::of(&crate::nav::proxima().planets[1]);
+        let mut terrain = Terrain::of(&crate::nav::proxima().planets[1]);
+        terrain.fine = 0;
         let deepest = terrain.deepest();
         for dir in directions(200) {
             let (face, [i, j]) = terrain.cell_of(dir);
@@ -652,6 +795,58 @@ mod tests {
                 * terrain.radius;
             assert!((0.3..0.95).contains(&wide), "{wide}");
         }
+    }
+
+    #[test]
+    fn finer_ground_is_the_same_ground_in_smaller_blocks() {
+        let usual = Terrain::of(&crate::nav::proxima().planets[1]);
+        for fine in 1..=FINEST {
+            let coarse = Terrain { fine: 0, ..usual };
+            let terrain = Terrain { fine, ..usual };
+            // Places keep their names.
+            assert_eq!(terrain.deepest(), coarse.deepest());
+            let block = terrain.block(terrain.finest());
+            assert_eq!(block, BLOCK / f64::from(1 << fine));
+            let mut between = 0;
+            for dir in directions(2_000) {
+                assert_eq!(terrain.cell_of(dir), coarse.cell_of(dir));
+                let (top, was) = (terrain.top(dir), coarse.top(dir));
+                assert!((top - was).abs() < 1.6, "{top} {was}");
+                assert_eq!((top / block).fract(), 0.0);
+                between += usize::from((top / BLOCK).fract() != 0.0);
+            }
+            assert!(between > 300, "{between}");
+        }
+    }
+
+    #[test]
+    fn ground_built_on_keeps_its_blocks() {
+        let usual = Terrain::of(&crate::nav::proxima().planets[1]);
+        let coarse = Terrain { fine: 0, ..usual };
+        let terrain = Terrain { fine: 2, ..usual };
+        let dir = unit([0.3, 0.8, 0.4]);
+        let settled = [Settled {
+            seed: terrain.seed,
+            dir,
+            reach: 10.0,
+        }];
+        let (face, [i, j]) = terrain.column_under(dir, terrain.finest());
+        let mut others = 0;
+        for k in -200i64..200 {
+            let (i, j) = (i64::from(i) + k, i64::from(j));
+            let (at, top, _) = terrain.column_with(&settled, terrain.finest(), face, i, j);
+            let was = coarse
+                .column_with(&[], coarse.deepest(), face, i >> 2, j >> 2)
+                .1;
+            let off = [0, 1, 2].map(|k| (at[k] - dir[k]) * terrain.radius);
+            let far = (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt();
+            if far < 9.0 {
+                assert_eq!(top, was);
+            } else if far > 11.0 {
+                others += usize::from(top != was);
+            }
+        }
+        assert!(others > 50, "{others}");
     }
 
     #[test]

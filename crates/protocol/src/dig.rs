@@ -178,6 +178,11 @@ impl Stroke {
     }
 }
 
+/// A column of the ground at its finest, or at the lattice's own grain where the ground is finer than
+/// that ([`Rock::per`]), counted over the whole face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Fine(pub [i64; 2]);
+
 /// Regions of the ground, each with a lode or none, are this power of two of columns a side.
 const SPAN: u32 = 8;
 /// Out of a hundred, so many have one.
@@ -428,7 +433,7 @@ pub fn echoes(
                 let here = rotate(conjugate(rock.turn), orbit::sub(from, rock.foot));
                 for (at, height, wide) in rock.pockets_near(here, GAS_HEARD) {
                     let p = rock.locate(at);
-                    let there = rock.top(p.column) - height > POCKETS_UNDER + 1.0;
+                    let there = rock.ground(p.fine) - height > POCKETS_UNDER + 1.0;
                     let at = rock.from_centre(at);
                     if there && wide > 0.4 && !found.iter().any(|f| f.1 == at) {
                         found.push((Echo::Gas, at));
@@ -457,11 +462,12 @@ pub struct Rock {
     geodes: Vec<Geode>,
 }
 
-/// A point of a plot: which column it is in (counted over the whole face), how high it is above the
-/// mean radius, and where in the plot's frame.
+/// A point of a plot: which column it is in (counted over the whole face), of those that name places
+/// and of the ground's own, how high it is above the mean radius, and where in the plot's frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Point {
     pub column: [i64; 2],
+    pub fine: Fine,
     pub height: f64,
     pub at: V3,
 }
@@ -532,6 +538,7 @@ impl Rock {
         );
         Point {
             column: across.map(|k| k.floor() as i64),
+            fine: self.fine(across),
             height,
             at: rotate(conjugate(self.turn), orbit::sub(out, self.foot)),
         }
@@ -543,8 +550,10 @@ impl Rock {
         let far = orbit::length(out);
         let (_, s, t) = face_of(orbit::scale(out, 1.0 / far));
         let n = f64::from(Terrain::columns(self.terrain.deepest()));
+        let across = [s, t].map(|k| (k + 1.0) * 0.5 * n);
         Point {
-            column: [s, t].map(|k| ((k + 1.0) * 0.5 * n).floor() as i64),
+            column: across.map(|k| k.floor() as i64),
+            fine: self.fine(across),
             height: far - self.terrain.radius,
             at,
         }
@@ -561,7 +570,29 @@ impl Rock {
         }
     }
 
-    /// How high a column of blocks stands above the mean radius.
+    /// How many times the ground's blocks are halved here: no finer than the lattice.
+    fn halved(&self) -> u8 {
+        self.terrain.fine.min((BLOCK / LATTICE).log2() as u8)
+    }
+
+    /// How many of the ground's own columns there are along the side of one that names a place.
+    pub fn per(&self) -> i64 {
+        1 << self.halved()
+    }
+
+    /// The ground's own column so many columns (and parts of one) across the face.
+    pub fn fine(&self, across: [f64; 2]) -> Fine {
+        Fine(across.map(|k| (k * self.per() as f64).floor() as i64))
+    }
+
+    /// How high the ground stands above the mean radius, there.
+    pub fn ground(&self, Fine([i, j]): Fine) -> f64 {
+        let level = self.terrain.deepest() + self.halved();
+        self.terrain.column(level, self.plot.face, i, j).1
+    }
+
+    /// How high a column of those that name places stands above the mean radius: about where the
+    /// ground is.
     pub fn top(&self, column: [i64; 2]) -> f64 {
         self.terrain
             .column(self.terrain.deepest(), self.plot.face, column[0], column[1])
@@ -762,7 +793,8 @@ impl Rock {
         found
     }
 
-    /// The density of the rock at a point, nothing dug: above zero inside. `top`: its column's.
+    /// The density of the rock at a point, nothing dug: above zero inside. `top`: the ground's over
+    /// it ([`Rock::ground`]).
     pub fn solid(&self, p: &Point, top: f64) -> f64 {
         // The blocks' faces fall right between two points of the lattice.
         let mut blocks = (top - p.height).clamp(-LATTICE / 2.0, LATTICE / 2.0);
@@ -868,7 +900,7 @@ pub struct Dug {
     strokes: Vec<(V3, Tool)>,
     /// The strokes felt in each metre of the plot.
     bins: HashMap<[i32; 3], Vec<u32>>,
-    tops: HashMap<[i64; 2], f64>,
+    tops: HashMap<Fine, f64>,
 }
 
 impl Dug {
@@ -992,37 +1024,38 @@ impl Dug {
     }
 
     /// How high a column stands, kept once worked out.
-    pub fn top(&mut self, column: [i64; 2]) -> f64 {
+    pub fn top(&mut self, column: Fine) -> f64 {
         if let Some(top) = self.tops.get(&column) {
             return *top;
         }
-        let top = self.rock.top(column);
+        let top = self.rock.ground(column);
         self.tops.insert(column, top);
         top
     }
 
     /// Works out every column of the plot, and those just round it.
     pub fn know_all(&mut self) {
-        let first = [self.rock.plot.x, self.rock.plot.y].map(|k| i64::from(k * CHUNK));
-        for i in -2..i64::from(CHUNK) + 2 {
-            for j in -2..i64::from(CHUNK) + 2 {
-                self.top([first[0] + i, first[1] + j]);
+        let per = self.rock.per();
+        let first = [self.rock.plot.x, self.rock.plot.y].map(|k| i64::from(k * CHUNK) * per);
+        for i in -2..i64::from(CHUNK) * per + 2 {
+            for j in -2..i64::from(CHUNK) * per + 2 {
+                self.top(Fine([first[0] + i, first[1] + j]));
             }
         }
     }
 
     /// The same, asked of a plot shared: of a column not known, worked out again.
-    pub fn known_top(&self, column: [i64; 2]) -> f64 {
+    pub fn known_top(&self, column: Fine) -> f64 {
         self.tops
             .get(&column)
             .copied()
-            .unwrap_or_else(|| self.rock.top(column))
+            .unwrap_or_else(|| self.rock.ground(column))
     }
 
     /// The density somewhere in the plot's frame.
     pub fn density_at(&self, at: V3) -> f64 {
         let p = self.rock.locate(at);
-        self.density(&p, self.known_top(p.column))
+        self.density(&p, self.known_top(p.fine))
     }
 
     /// The pockets of gas a stroke is the first to open: where, how wide.
@@ -1030,8 +1063,8 @@ impl Dug {
         let near = self.rock.pockets_near(stroke.at(), stroke.3.radius());
         let mut opened = Vec::new();
         for (at, height, wide) in near {
-            let column = self.rock.locate(at).column;
-            let share = ((self.top(column) - height - POCKETS_UNDER) / 3.0).min(1.0);
+            let p = self.rock.locate(at);
+            let share = ((self.top(p.fine) - height - POCKETS_UNDER) / 3.0).min(1.0);
             let wide = wide * share;
             let meets = |middle: V3, tool: Tool| {
                 orbit::length(orbit::sub(middle, at)) < wide + tool.radius()
@@ -1065,7 +1098,7 @@ impl Dug {
                         continue;
                     }
                     let p = self.rock.locate(orbit::add(middle, off));
-                    let top = self.top(p.column);
+                    let top = self.top(p.fine);
                     if self.density(&p, top) > 0.0 {
                         inside.push((p, top));
                     }
@@ -1280,7 +1313,7 @@ mod tests {
                         } else if far < geode.wide * 0.8 {
                             crystal += 1;
                             let p = dug.rock.locate(at);
-                            let depth = dug.rock.top(p.column) - p.height;
+                            let depth = dug.rock.ground(p.fine) - p.height;
                             let vein = dug.rock.vein(at, depth).unwrap();
                             assert_eq!(vein.mineral, geode.mineral);
                             assert!(vein.within > 0.0);
@@ -1331,7 +1364,7 @@ mod tests {
         for (a, b, h) in [(0.125, 0.125, 3.0), (31.9, 4.4, -20.0), (16.5, 16.5, 0.0)] {
             let p = rock.point([first[0] + a, first[1] + b], h);
             let q = rock.locate(p.at);
-            assert_eq!(p.column, q.column);
+            assert_eq!((p.column, p.fine), (q.column, q.fine));
             assert!((p.height - q.height).abs() < 1e-6);
             assert_eq!(rock.plot_under(p.at), rock.plot);
         }
@@ -1387,7 +1420,7 @@ mod tests {
         };
         let a = Rock::new(&terrain, &makeup, plot);
         let edge = [f64::from(beside.x * CHUNK), f64::from(plot.y * CHUNK) + 9.1];
-        let top = a.top([edge[0] as i64, edge[1] as i64]);
+        let top = a.ground(a.fine(edge));
         let at = a.point([edge[0] - 0.2, edge[1]], top - 0.2).at;
         let strokes = [Stroke::new(at, Tool::Laser).unwrap()];
         let of = |p: Plot| (p == plot).then_some(strokes.as_slice());
@@ -1398,7 +1431,7 @@ mod tests {
             let across = [edge[0] - 0.7 + f64::from(k % 8) * 0.2, edge[1]];
             let h = top - f64::from(k / 8) * 0.1 - 0.05;
             let (p, q) = (a.rock.point(across, h), b.rock.point(across, h));
-            let top = a.rock.top(p.column);
+            let top = a.rock.ground(p.fine);
             let (d, e) = (a.density(&p, top), b.density(&q, top));
             assert!((d - e).abs() < 1e-3, "{d} {e}");
         }

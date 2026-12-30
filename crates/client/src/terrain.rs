@@ -1,7 +1,7 @@
 //! The ground of the planets and the moons, made of voxels, streamed: each body is a cube blown up
 //! into a sphere, every face a quadtree of square chunks of [`CHUNK`] by [`CHUNK`] columns of
-//! blocks. Near the camera the chunks split into four, their blocks half as big, down to half a
-//! metre; far off they merge back, down to six chunks for a whole world. Nothing of it is kept:
+//! blocks. Near the camera the chunks split into four, their blocks half as big, down to the ground's
+//! finest, a few centimetres; far off they merge back, down to six chunks for a whole world. Nothing of it is kept:
 //! chunks are built in the background from the body's seed (`mmo_protocol::terrain`) when the
 //! camera comes near, and dropped when it goes.
 //!
@@ -67,7 +67,8 @@ pub struct Ground {
     pub body: Body,
     pub terrain: Terrain,
     pub material: Handle<StandardMaterial>,
-    deepest: u8,
+    /// Its finest level.
+    finest: u8,
     chunks: HashMap<Node, Slot>,
     /// The chunks the quadtree held last time, split or not.
     tree: HashSet<Node>,
@@ -79,7 +80,7 @@ impl Ground {
             body,
             terrain,
             material,
-            deepest: terrain.deepest(),
+            finest: terrain.finest(),
             chunks: HashMap::new(),
             tree: HashSet::new(),
         }
@@ -142,6 +143,17 @@ impl Node {
     /// The direction through its middle.
     fn middle(self) -> DVec3 {
         self.direction(CHUNK as f64 / 2.0, CHUNK as f64 / 2.0)
+    }
+
+    /// The chunk of that level it is in, or itself.
+    fn up_to(self, level: u8) -> Node {
+        let up = self.level.saturating_sub(level);
+        Node {
+            face: self.face,
+            level: self.level - up,
+            x: self.x >> up,
+            y: self.y >> up,
+        }
     }
 
     /// About how wide the chunk is on the ground, metres.
@@ -290,7 +302,7 @@ fn build_chunk(terrain: Terrain, node: Node) -> ChunkMesh {
                     quad([a * low, b * low, b * high, a * high], out, dark);
                 }
                 if edge {
-                    let (low, deep) = (level(low), level(low - 3.0 * block));
+                    let (low, deep) = (level(low), level(low - (3.0 * block).max(0.8)));
                     quad([a * deep, b * deep, b * low, a * low], dir, color);
                 }
             }
@@ -395,9 +407,8 @@ fn ground_color(terrain: &Terrain, dir: DVec3, elevation: f64, slope: f64) -> [f
     [c[0] * grain, c[1] * grain, c[2] * grain, 1.0]
 }
 
-/// The colour of a column of the finest blocks, as [`build_chunk`] gives it.
-pub fn block_color(terrain: &Terrain, face: u8, column: [i64; 2]) -> [f32; 4] {
-    let level = terrain.deepest();
+/// The colour of a column of blocks of a level, as [`build_chunk`] gives it.
+pub fn block_color(terrain: &Terrain, level: u8, face: u8, column: [i64; 2]) -> [f32; 4] {
     let at = |i: i64, j: i64| terrain.column(level, face, column[0] + i, column[1] + j);
     let (dir, _, ground) = at(0, 0);
     let spacing =
@@ -463,32 +474,65 @@ impl Eye {
     }
 }
 
+/// When a chunk splits: once the camera is nearer than so many times its width; the small ones, from
+/// that level on, are given more, for what lies about one's feet to be fine as far as one looks at it.
+#[derive(Clone, Copy)]
+struct Reach {
+    far: f64,
+    near: f64,
+    from: u8,
+}
+
+impl Reach {
+    fn new(terrain: &Terrain, graphics: &Graphics) -> Self {
+        let far = graphics.ground_split();
+        Reach {
+            far,
+            near: if terrain.fine > 0 {
+                graphics.ground_near().max(far)
+            } else {
+                far
+            },
+            // (Their blocks a metre wide.)
+            from: terrain.deepest().saturating_sub(1),
+        }
+    }
+
+    fn of(&self, level: u8) -> f64 {
+        if level >= self.from {
+            self.near
+        } else {
+            self.far
+        }
+    }
+}
+
 /// The chunks the camera wants: split where it is near, merged where it is far or where the body
 /// itself hides them.
 fn wanted(
     node: Node,
     eyes: &[Eye],
     radius: f64,
-    deepest: u8,
-    split: f64,
+    finest: u8,
+    split: Reach,
     before: &HashSet<Node>,
     tree: &mut HashSet<Node>,
 ) {
     tree.insert(node);
-    if node.level >= deepest {
+    if node.level >= finest {
         return;
     }
     let middle = node.middle();
     let width = node.width(radius);
     let was_split = before.contains(&node.children()[0]);
-    let reach = split + if was_split { MERGE } else { 0.0 };
+    let reach = split.of(node.level) + if was_split { MERGE } else { 0.0 };
     let splits = eyes.iter().any(|eye| {
         eye.at.distance(middle * radius) < reach * width
             && eye.at.angle_between(middle) < eye.horizon + width / radius
     });
     if splits {
         for child in node.children() {
-            wanted(child, eyes, radius, deepest, split, before, tree);
+            wanted(child, eyes, radius, finest, split, before, tree);
         }
     }
 }
@@ -561,7 +605,6 @@ fn stream_ground(
         Way::Land { site } => Some(site),
         _ => None,
     });
-    let split = graphics.ground_split();
     let (most_building, most_new) = graphics.ground_speed();
     let pool = AsyncComputeTaskPool::get();
     let mut in_flight = planets
@@ -579,6 +622,9 @@ fn stream_ground(
         let spin = spin_of(&cosmos, ground.body, now);
         let local = camera_in_planet(camera_at, at.0, spin);
         let radius = ground.terrain.radius;
+        let split = Reach::new(&ground.terrain, &graphics);
+        // The chunks that are plots, for those who dig.
+        let plots = ground.terrain.deepest();
 
         let mut eyes = vec![Eye::new(&ground.terrain, local)];
         // Where the player's ship is about to land, the ground is made ready on the way down.
@@ -602,7 +648,7 @@ fn stream_ground(
                 root,
                 &eyes,
                 radius,
-                ground.deepest,
+                ground.finest,
                 split,
                 &ground.tree,
                 &mut tree,
@@ -648,30 +694,27 @@ fn stream_ground(
                 Transform::from_rotation(spin.as_quat()),
                 Visibility::Hidden,
             ));
-            if node.level + graphics.ground_shadows() <= ground.deepest {
+            let shadows = graphics.ground_shadows();
+            if shadows == 0 || node.level + shadows <= plots {
                 entity.insert(bevy::light::NotShadowCaster);
             }
             *slot = Slot::Ready(entity.id(), 0);
         }
 
-        // Missing chunks are started, coarse ones first, then the nearest.
-        let mut missing: Vec<Node> = tree
+        // Missing chunks are started, those that are the largest in sight first: what is at one's
+        // feet does not wait for the whole horizon.
+        let mut missing: Vec<(f64, Node)> = tree
             .iter()
             .filter(|node| !ground.chunks.contains_key(node))
-            .copied()
-            .collect();
-        missing.sort_by(|a, b| {
-            a.level.cmp(&b.level).then_with(|| {
-                let far = |n: &Node| {
-                    let at = n.middle() * radius;
-                    eyes.iter()
-                        .map(|eye| eye.at.distance_squared(at))
-                        .fold(f64::INFINITY, f64::min)
-                };
-                far(a).total_cmp(&far(b))
+            .map(|node| {
+                let at = node.middle() * radius;
+                let far = eyes.iter().map(|eye| eye.at.distance(at));
+                let far = far.fold(f64::INFINITY, f64::min);
+                (far / node.width(radius), *node)
             })
-        });
-        for node in missing {
+            .collect();
+        missing.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.level.cmp(&b.1.level)));
+        for (_, node) in missing {
             if in_flight >= most_building {
                 break;
             }
@@ -696,16 +739,21 @@ fn stream_ground(
         }
         let show: HashSet<Entity> = show.into_iter().collect();
         let dug = covered.body == Some(ground.body);
+        if dug {
+            covered.chunks.values_mut().for_each(|cover| *cover = false);
+        }
         for (node, slot) in &ground.chunks {
             if let Slot::Ready(entity, _) = slot
                 && let Ok(mut v) = visibility.get_mut(*entity)
             {
                 let mut seen = show.contains(entity);
                 if dug
-                    && node.level == ground.deepest
-                    && let Some(cover) = covered.chunks.get_mut(&(node.face, node.x, node.y))
+                    && node.level >= plots
+                    && let plot = node.up_to(plots)
+                    && let Some(cover) = covered.chunks.get_mut(&(plot.face, plot.x, plot.y))
                 {
-                    *cover = seen;
+                    // (Itself, or any finer one in it.)
+                    *cover |= seen;
                     seen = false;
                 }
                 let wanted = if seen {
@@ -770,8 +818,8 @@ mod tests {
                 root,
                 std::slice::from_ref(&eye),
                 terrain.radius,
-                terrain.deepest(),
-                Graphics::default().ground_split(),
+                terrain.finest(),
+                Reach::new(terrain, &Graphics::default()),
                 &HashSet::new(),
                 &mut tree,
             );
@@ -788,7 +836,14 @@ mod tests {
             x: 200_000,
             y: 310_000,
         };
-        for node in Node::roots().chain([deep]) {
+        let finest = Node {
+            level: terrain.finest(),
+            x: deep.x << terrain.fine,
+            y: deep.y << terrain.fine,
+            ..deep
+        };
+        assert_eq!(finest.up_to(terrain.deepest()), deep);
+        for node in Node::roots().chain([deep, finest]) {
             let chunk = build_chunk(terrain, node);
             assert!(chunk.positions.len() >= (CHUNK * CHUNK * 4) as usize);
             for t in chunk.indices.chunks(3) {
@@ -835,8 +890,8 @@ mod tests {
             let ground = terrain.radius + terrain.top(v3(up));
             let standing = tree(&terrain, up * (ground + 1.7));
             let finest = standing.iter().map(|n| n.level).max().unwrap();
-            assert_eq!(finest, terrain.deepest());
-            assert!(leaves(&standing) < 650, "{} chunks", leaves(&standing));
+            assert_eq!(finest, terrain.finest());
+            assert!(leaves(&standing) < 1_000, "{} chunks", leaves(&standing));
             let orbit = tree(&terrain, up * (terrain.radius + 400_000.0));
             assert!(leaves(&orbit) < 250, "{} chunks", leaves(&orbit));
         }
@@ -856,9 +911,11 @@ mod tests {
             let (foot, turn) = site.placed();
             let (foot, turn) = (dvec(foot), DQuat::from_array(turn));
             let feet = foot + turn * DVec3::new(x.into(), site.height(x, z).into(), z.into());
-            let (face, cell) = terrain.cell_of(v3(feet.normalize()));
+            let n = f64::from(Terrain::columns(terrain.finest()));
+            let (face, s, t) = mmo_protocol::terrain::face_of(v3(feet.normalize()));
+            let cell = [s, t].map(|a| ((a + 1.0) * 0.5 * n) as u32);
             for up in 0..4 {
-                let level = terrain.deepest() - up;
+                let level = terrain.finest() - up;
                 let columns = cell.map(|c| c >> up);
                 let node = Node {
                     face,

@@ -247,7 +247,7 @@ impl Digs {
         match self.plots.get(&world.plot_at(out))? {
             Plotted::There(plot) if plot.ready => {
                 let p = plot.dug.rock.locate(plot.local(out));
-                Some(plot.dug.density(&p, plot.skin.top(p.column)))
+                Some(plot.dug.density(&p, plot.skin.top(p.fine)))
             }
             _ => None,
         }
@@ -338,7 +338,7 @@ impl Digs {
             Some(Plotted::There(there)) => {
                 let local = there.local(out);
                 let p = there.dug.rock.locate(local);
-                let depth = there.skin.top(p.column) - p.height;
+                let depth = there.skin.top(p.fine) - p.height;
                 (local, there.dug.rock.vein(local, depth))
             }
             _ => {

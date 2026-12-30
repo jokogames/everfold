@@ -487,6 +487,8 @@ fn receive(
     for event in connection.drain() {
         match event {
             NetEvent::Message(ServerMessage::Welcome(welcome)) => {
+                mmo_protocol::terrain::set_fine(welcome.ground);
+                mmo_protocol::terrain::settle(welcome.settled.clone());
                 status.text.clear();
                 commands.insert_resource(Session {
                     name: last_name.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
@@ -618,6 +620,18 @@ fn receive(
                 });
             }
             NetEvent::Message(
+                message @ (ServerMessage::WorldPut { .. }
+                | ServerMessage::World { .. }
+                | ServerMessage::Made { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::worlds::WorldNews>()
+                        .0
+                        .push(message);
+                });
+            }
+            NetEvent::Message(
                 message @ (ServerMessage::Linked { .. } | ServerMessage::Signals { .. }),
             ) => {
                 commands.queue(move |world: &mut World| {
@@ -647,6 +661,8 @@ fn receive(
                 ) {
                     let copy = message.clone();
                     commands.queue(move |world: &mut World| {
+                        let news = &mut world.resource_mut::<crate::worlds::WorldNews>().0;
+                        news.push(copy.clone());
                         world.resource_mut::<crate::logic::LogicNews>().0.push(copy);
                     });
                 }

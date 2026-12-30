@@ -197,7 +197,7 @@ impl Galaxy {
         // The stroke is of the plot it is in, not too deep, and not on a city's ground.
         let point = warm.rock.locate(at);
         let up = Site::new(terrain, plot.frame()).up();
-        let depth = warm.top(point.column) - point.height;
+        let depth = warm.top(point.fine) - point.height;
         if warm.rock.plot_under(at) != plot
             || depth > dig::DEEPEST
             || mmo_protocol::town::away(&terrain, up).is_some_and(|far| far < dig::TOWN)

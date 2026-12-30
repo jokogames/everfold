@@ -218,7 +218,11 @@ async fn play(door: &impl Door, name: &str, rng: &mut Rng) -> Result<()> {
             .context("no welcome in time")?
             .context("closed before the welcome")??;
         match heard {
-            ServerMessage::Welcome(welcome) => break welcome,
+            ServerMessage::Welcome(welcome) => {
+                mmo_protocol::terrain::set_fine(welcome.ground);
+                mmo_protocol::terrain::settle(welcome.settled.clone());
+                break welcome;
+            }
             ServerMessage::Rejected { reason } => return Err(Refused(reason).into()),
             _ => {}
         }

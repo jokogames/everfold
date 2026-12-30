@@ -784,7 +784,7 @@ pub struct VoxelMaterials {
 
 impl VoxelMaterials {
     /// Gives a mesh its finish's material.
-    fn put_on(&self, part: &mut EntityCommands, finish: Finish) {
+    pub fn put_on(&self, part: &mut EntityCommands, finish: Finish) {
         match self.plain.get(&finish) {
             Some(plain) => part.insert(MeshMaterial3d(plain.clone())),
             None => part.insert(MeshMaterial3d(self.screen.clone())),

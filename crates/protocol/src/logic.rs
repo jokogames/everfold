@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::small::{Divided, Small};
+use crate::world::{Id, Latch, Port};
 
 /// The kinds, in the order of their paints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,9 +70,11 @@ pub enum Kind {
     Range,
     /// A door: gone while its signal is on.
     Shutter,
+    /// A whole region in a block ([`crate::world`]).
+    World,
 }
 
-pub const KINDS: [Kind; 21] = [
+pub const KINDS: [Kind; 22] = [
     Kind::And,
     Kind::Or,
     Kind::Not,
@@ -93,6 +96,7 @@ pub const KINDS: [Kind; 21] = [
     Kind::SeekBeacon,
     Kind::Range,
     Kind::Shutter,
+    Kind::World,
 ];
 
 /// The paint of the first kind; the others follow. A paint is what voxel edits keep: kinds are
@@ -128,16 +132,17 @@ const fn run(paint: u8, kind: u8, kinds: u8, ways: u8) -> Run {
     }
 }
 
-const RUNS: [Run; 5] = [
+const RUNS: [Run; 6] = [
     run(FIRST, 0, 6, 1),
     run(62, 6, 2, 6),
     run(86, 8, 5, 1),
     run(96, 13, 7, 6),
     run(180, 20, 1, 1),
+    run(182, 21, 1, 1),
 ];
 
 /// The last paint of all.
-pub const LAST: u8 = RUNS[4].end() - 1;
+pub const LAST: u8 = RUNS[5].end() - 1;
 
 fn run_of(paint: u8) -> Option<&'static Run> {
     RUNS.iter().find(|r| (r.paint..r.end()).contains(&paint))
@@ -172,29 +177,42 @@ pub const LINK_REACH: i32 = 256;
 pub type Cell = [i32; 3];
 
 /// Where a block is: a whole cell, or part of one ([`crate::small`]). Told and kept as three
-/// numbers, or seven: its grain and where it is in its cell follow.
+/// numbers, or seven: its grain and where it is in its cell follow; or eight, for a port of a
+/// block that holds a world ([`crate::world`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Spot {
     pub cell: Cell,
     pub small: Small,
+    /// Which port of it; 0, the block itself.
+    pub port: u8,
 }
 
 impl From<Cell> for Spot {
     fn from(cell: Cell) -> Self {
-        Spot {
-            cell,
-            small: Small::WHOLE,
-        }
+        Spot::new(cell, Small::WHOLE)
     }
 }
 
 impl PartialEq<Cell> for Spot {
     fn eq(&self, cell: &Cell) -> bool {
-        self.cell == *cell && self.is_whole()
+        self.cell == *cell && self.is_whole() && self.port == 0
     }
 }
 
 impl Spot {
+    pub fn new(cell: Cell, small: Small) -> Self {
+        Spot {
+            cell,
+            small,
+            port: 0,
+        }
+    }
+
+    /// The block it is a port of.
+    pub fn block(self) -> Self {
+        Spot { port: 0, ..self }
+    }
+
     pub fn is_whole(&self) -> bool {
         self.small.grain == 0
     }
@@ -209,18 +227,24 @@ impl Spot {
 impl Serialize for Spot {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let [x, y, z] = self.cell;
-        if self.is_whole() {
-            return self.cell.serialize(to);
-        }
         let [a, b, c] = self.small.at.map(i32::from);
-        [x, y, z, i32::from(self.small.grain), a, b, c].serialize(to)
+        let grain = i32::from(self.small.grain);
+        match (grain, i32::from(self.port)) {
+            (0, 0) => self.cell.serialize(to),
+            (_, 0) => [x, y, z, grain, a, b, c].serialize(to),
+            (_, port) => [x, y, z, grain, a, b, c, port].serialize(to),
+        }
     }
 }
 
 impl<'de> Deserialize<'de> for Spot {
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
         let numbers = Vec::<i32>::deserialize(from)?;
-        let spot = match numbers[..] {
+        let (numbers, port) = match numbers[..] {
+            [.., port] if numbers.len() == 8 => (&numbers[..7], u8::try_from(port).ok()),
+            _ => (&numbers[..], Some(0)),
+        };
+        let spot = match *numbers {
             [x, y, z] => Some(Spot::from([x, y, z])),
             [x, y, z, grain, a, b, c] => {
                 let part = |n: i32| u16::try_from(n).ok();
@@ -230,13 +254,13 @@ impl<'de> Deserialize<'de> for Spot {
                         at: [part(a)?, part(b)?, part(c)?],
                     })
                 });
-                small.filter(Small::is_sane).map(|small| Spot {
-                    cell: [x, y, z],
-                    small,
-                })
+                small
+                    .filter(Small::is_sane)
+                    .map(|small| Spot::new([x, y, z], small))
             }
             _ => None,
         };
+        let spot = spot.zip(port).map(|(spot, port)| Spot { port, ..spot });
         spot.ok_or_else(|| serde::de::Error::custom("no place of a block"))
     }
 }
@@ -312,6 +336,7 @@ impl Kind {
                 | Kind::Pulse
                 | Kind::Activator
                 | Kind::Delay
+                | Kind::World
         )
     }
 
@@ -363,6 +388,8 @@ impl Kind {
             (Kind::Range, true) => "Capteur : obstacle",
             (Kind::Shutter, false) => "Shutter",
             (Kind::Shutter, true) => "Volet",
+            (Kind::World, false) => "World in a block",
+            (Kind::World, true) => "Monde en bloc",
         }
     }
 }
@@ -433,6 +460,25 @@ pub struct Circuit {
     tick: u64,
     /// Finding its state again: no activator turns.
     settling: bool,
+    /// The pulses, which beat without being told.
+    pulses: BTreeSet<Spot>,
+    /// The blocks that hold a world, and the ports of them all: whether each says something out.
+    chips: BTreeMap<Spot, Chip>,
+    ports: BTreeMap<Spot, bool>,
+    /// What those of its gates that are ports are told from outside.
+    outside: BTreeMap<Spot, bool>,
+    /// Whether an activator turned, here or in a block: there is something new to keep.
+    turned: bool,
+}
+
+/// A circuit in a block of another.
+#[derive(Debug, Clone, Default)]
+struct Chip {
+    world: Id,
+    circuit: Circuit,
+    /// The gate of each port, the first of them numbered 1; and back, for those that say.
+    gates: Vec<Spot>,
+    exits: BTreeMap<Spot, u8>,
 }
 
 impl Circuit {
@@ -487,12 +533,78 @@ impl Circuit {
     pub fn settle(&mut self) {
         self.settling = true;
         for _ in 0..64 {
-            if self.pending.is_empty() {
+            if !self.waits() {
                 break;
             }
             self.step();
         }
         self.settling = false;
+    }
+
+    /// Whether something in it is yet to answer.
+    fn waits(&self) -> bool {
+        !self.pending.is_empty() || self.chips.values().any(|c| c.circuit.waits())
+    }
+
+    /// A block that holds a world set: its circuit, and its ports, to link then.
+    pub fn put(&mut self, at: Spot, world: Id, circuit: Circuit, ports: &[Port]) {
+        self.set(at, 0);
+        self.set(at, Kind::World.paint());
+        let mut chip = Chip {
+            world,
+            circuit,
+            ..Chip::default()
+        };
+        for (port, number) in ports.iter().zip(1..=u8::MAX) {
+            let spot = Spot { port: number, ..at };
+            self.ports.insert(spot, port.out);
+            chip.gates.push(port.at);
+            if port.out {
+                chip.exits.insert(port.at, number);
+                if chip.circuit.on.contains(&port.at) {
+                    self.on.insert(spot);
+                }
+            }
+        }
+        self.chips.insert(at, chip);
+    }
+
+    /// The blocks in it that hold a world, and which.
+    pub fn blocks(&self) -> Vec<(Spot, Id)> {
+        self.chips.iter().map(|(at, c)| (*at, c.world)).collect()
+    }
+
+    /// Its gates, and those of the blocks in it.
+    pub fn gates(&self) -> usize {
+        let within = self.chips.values().map(|c| c.circuit.gates());
+        self.kinds.len() + within.sum::<usize>()
+    }
+
+    /// What is kept of its state.
+    pub fn latch(&self) -> Latch {
+        Latch {
+            on: self.latched(),
+            within: (self.chips.iter())
+                .map(|(at, chip)| (*at, chip.circuit.latch()))
+                .filter(|(_, latch)| !latch.is_empty())
+                .collect(),
+        }
+    }
+
+    /// Whether a link may start there: a gate, or a port that says something.
+    fn starts(&self, at: &Spot) -> bool {
+        match self.ports.get(at) {
+            Some(out) => *out,
+            None => self.kinds.get(at).is_some_and(|k| *k != Kind::World) && at.port == 0,
+        }
+    }
+
+    /// Whether one may end there.
+    fn ends(&self, at: &Spot) -> bool {
+        match self.ports.get(at) {
+            Some(out) => !out,
+            None => self.kinds.get(at) != Some(&Kind::World) && at.port == 0,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -596,7 +708,11 @@ impl Circuit {
             at: [u16::MAX; 3],
         };
         let cell = at.cell;
-        let here = Spot::from(cell)..=Spot { cell, small: last };
+        let here = Spot::from(cell)..=Spot {
+            cell,
+            small: last,
+            port: u8::MAX,
+        };
         let gone: Vec<Spot> = self
             .kinds
             .range(here)
@@ -610,6 +726,23 @@ impl Circuit {
     }
 
     fn set_one(&mut self, at: Spot, paint: u8) {
+        // (Set again as it was: nothing of a world changes.)
+        if self.kinds.get(&at) == Some(&Kind::World) && Kind::of(paint) != Some(Kind::World) {
+            self.chips.remove(&at);
+            let ports = Spot { port: 1, ..at }..=Spot {
+                port: u8::MAX,
+                ..at
+            };
+            let ports: Vec<Spot> = self.ports.range(ports).map(|(p, _)| *p).collect();
+            for port in ports {
+                self.ports.remove(&port);
+                self.forget(port);
+            }
+        }
+        self.pulses.remove(&at);
+        if Kind::of(paint) == Some(Kind::Pulse) {
+            self.pulses.insert(at);
+        }
         match Kind::of(paint) {
             Some(kind) => {
                 if self.kinds.insert(at, kind) != Some(kind) {
@@ -631,15 +764,27 @@ impl Circuit {
                     }
                 }
                 if paint == 0 {
-                    for parent in self.parents.remove(&at).unwrap_or_default() {
-                        if let Some(c) = self.children.get_mut(&parent) {
-                            c.remove(&at);
-                        }
-                    }
-                    self.on.remove(&at);
+                    self.forget(at);
                 }
             }
         }
+    }
+
+    /// All its links gone, and what it was with them.
+    fn forget(&mut self, at: Spot) {
+        for child in self.children.remove(&at).unwrap_or_default() {
+            self.unlink_parent(at, child);
+        }
+        for parent in self.parents.remove(&at).unwrap_or_default() {
+            if let Some(c) = self.children.get_mut(&parent) {
+                c.remove(&at);
+                if c.is_empty() {
+                    self.children.remove(&parent);
+                }
+            }
+        }
+        self.on.remove(&at);
+        self.pending.remove(&at);
     }
 
     fn unlink_parent(&mut self, parent: Spot, child: Spot) {
@@ -660,7 +805,7 @@ impl Circuit {
             .map(|i| (from.cell[i] - to.cell[i]).abs())
             .max()
             .unwrap_or(0);
-        if from == to || !self.kinds.contains_key(&from) || far > LINK_REACH {
+        if from == to || !self.starts(&from) || !self.ends(&to) || far > LINK_REACH {
             return None;
         }
         if self.children.get(&from).is_some_and(|c| c.contains(&to)) {
@@ -691,6 +836,14 @@ impl Circuit {
     /// E on an activator: it turns. Whether it was one.
     pub fn press(&mut self, at: impl Into<Spot>) -> bool {
         let at = at.into();
+        // (On a port: the one in there.)
+        if at.port > 0 {
+            let chip = self.chips.get_mut(&at.block());
+            return chip.is_some_and(|chip| {
+                let gate = chip.gates.get(usize::from(at.port) - 1).copied();
+                gate.is_some_and(|gate| chip.circuit.press(gate))
+            });
+        }
         if self.kinds.get(&at) != Some(&Kind::Activator) {
             return false;
         }
@@ -709,11 +862,17 @@ impl Circuit {
         }
     }
 
+    /// Whether an activator turned since this was last asked, in it or in its blocks.
+    pub fn take_turned(&mut self) -> bool {
+        std::mem::take(&mut self.turned)
+    }
+
     /// Whether a step could change anything.
     pub fn busy(&self) -> bool {
         !self.pending.is_empty()
             || !self.pressed.is_empty()
-            || self.kinds.values().any(|k| *k == Kind::Pulse)
+            || !self.pulses.is_empty()
+            || self.chips.values().any(|c| c.circuit.busy())
     }
 
     /// One tick: what turned on or off, each voxel with its state now. Every voxel looked at
@@ -724,12 +883,7 @@ impl Circuit {
         let beat = phase >= BEAT - FLASH;
         let mut todo: BTreeSet<Spot> = std::mem::take(&mut self.pending);
         if phase == 0 || phase == BEAT - FLASH {
-            todo.extend(
-                self.kinds
-                    .iter()
-                    .filter(|(_, k)| **k == Kind::Pulse)
-                    .map(|(at, _)| *at),
-            );
+            todo.extend(self.pulses.iter().copied());
         }
         let mut changed = Vec::new();
         let pressed = std::mem::take(&mut self.pressed);
@@ -737,8 +891,23 @@ impl Circuit {
         let mut counting = Vec::new();
         for at in todo {
             let parents = self.parents.get(&at);
-            let count = parents.map_or(0, BTreeSet::len);
-            let lit = parents.map_or(0, |p| p.iter().filter(|p| self.on.contains(*p)).count());
+            let mut count = parents.map_or(0, BTreeSet::len);
+            let mut lit = parents.map_or(0, |p| p.iter().filter(|p| self.on.contains(*p)).count());
+            // (What it is told from outside the block it is in: one parent more.)
+            if let Some(told) = self.outside.get(&at) {
+                count += 1;
+                lit += usize::from(*told);
+            }
+            match self.ports.get(&at) {
+                // (It says what its gate does, whatever happens round it.)
+                Some(true) => continue,
+                Some(false) => {
+                    if let Some(chip) = self.chips.get_mut(&at.block()) {
+                        chip.told(at.port, (count > 0).then_some(lit > 0));
+                    }
+                }
+                None => {}
+            }
             let was = self.on.contains(&at);
             let now = match self.kinds.get(&at) {
                 Some(Kind::And) => count > 0 && lit == count,
@@ -786,6 +955,8 @@ impl Circuit {
                     }
                     was ^ (coming && !self.settling)
                 }
+                // (Its ports speak for it.)
+                Some(Kind::World) => false,
                 None => lit > 0,
             };
             if now != was {
@@ -793,8 +964,23 @@ impl Circuit {
             }
         }
         self.pending.extend(counting);
+        let settling = self.settling;
+        for (at, chip) in &mut self.chips {
+            if !chip.circuit.busy() {
+                continue;
+            }
+            chip.circuit.settling = settling;
+            for (gate, now) in chip.circuit.step() {
+                if let Some(port) = chip.exits.get(&gate) {
+                    changed.push((Spot { port: *port, ..*at }, now));
+                }
+            }
+            chip.circuit.settling = false;
+            self.turned |= chip.circuit.take_turned();
+        }
         // All at once, then their children answer at the next tick.
         for &(at, now) in &changed {
+            self.turned |= self.kinds.get(&at) == Some(&Kind::Activator);
             if now {
                 self.on.insert(at);
             } else {
@@ -810,6 +996,22 @@ impl Circuit {
             changed.push((at, self.on.contains(&at)));
         }
         changed
+    }
+}
+
+impl Chip {
+    /// What a port is told now; `None` when nothing is linked to it.
+    fn told(&mut self, port: u8, now: Option<bool>) {
+        let Some(gate) = self.gates.get(usize::from(port) - 1).copied() else {
+            return;
+        };
+        let was = match now {
+            Some(now) => self.circuit.outside.insert(gate, now),
+            None => self.circuit.outside.remove(&gate),
+        };
+        if was != now {
+            self.circuit.pending.insert(gate);
+        }
     }
 }
 
@@ -1044,10 +1246,7 @@ mod tests {
             at: [x, 0, 0],
         };
         let cell = [1, 2, 3];
-        let at = |x: u16| Spot {
-            cell,
-            small: small(x),
-        };
+        let at = |x: u16| Spot::new(cell, small(x));
         let mut divided = Divided::default();
         for (x, kind) in [Kind::Activator, Kind::Not, Kind::Not].iter().enumerate() {
             divided.set(cell, small(x as u16), kind.paint(), 0);
