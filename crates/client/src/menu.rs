@@ -375,7 +375,14 @@ fn despawn_menu(
 #[derive(Resource)]
 pub struct LastName(pub String);
 
-fn connect(commands: &mut Commands, status: &mut MenuStatus, server: &ServerAddress, name: &str) {
+/// `keep`: the name is the player's own, proposed again the next time.
+fn connect(
+    commands: &mut Commands,
+    status: &mut MenuStatus,
+    server: &ServerAddress,
+    name: &str,
+    keep: bool,
+) {
     if status.connecting {
         return;
     }
@@ -392,7 +399,9 @@ fn connect(commands: &mut Commands, status: &mut MenuStatus, server: &ServerAddr
     status.text = format!("{} {name}...", t("Boarding", "Embarquement de"));
     status.error = false;
     status.connecting = true;
-    crate::memory::keep_name(&name);
+    if keep {
+        crate::memory::keep_name(&name);
+    }
     commands.insert_resource(LastName(name.clone()));
     commands.insert_resource(Connection::open(server.0.clone(), name));
 }
@@ -433,7 +442,7 @@ fn buttons(
             field.queue_edit(bevy::text::TextEdit::Insert(random_name().into()));
         } else if connect_button {
             let name = field.value().to_string();
-            connect(&mut commands, &mut status, &server, &name);
+            connect(&mut commands, &mut status, &server, &name, true);
         }
     }
 }
@@ -455,7 +464,7 @@ fn enter_key(
         && let Ok(field) = fields.single()
     {
         let name = field.value().to_string();
-        connect(&mut commands, &mut status, &server, &name);
+        connect(&mut commands, &mut status, &server, &name, !auto);
     }
 }
 
