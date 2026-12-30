@@ -66,8 +66,8 @@ struct Tier {
 const PATCHES: [Tier; TIERS] = [
     Tier {
         span: 5,
-        full: 120.0,
-        seen: 44.0,
+        full: 80.0,
+        seen: 34.0,
         fine: 0.0,
         single: 0.0,
     },
@@ -81,9 +81,9 @@ const PATCHES: [Tier; TIERS] = [
     Tier {
         span: 8,
         full: 30.0,
-        seen: 1_100.0,
-        fine: 120.0,
-        single: 280.0,
+        seen: 850.0,
+        fine: 60.0,
+        single: 230.0,
     },
     Tier {
         span: 11,
@@ -848,7 +848,7 @@ mod tests {
                 let mean = |k: usize| faces.iter().map(|f| f[k]).sum::<usize>() / faces.len();
                 println!("{life:?} {tier}: {} {} {} faces", mean(0), mean(1), mean(2));
             }
-            assert!(forms.len() >= 9, "{life:?}: {forms:?}");
+            assert!(forms.len() >= 8, "{life:?}: {forms:?}");
         }
     }
 
@@ -862,8 +862,10 @@ mod tests {
         for tier in 0..TIERS {
             let span = PATCHES[tier].span;
             let n = Terrain::columns(terrain.deepest()) >> span;
-            for k in 0..40 {
-                let key = (tier, 2, n / 3 + k * 31 % n / 4, n / 2 + k * 17 % n / 4);
+            // (All over a face: some of it is sea, or bare.)
+            for k in 0..60u32 {
+                let part = |of: u32| (u64::from(n) * u64::from(k * of % 60) / 60) as u32;
+                let key = (tier, 2, part(7), part(1));
                 let a = plants_of(key, id, &terrain, &flora, 1.0);
                 let b = plants_of(key, id, &terrain, &flora, 1.0);
                 assert_eq!(a.len(), b.len());
