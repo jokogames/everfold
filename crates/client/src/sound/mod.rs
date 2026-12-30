@@ -44,7 +44,7 @@ impl Plugin for SoundPlugin {
             .add_systems(Update, (make, choose, start_loops, clicks, tidy))
             .add_systems(
                 Update,
-                (steps, flight, events)
+                (steps, flight, events, fights)
                     .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
             )
             .add_systems(PostUpdate, level);
@@ -93,6 +93,15 @@ enum Sound {
     Alarm,
     /// A pulse sent through the rock.
     Ping,
+    // A fight: guns, a beam, a missile leaving, what a shield and a hull take, a ship's end, a
+    // missile's eye on its target.
+    Gun,
+    Beam,
+    Missile,
+    OnShield,
+    OnHull,
+    Blast,
+    Locked,
     Click,
     Open,
     Close,
@@ -119,7 +128,7 @@ enum Sound {
 use Sound::*;
 
 /// In the order they are made: what is heard first, first.
-const ALL: [Sound; 35] = [
+const ALL: [Sound; 42] = [
     Click,
     Chords,
     StepDeck(0),
@@ -154,6 +163,13 @@ const ALL: [Sound; 35] = [
     Alarm,
     Ping,
     Laser,
+    Gun,
+    OnShield,
+    OnHull,
+    Beam,
+    Missile,
+    Locked,
+    Blast,
     Line,
 ];
 
@@ -172,6 +188,13 @@ impl Sound {
             Fall => synth::fall(),
             Alarm => synth::alarm(),
             Ping => synth::ping(),
+            Gun => synth::gun(),
+            Beam => synth::beam(),
+            Missile => synth::missile(),
+            OnShield => synth::on_shield(),
+            OnHull => synth::on_hull(),
+            Blast => synth::blast(),
+            Locked => synth::locked(),
             Landing => synth::landing(),
             Click => synth::click(),
             Open => synth::panel(true),
@@ -522,6 +545,38 @@ fn flight(
     // On a world, the bells are nearly alone.
     want(Bells, if on_world { 0.2 } else { 0.13 * room }, 1.0);
     want(Line, if aboard { 0.05 } else { 0.1 * room }, 1.0);
+}
+
+/// A fight: what the war counted since the last frame, each once however many there were.
+fn fights(
+    mut player: Speaker,
+    time: Res<Time>,
+    war: Res<crate::war::War>,
+    mut before: Local<Option<[u32; 8]>>,
+    mut quiet: Local<[f64; 8]>,
+) {
+    let was = before.replace(war.heard);
+    let Some(was) = was else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    // (In the order of `Heard`; and seconds before the same is heard again.)
+    let told = [
+        (Gun, 0.32, 0.05),
+        (Beam, 0.22, 0.1),
+        (Missile, 0.5, 0.1),
+        (OnShield, 0.35, 0.07),
+        (OnHull, 0.5, 0.07),
+        (Blast, 0.8, 0.12),
+        (Locked, 0.35, 0.3),
+        (Gun, 0.07, 0.13),
+    ];
+    for (k, (sound, loud, pause)) in told.into_iter().enumerate() {
+        if war.heard[k] > was[k] && now >= quiet[k] {
+            quiet[k] = now + pause;
+            player.play(sound, loud);
+        }
+    }
 }
 
 /// What was so at the last frame.

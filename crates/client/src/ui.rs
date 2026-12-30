@@ -336,7 +336,7 @@ pub enum Icon {
     Gate(Kind),
 }
 
-const ICONS: [Icon; 42] = [
+const ICONS: [Icon; 50] = [
     Icon::Journal,
     Icon::Compass,
     Icon::Ship,
@@ -379,6 +379,14 @@ const ICONS: [Icon; 42] = [
     Icon::Gate(Kind::Range),
     Icon::Gate(Kind::Shutter),
     Icon::Gate(Kind::World),
+    Icon::Gate(Kind::Cannon),
+    Icon::Gate(Kind::Lance),
+    Icon::Gate(Kind::Launcher),
+    Icon::Gate(Kind::SeekFoe),
+    Icon::Gate(Kind::Turret),
+    Icon::Gate(Kind::Shield),
+    Icon::Gate(Kind::Reactor),
+    Icon::Gate(Kind::Armour),
 ];
 
 /// The icons, white on nothing, tinted where they are used.
@@ -439,7 +447,8 @@ fn draw(icon: Icon) -> Image {
 fn gate(kind: Kind, p: Vec2) -> bool {
     const W: f32 = 0.06;
     // (The tall ones a little smaller, to stay in the tile.)
-    let tall = kind == Kind::Beacon || kind.is_sensor() || kind.is_drive();
+    let tall =
+        kind == Kind::Beacon || kind.is_sensor() || kind.is_drive() || kind.is_weapon();
     let p = if tall { p / 0.9 } else { p };
     let line = |a: [f32; 2], b: [f32; 2]| {
         let (a, b) = (Vec2::from(a), Vec2::from(b));
@@ -568,6 +577,41 @@ fn gate(kind: Kind, p: Vec2) -> bool {
                 [0.62, -0.62],
                 [-0.62, -0.62],
             ]) || (p.x.abs() < 0.22 && p.y.abs() < 0.22)
+        }
+        Kind::Cannon => {
+            path(&[[0.0, -0.62], [0.2, -0.62], [0.2, 0.16]]) || line([0.0, 0.32], [0.0, 0.7])
+        }
+        Kind::Lance => {
+            let ring = p.distance(Vec2::new(0.0, -0.4)) - 0.26;
+            ring.abs() < W || line([0.0, -0.4], [0.0, 0.72])
+        }
+        Kind::Launcher => path(&[
+            [0.0, 0.72],
+            [0.2, 0.4],
+            [0.2, -0.3],
+            [0.42, -0.62],
+            [0.0, -0.42],
+        ]),
+        Kind::SeekFoe => {
+            let r = low.length();
+            heading() || (r - 0.32).abs() < W || r < 0.12 || both([0.2, -0.22], [0.46, -0.22])
+        }
+        Kind::Turret => {
+            path(&[[0.0, -0.6], [0.52, -0.6], [0.34, -0.1], [0.0, -0.1]])
+                || both([0.15, -0.1], [0.15, 0.64])
+        }
+        Kind::Shield => path(&[[0.0, 0.7], [0.54, 0.46], [0.54, -0.1], [0.0, -0.72]]),
+        Kind::Reactor => {
+            (p.length() - 0.64).abs() < W
+                || line([0.12, 0.42], [-0.16, -0.02])
+                || line([-0.16, -0.02], [0.16, 0.02])
+                || line([0.16, 0.02], [-0.12, -0.42])
+        }
+        Kind::Armour => {
+            path(&[[0.0, 0.62], [0.62, 0.62], [0.62, -0.62], [0.0, -0.62]])
+                || line([-0.6, 0.0], [0.6, 0.0])
+                || line([0.0, 0.0], [0.0, 0.6])
+                || both([0.3, -0.6], [0.3, 0.0])
         }
         // A lens, and arrows to it or from it.
         Kind::Pull | Kind::Push => {

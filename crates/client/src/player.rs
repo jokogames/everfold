@@ -1084,6 +1084,7 @@ pub fn follow_camera(
     ) else {
         return;
     };
+    let shake = helm.as_ref().map_or(0.0, |h| h.shake);
     // At a ship's controls, the view follows the ship.
     // In its frame: the station's, a beacon's, or none in ultra-boost.
     if let Some((at, ship, parent, _)) = helm.and_then(|h| h.ship).and_then(|e| ships.get(e).ok()) {
@@ -1131,6 +1132,12 @@ pub fn follow_camera(
         view.translation += back * ship.extent * *aloof;
         camera.translation = frame.translation + frame.rotation * view.translation;
         camera.rotation = frame.rotation * view.rotation;
+        // (A blow.)
+        if shake > 0.0 {
+            let t = time.elapsed_secs();
+            let sway = Vec2::new((t * 53.0).sin(), (t * 67.0).cos()) * 0.012 * shake * shake;
+            camera.rotation *= Quat::from_rotation_y(sway.x) * Quat::from_rotation_x(sway.y);
+        }
         return;
     }
     *flown = None;

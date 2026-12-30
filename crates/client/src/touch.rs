@@ -212,6 +212,7 @@ fn fingers(
     }
     let playing = *screen.get() == Screen::Playing;
     let building = compas.is_some_and(|c| c.active);
+    let armed = helm.as_ref().is_some_and(|h| h.armed);
     let flying = helm.is_some_and(|h| h.ship.is_some());
 
     // What each new finger lands on: a pad, the interface, else the world.
@@ -333,6 +334,11 @@ fn fingers(
             Role::Pad(press) => {
                 if ended.is_none() {
                     held.push(*press);
+                }
+                // (The thumb that shoots aims too.)
+                if armed && flying && *press == Press::Mouse(MouseButton::Left) {
+                    let turns = deflected(off) * dt;
+                    motion.delta += turns / (crate::ship::MOUSE * graphics.mouse().abs());
                 }
             }
             Role::Interface(hits) => {
@@ -516,6 +522,10 @@ enum Does {
     /// The ground's rock: a tool taken out, then used.
     Tool,
     Dig,
+    /// The ship's weapons: out or away, the guns, the missiles.
+    Weapons,
+    Shoot,
+    Missile,
 }
 
 impl Does {
@@ -525,8 +535,11 @@ impl Does {
             Does::Act | Does::Return => KeyCode::KeyE,
             Does::Build | Does::PutAway => KeyCode::KeyB,
             Does::Down => KeyCode::KeyC,
-            Does::Laser | Does::Take | Does::Dig => return Press::Mouse(MouseButton::Left),
-            Does::Place => return Press::Mouse(MouseButton::Right),
+            Does::Laser | Does::Take | Does::Dig | Does::Shoot => {
+                return Press::Mouse(MouseButton::Left);
+            }
+            Does::Place | Does::Missile => return Press::Mouse(MouseButton::Right),
+            Does::Weapons => crate::war::KEY,
             Does::Stop => KeyCode::KeyX,
             Does::Pilot => crate::pilot::KEY,
             Does::Leave | Does::Ground => KeyCode::KeyF,
@@ -567,6 +580,9 @@ impl Does {
             Does::Return => t("Ship", "Vaisseau"),
             Does::Tool => t("Tool", "Outil"),
             Does::Dig => t("Dig", "Creuser"),
+            Does::Weapons => t("Arms", "Armes"),
+            Does::Shoot => t("Fire", "Tirer"),
+            Does::Missile => "Missile",
         }
     }
 
@@ -578,7 +594,9 @@ impl Does {
             Does::Act => (68.0, 146.0, 50.0),
             Does::Build => (52.0, 54.0, 138.0),
             Does::Down => (60.0, 142.0, 48.0),
-            Does::Laser | Does::Return => (68.0, 60.0, 144.0),
+            Does::Laser | Does::Return | Does::Shoot => (68.0, 60.0, 144.0),
+            Does::Missile => (56.0, 132.0, 190.0),
+            Does::Weapons => (52.0, 206.0, 172.0),
             Does::Stop | Does::Pilot => (58.0, 136.0, 120.0),
             Does::Leave => (52.0, 212.0, 42.0),
             Does::Wonder => (52.0, 206.0, 106.0),
@@ -601,13 +619,17 @@ impl Does {
         match self {
             Does::Jump | Does::Place | Does::Climb | Does::Pilot => ACCENT,
             Does::Act | Does::Ground | Does::Trade | Does::Return => GO,
-            Does::Laser | Does::Stop | Does::Dig => WARM,
+            Does::Laser | Does::Stop | Does::Dig | Does::Missile => WARM,
+            Does::Shoot => crate::war::FOE,
             _ => QUIET,
         }
     }
 }
 
-const ALL: [Does; 24] = [
+const ALL: [Does; 27] = [
+    Does::Weapons,
+    Does::Shoot,
+    Does::Missile,
     Does::Tool,
     Does::Dig,
     Does::Jump,
@@ -660,6 +682,9 @@ struct Now {
     /// The ground here may be dug; a tool is in hand.
     digs: bool,
     tool: bool,
+    /// The ship has weapons; they are out.
+    arms: bool,
+    armed: bool,
 }
 
 fn offered(does: Does, now: Now) -> bool {
@@ -693,7 +718,9 @@ fn offered(does: Does, now: Now) -> bool {
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,
         Does::Up | Does::Down => free,
-        Does::Laser => free && now.mines,
+        Does::Laser => free && now.mines && !now.armed,
+        Does::Weapons => free && (now.arms || now.armed),
+        Does::Shoot | Does::Missile => free && now.armed,
         Does::Stop => !now.building && (now.warping || now.steered),
         Does::Pilot => !now.building && !now.warping && !now.steered,
         Does::Leave => now.flying && !now.warping,
@@ -775,11 +802,12 @@ fn offer(
     compas: Res<Compas>,
     autopilot: Res<crate::travel::Autopilot>,
     contact: Res<crate::contact::Contact>,
-    (ghost, suit, kit, bore): (
+    (ghost, suit, kit, bore, war): (
         Res<crate::ghost::Ghost>,
         Res<crate::suit::Suit>,
         Res<crate::dig::tool::Kit>,
         Res<crate::dig::bore::Bore>,
+        Res<crate::war::War>,
     ),
     thumbs: Res<Thumbs>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
@@ -806,6 +834,10 @@ fn offer(
         afloat: suit.on,
         digs: kit.can,
         tool: kit.tool.is_some(),
+        arms: ship.is_some_and(|(s, _)| {
+            (war.known.get(&s.id)).is_some_and(|known| known.of.is_armed())
+        }),
+        armed: helm.armed,
     };
     for (pad, mut seen, mut color) in &mut pads {
         seen.set_if_neq(ui::shown(!busy && offered(pad.does, now)));
@@ -891,7 +923,7 @@ mod tests {
 
     #[test]
     fn no_two_pads_offered_together_overlap() {
-        for bits in 0..8192u32 {
+        for bits in 0..32_768u32 {
             let bit = |k: u32| bits >> k & 1 == 1;
             let now = Now {
                 building: bit(0),
@@ -907,6 +939,8 @@ mod tests {
                 afloat: bit(12) && !bit(0) && !bit(1),
                 digs: bit(10) && !bit(0) && !bit(1) && !bit(8),
                 tool: bit(11),
+                arms: bit(13) && bit(1),
+                armed: bit(14) && bit(1),
             };
             if now.building && now.flying {
                 continue;

@@ -783,7 +783,9 @@ impl Galaxy {
                     vitals: fight.now,
                 });
             }
-            if full && !fight.torn.is_empty() {
+            // (Not on a trip's rails: a ship drawn anew is not on them.)
+            let warps = (self.flights.get(id)).is_some_and(|f| f.warp.is_some());
+            if full && !fight.torn.is_empty() && !warps {
                 whole.push(*id);
             }
         }

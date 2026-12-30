@@ -70,6 +70,7 @@ mod ui;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod update;
 mod voxel;
+mod war;
 mod way;
 #[cfg(any(target_arch = "wasm32", test))]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -353,6 +354,7 @@ pub fn main() {
                 suit::SuitPlugin,
                 givers::GiversPlugin,
                 tips::TipsPlugin,
+                war::WarPlugin,
             ),
         ))
         .add_systems(OnExit(Screen::Playing), end_session);

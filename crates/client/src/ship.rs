@@ -165,6 +165,9 @@ pub struct Ship {
     pub frame: Frame,
     /// Its ultra-boost under way.
     pub warp: Option<Warp>,
+    /// A ship of the war: whose. Destroyed, it is out of sight until it is there again.
+    pub side: Option<mmo_protocol::arms::Side>,
+    pub wrecked: bool,
 }
 
 impl Ship {
@@ -313,6 +316,12 @@ pub struct Helm {
     pub stop: bool,
     /// Stopped by X, not yet at rest: it brakes gently.
     pub easing: bool,
+    /// Its weapons are out: the buttons shoot, and mine no more (`war.rs`).
+    pub armed: bool,
+    /// How much a blow shakes the view now, 0 to 1.
+    pub shake: f32,
+    /// Destroyed: when (game clock) its pilot has it again.
+    pub wrecked: Option<f64>,
     /// When it was last asked to stop to go elsewhere.
     turned: f64,
 }
@@ -516,6 +525,10 @@ fn spawn_ship(
         }
     }
     grid.divide_all(&ship.small);
+    // (Wounds of a fight.)
+    for &at in &ship.torn {
+        grid.set(IVec3::from_array(at), crate::voxel::AIR);
+    }
     let spawned = commands.spawn((
         InGame,
         Ship {
@@ -538,6 +551,8 @@ fn spawn_ship(
             laser_until: 0.0,
             frame: ship.place.frame,
             warp: None,
+            side: ship.side,
+            wrecked: false,
         },
         VoxelBody::new(grid),
         transform_of(&ship.place),
@@ -631,13 +646,22 @@ fn news(
                 }
             }
             ServerMessage::Redrawn { ship } => {
+                let mut ship = ship;
+                let mut flown = false;
                 if let Some(old) = drawn.remove(&ship.id).or_else(|| find(ship.id)) {
-                    if helm.ship == Some(old) {
-                        helm.ship = None;
+                    flown = helm.ship == Some(old);
+                    // Mended while it is flown: it stays where its pilot has it.
+                    if flown && let Ok((_, s, at)) = ships.get(old) {
+                        ship.place = place_in(at, s.frame);
                     }
                     commands.entity(old).despawn();
                 }
-                drawn.insert(ship.id, spawn_ship(&mut commands, station, &paints, &ship));
+                let new = spawn_ship(&mut commands, station, &paints, &ship);
+                if flown {
+                    let mine = ship.pilot.as_deref() == Some(session.name.as_str());
+                    helm.ship = mine.then_some(new);
+                }
+                drawn.insert(ship.id, new);
                 // Made on the ground one walks on: one stands in its frame from now on, where
                 // one was.
                 if ship.owner == session.name
@@ -932,7 +956,7 @@ fn take_or_leave(
         || ((helm.ship.is_none() && !activator.0 || landed) && keys.just_pressed(KeyCode::KeyE))
         || ((landed || berthed) && autopilot.phase == Phase::StepOut);
     // (Out in their suit, they get back aboard by its thrusters: `suit.rs`.)
-    if !pressed || compas.is_some_and(|c| c.active) || suit.on {
+    if !pressed || compas.is_some_and(|c| c.active) || suit.on || helm.wrecked.is_some() {
         return;
     }
     let (Ok((mut player, mut body, mut seen, mut footing)), Ok(insides)) =
@@ -1285,6 +1309,13 @@ pub fn fly(
     let universe = session.universe_time(&time);
     helm.mining = false;
     helm.scooping = None;
+    // Destroyed: nothing answers until it is there again.
+    if helm.wrecked.is_some() {
+        helm.velocity = Vec3::ZERO;
+        helm.push = Vec3::ZERO;
+        helm.spin = Vec3::ZERO;
+        return;
+    }
     let send = |message| {
         if let Some(connection) = &connection {
             connection.send(message);
@@ -1640,7 +1671,7 @@ pub fn fly(
     helm.velocity = velocity;
 
     // The laser, held on the asteroid within range; the hold, unloaded in the hangar.
-    let held = (mouse.held && buttons.pressed(MouseButton::Left)) || helm.fire;
+    let held = (mouse.held && buttons.pressed(MouseButton::Left) && !helm.armed) || helm.fire;
     let home = frame == Frame::Station;
     let rock = may_mine(frame, position);
     helm.gas = mmo_protocol::gas::banks(&cosmos.nav, frame)
@@ -1950,7 +1981,7 @@ fn place_in_frames(
                 frame_of(&mut commands, &mut frames, ship.frame)
             }
         };
-        seen.set_if_neq(if wanted.is_some() {
+        seen.set_if_neq(if wanted.is_some() && !ship.wrecked {
             Visibility::Inherited
         } else {
             Visibility::Hidden

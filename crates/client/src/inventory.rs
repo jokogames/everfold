@@ -112,10 +112,11 @@ pub enum Group {
     Glass,
     Logic,
     Autonomy,
+    War,
     Other,
 }
 
-const GROUPS: [Group; 10] = [
+const GROUPS: [Group; 11] = [
     Group::Hull,
     Group::Metal,
     Group::Dark,
@@ -125,6 +126,7 @@ const GROUPS: [Group; 10] = [
     Group::Glass,
     Group::Logic,
     Group::Autonomy,
+    Group::War,
     Group::Other,
 ];
 
@@ -140,6 +142,7 @@ impl Group {
             Group::Glass => t("Glass", "Verres"),
             Group::Logic => t("Logic", "Logique"),
             Group::Autonomy => t("Autopilot", "Autopilote"),
+            Group::War => t("War", "Guerre"),
             Group::Other => t("Others", "Autres"),
         }
     }
@@ -289,6 +292,44 @@ fn does(kind: Kind) -> &'static str {
             "Contient toute une région, ses circuits en marche : K deux fois l'encadre, sans \
              limite de taille. Ses broches se relient avec V. Il peut même contenir une galaxie.",
         ),
+        Kind::Cannon => t(
+            "Bolts, good at everything, up to 1.3 km. Set looking ahead, the pilot shoots it with \
+             the left button; looking elsewhere, it shoots while it gets a signal.",
+            "Des tirs bons à tout, jusqu'à 1,3 km. Tourné vers l'avant, le pilote le tire au clic \
+             gauche ; tourné ailleurs, il tire tant qu'il reçoit un signal.",
+        ),
+        Kind::Lance => t(
+            "A beam that lands at once, within 700 m. It drinks shields, and hardly scratches a hull.",
+            "Un rayon qui touche aussitôt, à moins de 700 m. Il boit les boucliers, et égratigne à \
+             peine une coque.",
+        ),
+        Kind::Launcher => t(
+            "A missile that goes after its target, up to 3.5 km. It breaks hulls; a shield, a turret \
+             or a good boost gets rid of it.",
+            "Un missile qui poursuit sa cible, jusqu'à 3,5 km. Il brise les coques ; un bouclier, \
+             une tourelle ou un bon coup de boost en débarrasse.",
+        ),
+        Kind::SeekFoe => t(
+            "On while the nearest foe is where it looks, within 6 km. For ships that fight alone.",
+            "Allumé tant que l'ennemi le plus proche est là où il regarde, à moins de 6 km. Pour \
+             les vaisseaux qui se battent seuls.",
+        ),
+        Kind::Turret => t(
+            "Shoots by itself at foes all round, within 900 m, and brings missiles down.",
+            "Tire toute seule sur les ennemis tout autour, à moins de 900 m, et abat les missiles.",
+        ),
+        Kind::Shield => t(
+            "Strengthens the shield, which comes back after a while without being hit.",
+            "Renforce le bouclier, qui revient après un moment sans être touché.",
+        ),
+        Kind::Reactor => t(
+            "Gives the weapons more energy, and more each second.",
+            "Donne plus d'énergie aux armes, et plus chaque seconde.",
+        ),
+        Kind::Armour => t(
+            "Makes the whole hull hold longer.",
+            "Fait tenir plus longtemps toute la coque.",
+        ),
     }
 }
 
@@ -327,7 +368,12 @@ fn tip_of(voxel: Voxel) -> Tip {
 pub fn name_of(voxel: Voxel) -> (String, Group) {
     if let Some(kind) = Kind::of(voxel) {
         let flies = kind.is_sensor() || kind.is_drive() || kind == Kind::Beacon;
-        let group = if flies { Group::Autonomy } else { Group::Logic };
+        let fights = kind.is_weapon() || kind.is_fitting() || kind == Kind::SeekFoe;
+        let group = match (fights, flies) {
+            (true, _) => Group::War,
+            (_, true) => Group::Autonomy,
+            _ => Group::Logic,
+        };
         return (kind.name(french()).to_string(), group);
     }
     match NAMES.get((voxel as usize).wrapping_sub(1)) {
@@ -364,6 +410,14 @@ fn code(kind: Kind) -> &'static str {
         Kind::Range => t("NEAR", "PROCHE"),
         Kind::Shutter => t("DOOR", "VOLET"),
         Kind::World => t("WORLD", "MONDE"),
+        Kind::Cannon => t("GUN", "CANON"),
+        Kind::Lance => t("LANCE", "LANCE"),
+        Kind::Launcher => "MISSILE",
+        Kind::SeekFoe => t("FOE", "ENNEMI"),
+        Kind::Turret => t("TURRET", "TOURELLE"),
+        Kind::Shield => t("SHIELD", "BOUCLIER"),
+        Kind::Reactor => t("REACTOR", "RÉACTEUR"),
+        Kind::Armour => t("ARMOUR", "BLINDAGE"),
     }
 }
 
@@ -1009,6 +1063,16 @@ fn tab(group: Option<Group>) -> impl Bundle {
                     "Capteurs et moteurs pour un vaisseau sans pilote, comme un drone mineur.",
                 ),
             ),
+            Some(Group::War) => Tip::new(
+                t("Ships that fight", "Vaisseaux de combat"),
+                t(
+                    "Weapons, shields and what feeds them. The pilot shoots those that look ahead; \
+                     the others and those of a ship nobody flies shoot at a signal.",
+                    "Des armes, des boucliers et de quoi les nourrir. Le pilote tire celles qui \
+                     regardent vers l'avant ; les autres, et celles d'un vaisseau sans pilote, \
+                     tirent à un signal.",
+                ),
+            ),
             _ => Tip::default(),
         },
         Button,
@@ -1329,7 +1393,7 @@ mod tests {
         );
         assert!(KINDS.iter().all(|k| {
             let group = name_of(k.paint()).1;
-            group == Group::Logic || group == Group::Autonomy
+            matches!(group, Group::Logic | Group::Autonomy | Group::War)
         }));
     }
 }

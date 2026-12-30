@@ -25,8 +25,8 @@ const BEAM: u8 = 22;
 const FLAME: u8 = 23;
 /// The logic's kinds that came after these: from here on.
 const LATER: u8 = 24;
-const ON: u8 = 32;
-const CAP: u8 = 64;
+const ON: u8 = 64;
+const CAP: u8 = 128;
 
 /// The casing, in voxels: the corners' size and bevel, the steel between them, how far in it is
 /// and how thick, how deep the screens are and where they start under the steel.
@@ -230,7 +230,8 @@ pub fn draw_screens(
     if kind == Some(Kind::World) {
         return;
     }
-    let on = kind.is_none() || is_lit(voxel);
+    // (A shield, a reactor, a plate is always at work.)
+    let on = kind.is_none_or(Kind::is_fitting) || is_lit(voxel);
     let lit = if on { ON } else { 0 };
     let code = kind.map_or(POST, |k| match k.index() as u8 {
         early if early < POST => early,
