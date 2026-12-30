@@ -43,7 +43,7 @@ env:
   GAME_ARGS: -p mmo-client
   SERVER_ARGS: -p mmo-server
   PACK_ID: ProjectMMO
-  PACK_TITLE: MMO
+  PACK_TITLE: Everfold
   # Pinned to the velopack crate of Cargo.toml.
   VPK_VERSION: 1.3.39-g8d2844f
 
@@ -450,7 +450,7 @@ jobs:
       - name: Publish the site, the game and the galaxy server
         run: |
           ./deploy/deploy.sh --server "$DEPLOY_SERVER" --skip-build --setup
-          echo "MMO ${GITHUB_REF_NAME#v} is live at https://$DEPLOY_HOST/mmo/" >> "$GITHUB_STEP_SUMMARY"
+          echo "Everfold ${GITHUB_REF_NAME#v} is live at https://$DEPLOY_HOST/mmo/" >> "$GITHUB_STEP_SUMMARY"
 
   # After the deployment, with the release's files: the browser game sent there is the one played alone.
   itch:

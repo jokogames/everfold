@@ -28,7 +28,7 @@ concurrency:
 
 env:
   TARGET: ${{ vars.ITCH_TARGET || 'jokogames/mmo' }}
-  TITLE: MMO
+  TITLE: Everfold
   APP: mmo-client
   FILES: mmo
 
@@ -69,4 +69,4 @@ jobs:
           BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
         run: |
           bash deploy/itch.sh push target/itch
-          echo "MMO $(cat target/itch/version) is on itch.io ($TARGET)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Everfold $(cat target/itch/version) is on itch.io ($TARGET)" >> "$GITHUB_STEP_SUMMARY"

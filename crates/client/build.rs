@@ -8,8 +8,8 @@ fn main() {
     }
     winresource::WindowsResource::new()
         .set_icon("../../logo/icon.ico")
-        .set("ProductName", "MMO")
-        .set("FileDescription", "MMO")
+        .set("ProductName", "Everfold")
+        .set("FileDescription", "Everfold")
         .set("CompanyName", "Joko Games")
         .compile()
         .expect("compiles the program's icon (needs the Windows SDK's rc.exe)");

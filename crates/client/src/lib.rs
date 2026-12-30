@@ -221,7 +221,7 @@ pub fn main() {
     }
 
     let mut window = Window {
-        title: format!("MMO v{}", env!("CARGO_PKG_VERSION")),
+        title: format!("Everfold v{}", env!("CARGO_PKG_VERSION")),
         // In the browser: the canvas fills the page.
         fit_canvas_to_parent: true,
         ..default()

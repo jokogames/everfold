@@ -1,11 +1,13 @@
-# MMO
+# Everfold
 
 A space MMO in our own universe, a "small Star Citizen" or "small EVE Online": real sizes, real
 distances, real gravity, the cosmos to be generated as in No Man's Sky. The player is a person,
 an explorer leaving Everlasting Encounter, humanity's first giant station, to look for a way out
 of the Big Rip. Multiplayer, one server per galaxy. Rust everywhere it fits: a Bevy 0.19 client, a
 tokio server and a shared protocol crate. The details live in `docs/` (start at `docs/README.md`).
-The project will be renamed (probably "Big Rip").
+The game is Everfold, in French and English alike (chosen by the user, 2026-12-30). Only what is seen carries
+the name: `mmo`, `project-mmo`, `ProjectMMO` and `org.jokogames.mmo` are what installed games, saves and
+updates are found by; never change one without a way across for them.
 
 ## Standing decisions (from the user)
 
@@ -18,7 +20,7 @@ The project will be renamed (probably "Big Rip").
   investigators and scientists sent on open-ended missions to look anywhere in the cosmos, to the
   far end of everything if need be, for solutions nobody can find. The character was trained, but
   is above all extremely gifted; they joined the station three months ago and must now leave for
-  good. "Big Rip" is probably the game's name.
+  good.
 - 2026-12-01: Every player first arrives at the same place: Everlasting Encounter (French:
   Éternelle Rencontre), humanity's first giant station, this far out, at the Sun–Earth L2 point
   where JWST flew; the arrival and departure point, for a long time to come, of every explorer.

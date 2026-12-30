@@ -1,6 +1,6 @@
-# MMO on itch.io
+# Everfold on itch.io
 
-**Title:** MMO
+**Title:** Everfold
 **Kind of project:** HTML
 **Release status:** In development
 **Pricing:** No payments (or "$0 or donate")

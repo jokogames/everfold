@@ -1,6 +1,6 @@
-# MMO
+# Everfold
 
-A block-building space sandbox: you wake up as a probe in a star system of your own.
+A space MMO in our real solar system: build with voxels, fly, and explore at real distances, alone or together.
 
 ```bash
 ./run.sh       # Linux, macOS
