@@ -79,12 +79,13 @@ struct PortalRing;
 #[derive(Component)]
 struct FarStar(Vec3);
 
+/// The system's light, and its colour as the star gives it.
 #[derive(Component)]
-pub struct Starlight;
+pub struct Starlight(pub Color);
 
 /// Where the system's light comes from: its star, or what glows round it.
 #[derive(Component)]
-struct LightFrom;
+pub struct LightFrom;
 
 /// A star system's body that turns on itself.
 #[derive(Component)]
@@ -251,7 +252,7 @@ pub fn spawn_system(
     commands.spawn((
         InGame,
         SystemThing,
-        Starlight,
+        Starlight(light_color),
         DirectionalLight {
             color: light_color,
             illuminance: light,
@@ -293,7 +294,7 @@ pub fn spawn_system(
             Turning(Body::Planet(index)),
             Ground::new(
                 Body::Planet(index),
-                Terrain::of(planet),
+                cosmos.nav.body_terrain(shown, Body::Planet(index)),
                 materials.add(StandardMaterial {
                     base_color: Color::WHITE,
                     perceptual_roughness: 0.9,
@@ -412,7 +413,7 @@ pub fn spawn_system(
                 Turning(Body::Moon(index)),
                 Ground::new(
                     Body::Moon(index),
-                    Terrain::of_moon(index, moon),
+                    cosmos.nav.body_terrain(shown, Body::Moon(index)),
                     ground.clone(),
                 ),
                 Transform::default(),
@@ -819,6 +820,7 @@ fn turn_bodies(
 /// everything there as the star would.
 fn aim_starlight(
     origin: Res<crate::space::Origin>,
+    day: Res<crate::daylight::Daylight>,
     stars: Query<&WorldPos, (With<LightFrom>, Without<Starlight>)>,
     mut light: Query<&mut Transform, With<Starlight>>,
 ) {
@@ -827,7 +829,12 @@ fn aim_starlight(
     };
     // What the camera looks at is rendered at the origin. (Where the star truly is, not where it
     // is seen from a ship near the speed of light.)
-    let direction = (origin.0 - star.0).as_vec3().normalize_or(Vec3::NEG_Z);
+    let mut direction = (origin.0 - star.0).as_vec3().normalize_or(Vec3::NEG_Z);
+    if day.by_sky {
+        // At night, from high in the sky, a little aslant for things to keep their shapes.
+        let aside = day.up.any_orthonormal_vector();
+        direction = -(day.up + aside * 0.55).normalize_or(Vec3::Y);
+    }
     *light = Transform::default().looking_to(direction, direction.any_orthonormal_vector());
 }
 

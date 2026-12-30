@@ -1,6 +1,8 @@
 //! The sounds themselves, written rather than recorded: sines, filtered noise and envelopes, worked
 //! out once when the game starts. No file, no licence, nothing to download.
 
+pub mod nature;
+
 use std::f32::consts::TAU;
 use std::num::NonZero;
 use std::sync::Arc;
@@ -799,6 +801,33 @@ mod tests {
             ("chords", chords()),
             ("bells", bells()),
             ("line", line()),
+            ("breeze", nature::breeze()),
+            ("leaves", nature::leaves()),
+            ("insects", nature::insects()),
+            ("surf", nature::surf()),
+            ("drips", nature::drips()),
+            ("hollow", nature::hollow()),
+            ("glass", nature::glass()),
+            ("spores", nature::spores()),
+            ("ice", nature::ice()),
+            ("embers", nature::embers()),
+            ("stones", nature::stones()),
+            ("halls", nature::halls()),
+            ("breath", nature::breath()),
+            ("night", nature::night()),
+            ("rumble", nature::rumble()),
+            ("pebbles", nature::pebbles()),
+            ("clank", nature::clank()),
+            ("call 0", nature::call(0)),
+            ("call 1", nature::call(1)),
+            ("call 2", nature::call(2)),
+            ("call 3", nature::call(3)),
+            ("call 4", nature::call(4)),
+            ("call 5", nature::call(5)),
+            ("call 6", nature::call(6)),
+            ("call 7", nature::call(7)),
+            ("call 8", nature::call(8)),
+            ("call 9", nature::call(9)),
         ]
     }
 

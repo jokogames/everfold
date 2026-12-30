@@ -237,6 +237,40 @@ impl Digs {
         self.world.as_ref().map(|w| w.root)
     }
 
+    /// How many strokes are known: changed, the ground has.
+    pub fn struck(&self) -> usize {
+        self.strokes.values().map(Vec::len).sum()
+    }
+
+    /// Where the ground of that site's world was dug, in the site's frame: circles, one at most
+    /// in each square of two metres.
+    pub fn scars(&self, site: &Site) -> Vec<(Vec2, f32)> {
+        let Frame::Ground { body, .. } = site.frame else {
+            return Vec::new();
+        };
+        let mut squares = HashSet::new();
+        for (plot, strokes) in self.strokes.iter().filter(|(p, _)| p.body == body) {
+            let Some((at, turn)) = site.seen_from_here(plot.frame()) else {
+                continue;
+            };
+            let at = Vec3::from_array(at);
+            if at.length() > 3_000.0 {
+                continue;
+            }
+            let turn = Quat::from_array(turn);
+            for stroke in strokes {
+                let p = at + turn * Vec3::from_array(stroke.at().map(|v| v as f32));
+                squares.insert((p.xz() / 2.0).round().as_ivec2());
+            }
+        }
+        let mut squares: Vec<IVec2> = squares.into_iter().collect();
+        squares.sort_by_key(|s| s.to_array());
+        squares
+            .into_iter()
+            .map(|s| (s.as_vec2() * 2.0, 1.6))
+            .collect()
+    }
+
     pub fn site(&self) -> Option<&Site> {
         self.world.as_ref().map(|w| &w.site)
     }

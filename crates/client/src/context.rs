@@ -8,6 +8,7 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use mmo_protocol::deck::{self, Prop, Role};
+use mmo_protocol::flora::Life;
 use mmo_protocol::nav::{self, Anchor, Frame};
 use mmo_protocol::nebulae::{Glow, Nebula};
 use mmo_protocol::{PlanetKind, Source, StarKind, orbit, rules, stars};
@@ -15,6 +16,7 @@ use mmo_protocol::{PlanetKind, Source, StarKind, orbit, rules, stars};
 use crate::asteroid::Asteroid;
 use crate::compas::Compas;
 use crate::fauna::{Creature, Fauna, Plan};
+use crate::flora::{Flora, Form};
 use crate::lang::{french, t};
 use crate::lens::{enters, first_solid, hides};
 use crate::names::{self, Labels};
@@ -234,6 +236,15 @@ struct Beast {
     grown: bool,
 }
 
+/// A plant, as one sees it.
+struct Plant {
+    name: String,
+    form: Form,
+    life: Life,
+    high: f32,
+    lit: bool,
+}
+
 /// What is under the mouse.
 enum Thing {
     Beacon(u32),
@@ -251,6 +262,7 @@ enum Thing {
     /// Someone at the feast, in the party city.
     Reveller(Entity, Vec3),
     Creature(Entity, Beast, Vec3),
+    Plant(Plant, Vec3),
     /// A piece of a sight, and how wide it is.
     Relic(Entity, Vec3, f32),
     /// A rock of a belt, and its radius.
@@ -378,13 +390,14 @@ fn point(
     session: Res<Session>,
     cosmos: Res<Cosmos>,
     origin: Res<Origin>,
-    (rush, deck, frames, labels, underfoot, fauna): (
+    (rush, deck, frames, labels, underfoot, fauna, flora): (
         Res<crate::relativity::Rush>,
         Res<Deck>,
         Res<Frames>,
         Res<Labels>,
         Res<Underfoot>,
         Res<Fauna>,
+        Res<Flora>,
     ),
     cameras: Query<(&Camera, &GlobalTransform, &Projection), With<MainCamera>>,
     flown: Query<(Entity, &Ship, Option<&ChildOf>), With<Helmed>>,
@@ -583,6 +596,20 @@ fn point(
             let place = home.transform_point3(at.translation());
             found.push((d - long * 0.2, Thing::Creature(entity, beast, place)));
         }
+    }
+    if let Some((d, met)) = flora.met(
+        frame,
+        home.transform_point3(from),
+        home.transform_vector3(way),
+    ) {
+        let plant = Plant {
+            name: met.species.name.clone(),
+            form: met.species.form,
+            life: met.life,
+            high: met.high,
+            lit: met.species.lit,
+        };
+        found.push((d, Thing::Plant(plant, met.at)));
     }
     // The ground one stands on, followed until the look goes into it.
     if let Some(site) = underfoot.0.as_ref().filter(|_| pilot.is_none()) {
@@ -996,6 +1023,32 @@ fn role_of(role: Role) -> (&'static str, &'static str) {
     }
 }
 
+/// How a plant is built.
+fn form_of(form: Form) -> &'static str {
+    match form {
+        Form::Broad => t("tree with round boughs", "arbre à masses rondes"),
+        Form::Cone => t("tree in skirts", "arbre à étages"),
+        Form::Palm => t("palm", "palmier"),
+        Form::Parasol => t("parasol tree", "arbre parasol"),
+        Form::Shroom => t("giant mushroom", "champignon géant"),
+        Form::Shelves => t("stalk with shelves", "tige à plateaux"),
+        Form::Column => t("ribbed column", "colonne à côtes"),
+        Form::Spires => t("glass spires", "aiguilles de verre"),
+        Form::Lantern => t("lantern stem", "tige à lanternes"),
+        Form::Coral => t("forking stem", "tige fourchue"),
+        Form::Curl => t("rolled stem", "crosse enroulée"),
+        Form::Reed => t("canes", "cannes"),
+        Form::Stilt => t("tree on stilts", "arbre à échasses"),
+        Form::Weeper => t("weeping tree", "arbre pleureur"),
+        Form::Fern => t("fern", "fougère"),
+        Form::Bush => t("bush", "buisson"),
+        Form::Blades => t("rose of blades", "rosette de lames"),
+        Form::Flower => t("flower", "fleur"),
+        Form::Pod => t("open pod", "outre ouverte"),
+        Form::Grass => t("grass", "herbe"),
+    }
+}
+
 /// How a creature is built, and what one sees of its ways.
 fn plan_of(plan: Plan) -> (&'static str, &'static str) {
     match plan {
@@ -1291,6 +1344,33 @@ fn describe(thing: Thing, here: &Here, at: Vec2) -> Open {
             open.words = words;
             open.go = here.walk(at, 2.0 + beast.long * 0.6);
         }
+        Thing::Plant(plant, at) => {
+            open.kind = t("Wild plant", "Plante sauvage");
+            open.title = plant.name;
+            open.distance = from_eye(at);
+            open.lines = vec![
+                (t("Build", "Constitution"), form_of(plant.form).to_string()),
+                (
+                    t("Height", "Hauteur"),
+                    format!("{} m", number(plant.high.into(), 1)),
+                ),
+                (t("Life", "Flore"), plant.life.name(french()).to_string()),
+                (
+                    t("Light", "Lumière"),
+                    if plant.lit {
+                        t("gives its own", "produit la sienne")
+                    } else {
+                        t("lives on its star's", "vit de celle de son étoile")
+                    }
+                    .to_string(),
+                ),
+            ];
+            open.words = t(
+                "Made up: no life has been seen beyond the Earth yet.",
+                "Imaginée : on n'a encore vu aucune vie ailleurs que sur la Terre.",
+            );
+            open.go = here.walk(at, 1.5 + plant.high * 0.15);
+        }
         Thing::Aboard(at, paint) => {
             open.distance = from_eye(at);
             let room = here.deck.room_at(at.x, at.z);
@@ -1574,6 +1654,10 @@ fn about_body(
                     t("Moons", "Lunes")
                 };
                 open.lines.push((said, moons.to_string()));
+            }
+            if let Some(life) = nav.body(id).and_then(|(_, _, terrain)| terrain.life) {
+                let said = format!("{} ({})", life.name(french()), t("made up", "imaginée"));
+                open.lines.push((t("Life", "Flore"), said));
             }
             if let Some((en, fr)) = mmo_protocol::powers::beer_of(beacon.system, i) {
                 open.lines
