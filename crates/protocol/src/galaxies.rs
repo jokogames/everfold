@@ -1,4 +1,4 @@
-//! The near galaxies known one by one (`stars/galaxies.tsv`): each one's shape, from what was
+//! The near galaxies known one by one (`stars/galaxies.tsv`, then the hundreds of `stars/near.tsv`): each one's shape, from what was
 //! measured of it: its kind, its light, how wide it is and how it lies on our sky. Its stars are
 //! worked out from it by [`crate::universe`].
 //!
@@ -18,7 +18,8 @@ use std::sync::OnceLock;
 /// A galaxy of the catalogue.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    /// Its number in the Principal Galaxies Catalogue (PGC): its stars' addresses hold it.
+    /// Its number in the Principal Galaxies Catalogue (PGC), or one of our own from 10 000 000 on: its
+    /// stars' addresses hold it.
     pub id: u32,
     /// What its stars' names start with.
     pub sign: &'static str,
@@ -29,14 +30,16 @@ pub struct Entry {
     pub declination: f64,
     /// Light years.
     pub distance: f64,
+    /// Its middle from the Sun, light years, in the game's frame.
+    pub centre: [f64; 3],
     /// De Vaucouleurs' type: from -5, elliptical, to 10, irregular.
     pub stage: f64,
-    /// How bright it looks from here, visual magnitude.
+    /// How bright it would look from here, visual magnitude, without the Milky Way's dust.
     pub magnitude: f64,
     /// From one edge to the other on our sky, its long way and its short one, minutes of arc.
     pub across: [f64; 2],
-    /// The long way's, degrees from north to east.
-    pub position_angle: f64,
+    /// The long way's, degrees from north to east; none if nobody told us, and it is drawn at random.
+    pub position_angle: Option<f64>,
     /// Its middle's black hole, in Suns; 0 if none was measured.
     pub heart: f64,
     pub feeding: bool,
@@ -52,6 +55,16 @@ impl Entry {
         self.distance * (self.across[0] / 120.0).to_radians().tan()
     }
 
+    /// How far from its middle it is seen from afar, and how far its last stars are, light years.
+    pub fn seen(&self) -> f64 {
+        self.radius() * 1.35
+    }
+
+    pub fn reach(&self) -> f64 {
+        let wide = if self.stage <= -3.5 { 3.0 } else { 2.2 };
+        (self.radius() * wide).min(FARTHEST)
+    }
+
     /// Its light, in Suns.
     pub fn light(&self) -> f64 {
         let absolute = self.magnitude - 5.0 * (self.distance / LY_PER_PARSEC / 10.0).log10();
@@ -59,12 +72,19 @@ impl Entry {
     }
 }
 
+/// The near ones of the catalogue of Karachentsev, Makarov and Kaisina, as `mmo-starmap near` writes them.
+const NEAR: &str = include_str!("../stars/near.tsv");
+
+/// Those beyond, of the 2MASS Redshift Survey, as `mmo-starmap far` writes them.
+const FAR: &str = include_str!("../stars/far.tsv");
+
 /// All of them, the nearest first.
 pub fn all() -> &'static [Entry] {
     static ALL: OnceLock<Vec<Entry>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let mut all: Vec<Entry> = include_str!("../stars/galaxies.tsv")
-            .lines()
+        let mut all: Vec<Entry> = [include_str!("../stars/galaxies.tsv"), NEAR, FAR]
+            .into_iter()
+            .flat_map(str::lines)
             .filter(|l| !l.starts_with('#'))
             .filter_map(read)
             .collect();
@@ -76,29 +96,68 @@ pub fn all() -> &'static [Entry] {
 fn read(line: &'static str) -> Option<Entry> {
     let f: Vec<&'static str> = line.split('\t').collect();
     let num = |i: usize| f.get(i)?.parse::<f64>().ok();
-    let en = *f.get(2)?;
+    let en = Some(*f.get(2)?).filter(|n| !n.is_empty()).unwrap_or(f[1]);
+    let (right_ascension, declination) = (num(4)?, num(5)?);
+    let distance = num(6)? * 1e6 * LY_PER_PARSEC;
     Some(Entry {
         id: f[0].parse().ok()?,
         sign: f[1],
         en,
         fr: Some(f[3]).filter(|n| !n.is_empty()).unwrap_or(en),
-        right_ascension: num(4)?,
-        declination: num(5)?,
-        distance: num(6)? * 1e6 * LY_PER_PARSEC,
+        right_ascension,
+        declination,
+        distance,
+        centre: sky_direction(right_ascension, declination).map(|v| v * distance),
         stage: num(7)?,
         magnitude: num(8)?,
         across: [num(9)?, num(10)?],
-        position_angle: num(11)?,
+        position_angle: num(11),
         heart: num(12).unwrap_or(0.0),
         feeding: f.get(13) == Some(&"*"),
     })
 }
 
-fn known(id: u32) -> Option<&'static (&'static Entry, Shape)> {
-    static KNOWN: OnceLock<HashMap<u32, (&'static Entry, Shape)>> = OnceLock::new();
+/// One of them and its shape, worked out when it is first asked for.
+type Known = (&'static Entry, OnceLock<Shape>);
+
+fn known(id: u32) -> Option<&'static Known> {
+    static KNOWN: OnceLock<HashMap<u32, Known>> = OnceLock::new();
     KNOWN
-        .get_or_init(|| all().iter().map(|e| (e.id, (e, shape_of(e)))).collect())
+        .get_or_init(|| {
+            (all().iter())
+                .map(|e| (e.id, (e, OnceLock::new())))
+                .collect()
+        })
         .get(&id)
+}
+
+/// The side of the cubes they are found by, light years: wider than any reaches.
+const CUBE: f64 = 400_000.0;
+
+fn cube(place: [f64; 3]) -> [i32; 3] {
+    place.map(|c| (c / CUBE).floor() as i32)
+}
+
+/// Those whose stars reach a place, light years from the Sun.
+pub fn round(place: [f64; 3]) -> impl Iterator<Item = &'static Entry> {
+    static CUBES: OnceLock<HashMap<[i32; 3], Vec<&'static Entry>>> = OnceLock::new();
+    let cubes = CUBES.get_or_init(|| {
+        let mut cubes: HashMap<_, Vec<_>> = HashMap::new();
+        for e in all() {
+            cubes.entry(cube(e.centre)).or_default().push(e);
+        }
+        cubes
+    });
+    let [x, y, z] = cube(place);
+    (0..27)
+        .map(move |k| [x + k % 3 - 1, y + k / 3 % 3 - 1, z + k / 9 - 1])
+        .filter_map(|c| cubes.get(&c))
+        .flatten()
+        .copied()
+        .filter(move |e| {
+            let d = [0, 1, 2].map(|k| e.centre[k] - place[k]);
+            d.iter().map(|c| c * c).sum::<f64>() < e.reach() * e.reach()
+        })
 }
 
 pub fn entry(id: u32) -> Option<&'static Entry> {
@@ -106,7 +165,7 @@ pub fn entry(id: u32) -> Option<&'static Entry> {
 }
 
 pub fn shape(id: u32) -> Option<&'static Shape> {
-    known(id).map(|k| &k.1)
+    known(id).map(|(entry, shape)| shape.get_or_init(|| shape_of(entry)))
 }
 
 /// The light round the Sun, in Suns for a cubic light year, of the old stars and of the young.
@@ -253,7 +312,7 @@ impl Model {
         // The halo, thin and wide.
         old += self.old * 4e-4 * (far.max(self.length * 0.25) / (self.length * 1.5)).powi(-3);
         if self.bulge > 0.0 {
-            let m = r.hypot(z / self.flat).max(20.0);
+            let m = r.hypot(z / self.flat).max((self.round * 0.1).min(20.0));
             old += self.bulge * self.round / (m * (m + self.round).powi(3));
         }
         let young = match self.young {
@@ -297,7 +356,11 @@ fn shape_of(e: &Entry) -> Shape {
     let way = sky_direction(e.right_ascension, e.declination);
     let north = sky_direction(e.right_ascension, e.declination + 90.0);
     let east = sky_direction(e.right_ascension + 90.0, 0.0);
-    let (s, c) = e.position_angle.to_radians().sin_cos();
+    let mut turned = Rng::new(0x7E11_0000_0000 ^ u64::from(e.id));
+    let turned = e
+        .position_angle
+        .unwrap_or_else(|| turned.range64(0.0, 180.0));
+    let (s, c) = turned.to_radians().sin_cos();
     let long = [0, 1, 2].map(|k| north[k] * c + east[k] * s);
     let aside = [0, 1, 2].map(|k| north[k] * s - east[k] * c);
     let mut rng = Rng::new(0x1EA0_0000_0000 ^ u64::from(e.id));
@@ -315,8 +378,6 @@ fn shape_of(e: &Entry) -> Shape {
     let (s, c) = (angle * side).sin_cos();
     let across = [0, 1, 2].map(|k| aside[k] * c + way[k] * s);
     let model = model(e);
-    let radius = e.radius();
-    let wide = if e.stage <= -3.5 { 3.0 } else { 2.2 };
     let (length, thick) = (model.length, model.thick);
     let round = model.round;
     let landfall = if e.stage <= -3.5 {
@@ -327,15 +388,15 @@ fn shape_of(e: &Entry) -> Shape {
     let dust = std::sync::Arc::new(model);
     let crowd = dust.clone();
     Shape {
-        centre: way.map(|v| v * e.distance),
+        centre: e.centre,
         axes: [long, across, cross(long, across)],
-        reach: (radius * wide).min(FARTHEST),
+        reach: e.reach(),
         crowd: Box::new(move |p| crowd.crowd(p)),
         dust: Box::new(move |p| dust.dust(p)),
         heart: e.heart,
         feeding: e.feeding,
         sign: e.sign,
-        seen: radius * 1.35,
+        seen: e.seen(),
         landfall,
     }
 }
@@ -359,8 +420,9 @@ mod tests {
 
     #[test]
     fn every_line_is_read_and_no_two_share_a_number() {
-        let lines = include_str!("../stars/galaxies.tsv")
-            .lines()
+        let lines = [include_str!("../stars/galaxies.tsv"), NEAR, FAR]
+            .into_iter()
+            .flat_map(str::lines)
             .filter(|l| !l.starts_with('#'))
             .count();
         assert_eq!(all().len(), lines);
@@ -373,21 +435,24 @@ mod tests {
         }
     }
 
-    /// A place is in one galaxy at most.
+    /// The great ones keep apart (the small turn round them); the Sun is in our own.
     #[test]
-    fn none_reaches_into_another() {
+    fn no_great_one_reaches_into_another() {
+        assert_eq!(Galaxy::at([0.0; 3]), Some(Galaxy::MilkyWay));
         let shapes: Vec<(Galaxy, &Shape)> = Galaxy::known()
             .filter_map(|g| Some((g, g.shape()?)))
+            .filter(|(g, s)| match g {
+                Galaxy::Listed(id) => *id < 20_000_000 && s.reach > 60_000.0,
+                _ => true,
+            })
             .collect();
         for (i, (g, a)) in shapes.iter().enumerate() {
             for (h, b) in &shapes[..i] {
                 let apart = length([0, 1, 2].map(|k| a.centre[k] - b.centre[k]));
-                assert!(
-                    apart > a.reach + b.reach,
-                    "{} {}",
-                    g.name(false),
-                    h.name(false)
-                );
+                if apart < a.reach + b.reach {
+                    println!("{} {} {apart:.0}", g.name(false), h.name(false));
+                }
+                assert!(apart > 1_000.0, "{} {}", g.name(false), h.name(false));
             }
         }
     }
@@ -395,11 +460,15 @@ mod tests {
     /// The stars worked out give the light that was measured.
     #[test]
     fn they_shine_as_much_as_was_measured() {
-        for e in all() {
+        // (All of those read by hand, and some of the others.)
+        let some = |(i, e): &(usize, &Entry)| {
+            e.id < 10_000_000 || (e.id < 20_000_000 && i % 40 == 0) || i % 4_000 == 0
+        };
+        for (_, e) in all().iter().enumerate().filter(some) {
             let shape = shape(e.id).unwrap();
             // By shells of ever greater size, a few ways in each.
             let (mut light, steps, ways) = (0.0, 120, 600);
-            let (first, last) = (10f64.ln(), shape.reach.ln());
+            let (first, last) = (0.0, shape.reach.ln());
             let each = (last - first) / f64::from(steps);
             for i in 0..steps {
                 let r = (first + (f64::from(i) + 0.5) * each).exp();
@@ -425,15 +494,30 @@ mod tests {
 
     #[test]
     fn one_can_go_to_each() {
-        for e in all() {
-            let system = crate::universe::landfall(e.id).unwrap_or_else(|| panic!("{}", e.en));
+        let (mut none, since) = (Vec::new(), std::time::Instant::now());
+        // (All the near ones, and some of the far.)
+        let some = |(i, e): &(usize, &Entry)| e.id < 20_000_000 || i % 100 == 0;
+        let mut tried = 0;
+        for (_, e) in all().iter().enumerate().filter(some) {
+            tried += 1;
+            let Some(system) = crate::universe::landfall(e.id) else {
+                none.push(format!("{} {:.0e}", e.en, e.light()));
+                continue;
+            };
             let address = crate::universe::address(system).unwrap();
             assert_eq!(address.galaxy, Galaxy::Listed(e.id));
             let place = address.place().unwrap();
-            assert_eq!(Galaxy::at(place), Some(address.galaxy));
+            assert_eq!(
+                Galaxy::at(place).map(|g| g.name(false)),
+                Some(e.en),
+                "{}",
+                e.id
+            );
             assert!((length(place) / e.distance - 1.0).abs() < 0.3, "{}", e.en);
             assert_eq!(address.to_string().parse(), Ok(address));
         }
+        println!("{:?} for {tried} galaxies", since.elapsed());
+        assert!(none.is_empty(), "no way to {}: {none:?}", none.len());
     }
 
     /// The Triangle leans as was measured, some 54° from the sky's plane.

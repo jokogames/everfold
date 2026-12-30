@@ -817,7 +817,7 @@ fn draw_stars(
     let catalog = stars::Catalog::parse(stars::BRIGHT).expect("the shipped catalogue is sound");
     let left_out = &nav::drawn_stars(cosmos.shown);
     pickable.viewer = viewer;
-    let mesh = if let Some(made) = made {
+    let mut squares = if let Some(made) = made {
         // Another galaxy: its stars are worked out from its shape, each at its address.
         let mut squares = Squares::default();
         for star in made {
@@ -832,7 +832,7 @@ fn draw_stars(
                     .push((way.as_vec3(), star.magnitude as f32, id));
             }
         }
-        squares.mesh()
+        squares
     } else {
         pickable.stars = catalog
             .stars()
@@ -845,8 +845,13 @@ fn draw_stars(
                     .then(|| (way.normalize().as_vec3(), magnitude as f32, s.id))
             })
             .collect();
-        star_mesh(&catalog, viewer, left_out)
+        star_squares(&catalog, viewer, left_out)
     };
+    for (way, magnitude, color) in afar::specks(viewer, FAINTEST) {
+        let way = DVec3::from_array(way);
+        squares.add(way, stars::bv_color(color), magnitude as f32);
+    }
+    let mesh = squares.mesh();
     commands.spawn((
         Sky,
         CataloguedStars,
@@ -873,7 +878,7 @@ struct CataloguedStars;
 /// The squares of the stars seen from `viewer` (light years from the Sun), but those `left_out`:
 /// four corners each, all at the star's place on the sky, its colour and apparent magnitude in
 /// their colour.
-fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Mesh {
+fn star_squares(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Squares {
     let mut squares = Squares::default();
     for star in catalog.stars() {
         if left_out.contains(&star.id) {
@@ -890,7 +895,7 @@ fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Me
         }
         squares.add(way.normalize(), star.color(), magnitude as f32);
     }
-    squares.mesh()
+    squares
 }
 
 /// As bright as the player wants the sky, and as a ship near the speed of light sees it.
@@ -957,14 +962,14 @@ mod tests {
     #[test]
     fn the_sky_leaves_out_the_stars_the_system_draws() {
         let catalog = stars::Catalog::parse(stars::BRIGHT).unwrap();
-        let count = |mesh: &Mesh| mesh.count_vertices() / 4;
-        let all = star_mesh(&catalog, [0.0; 3], &[]);
-        let without_sun = star_mesh(&catalog, [0.0; 3], &nav::drawn_stars(nav::SOL));
+        let count = |squares: &Squares| squares.positions.len() / 4;
+        let all = star_squares(&catalog, [0.0; 3], &[]);
+        let without_sun = star_squares(&catalog, [0.0; 3], &nav::drawn_stars(nav::SOL));
         // The Sun is in the catalogue, at the viewer: never on the sky's sphere.
         assert_eq!(count(&all), count(&without_sun));
         let proxima = nav::catalog_position(nav::PROXIMA);
-        let there = star_mesh(&catalog, proxima, &nav::drawn_stars(nav::PROXIMA));
-        let everything = star_mesh(&catalog, proxima, &[stars::PROXIMA_CENTAURI]);
+        let there = star_squares(&catalog, proxima, &nav::drawn_stars(nav::PROXIMA));
+        let everything = star_squares(&catalog, proxima, &[stars::PROXIMA_CENTAURI]);
         assert_eq!(count(&there) + 3, count(&everything));
         // Thousands of stars, as on a dark night and a little more.
         assert!(count(&all) > 20_000, "{}", count(&all));

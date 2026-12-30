@@ -136,7 +136,20 @@ impl Galaxy {
 
     /// The galaxy a place is in, light years from the Sun; none between them.
     pub fn at(place: [f64; 3]) -> Option<Galaxy> {
-        Galaxy::known().find(|g| g.shape().is_some_and(|s| length(s.within(place)) < s.reach))
+        let ours = [Galaxy::MilkyWay, Galaxy::Andromeda]
+            .into_iter()
+            .filter_map(|g| Some((g, g.shape()?)))
+            .filter(|(_, s)| length(s.within(place)) < s.reach);
+        let listed = galaxies::round(place)
+            .map(|e| Galaxy::Listed(e.id))
+            .filter_map(|g| Some((g, g.shape()?)));
+        let mut there: Vec<_> = ours.chain(listed).collect();
+        if there.len() > 1 {
+            // (One turns round another, within its halo: it is in the one of most of the stars there.)
+            let crowd = |s: &Shape| (s.crowd)(s.within(place)).iter().sum::<f64>();
+            there.sort_by(|a, b| crowd(b.1).total_cmp(&crowd(a.1)));
+        }
+        there.first().map(|(g, _)| *g)
     }
 }
 
@@ -964,7 +977,8 @@ pub fn landfall(id: u32) -> Option<usize> {
     }
     let galaxy = Galaxy::Listed(id);
     let system = (galaxy.shape())
-        .and_then(|shape| welcoming(galaxy, shape.landfall))
+        // (The faintest have next to no stars but in their middle.)
+        .and_then(|shape| welcoming(galaxy, shape.landfall).or_else(|| welcoming(galaxy, [0.0; 3])))
         .and_then(number);
     known().insert(id, system);
     system

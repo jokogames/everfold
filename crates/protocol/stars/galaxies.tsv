@@ -1,20 +1,22 @@
 # The near galaxies known one by one: read by `mmo_protocol::galaxies`, which makes their stars from this.
 # number (PGC), sign, name, French name (if another), right ascension and declination (degrees, J2000), distance (Mpc),
-# type (de Vaucouleurs' T: -5 elliptical, 0 lenticular, 1 to 9 spirals ever more open, 10 irregular), visual magnitude,
+# type (de Vaucouleurs' T: -5 elliptical, 0 lenticular, 1 to 9 spirals ever more open, 10 irregular), visual magnitude
+# without the Milky Way's dust,
 # long and short way across (minutes of arc), position angle of the long way (degrees, north to east),
 # black hole of its middle (Suns; empty if none was measured), * if it feeds.
-# Read 2026-12-29 on each galaxy's page of Wikipedia; the position angles are not from there and still to be checked.
+# First read on each galaxy's page of Wikipedia (2026-12-29), then set against RC3 (VizieR VII/155: angles, types) and
+# the Updated Nearby Galaxy Catalog (J/AJ/145/101: distances, dust); no angle where it looks round.
 # A star's place follows from its galaxy's shape: once a version with a galaxy is out, its line never changes.
-17223	LMC	Large Magellanic Cloud	Grand Nuage de Magellan	80.8917	-69.7567	0.04997	9	0.13	645	550	170	6.3e5	
-3085	SMC	Small Magellanic Cloud	Petit Nuage de Magellan	13.1867	-72.8286	0.06244	9	2.7	320	185	45		
-5818	M33	Triangulum Galaxy	Galaxie du Triangle	23.4584	30.6602	0.883	6	5.72	70.8	41.7	23		
-2789	N253	Sculptor Galaxy	Galaxie du Sculpteur	11.8880	-25.2881	3.5	5	8.0	27.5	6.8	52	5e6	
-28630	M81	Bode's Galaxy	Galaxie de Bode	148.8882	69.0653	3.675	2	6.94	26.9	14.1	157	7e7	
-28655	M82	Cigar Galaxy	Galaxie du Cigare	148.9705	69.6795	3.5	8	8.41	11.2	4.3	65	3e7	
-46957	N5128	Centaurus A		201.3651	-43.0191	3.8	-2	6.84	25.7	20.0	35	5.5e7	*
-48082	M83	Southern Pinwheel Galaxy	Galaxie australe du Moulinet	204.2538	-29.8658	4.50	5	7.6	12.9	11.5	45		
-43495	M94	Croc's Eye Galaxy	Galaxie de l'Œil de Crocodile	192.7213	41.1206	4.91	2	8.2	11.2	9.1	105	1.6e7	
-50063	M101	Pinwheel Galaxy	Galaxie du Moulinet	210.8023	54.3490	6.644	6	7.9	28.8	26.9	39		
-47404	M51	Whirlpool Galaxy	Galaxie du Tourbillon	202.4696	47.1953	7.22	4	8.4	11.2	6.9	163		
-42407	M104	Sombrero Galaxy	Galaxie du Sombrero	189.9976	-11.6231	9.55	1	8.0	9	4	90	6.4e8	
-41361	M87	Virgo A	Virgo A	187.7059	12.3911	16.4	-5	8.6	7.2	6.8	155	6.5e9	*
+17223	LMC	Large Magellanic Cloud	Grand Nuage de Magellan	80.8917	-69.7567	0.04997	9	-0.11	645	550	170	6.3e5	
+3085	SMC	Small Magellanic Cloud	Petit Nuage de Magellan	13.1867	-72.8286	0.06244	9	2.12	320	185	45		
+5818	M33	Triangulum Galaxy	Galaxie du Triangle	23.4584	30.6602	0.883	6	5.58	70.8	41.7	23		
+2789	N253	Sculptor Galaxy	Galaxie du Sculpteur	11.8880	-25.2881	3.5	5	7.04	27.5	6.8	52	5e6	
+28630	M81	Bode's Galaxy	Galaxie de Bode	148.8882	69.0653	3.675	2	6.67	26.9	14.1	157	7e7	
+28655	M82	Cigar Galaxy	Galaxie du Cigare	148.9705	69.6795	3.5	8	7.89	11.2	4.3	65	3e7	
+46957	N5128	Centaurus A		201.3651	-43.0191	3.8	-2	6.46	25.7	20.0	35	5.5e7	*
+48082	M83	Southern Pinwheel Galaxy	Galaxie australe du Moulinet	204.2538	-29.8658	4.9	5	7.33	12.9	11.5			
+43495	M94	M94		192.7213	41.1206	4.66	2	8.16	11.2	9.1	105	1.6e7	
+50063	M101	Pinwheel Galaxy	Galaxie du Moulinet	210.8023	54.3490	6.644	6	7.87	28.8	26.9			
+47404	M51	Whirlpool Galaxy	Galaxie du Tourbillon	202.4696	47.1953	8.58	4	8.29	11.2	6.9	163		
+42407	M104	Sombrero Galaxy	Galaxie du Sombrero	189.9976	-11.6231	9.55	1	7.83	9	4	90	6.4e8	
+41361	M87	Virgo A	Virgo A	187.7059	12.3911	16.4	-5	8.56	7.2	6.8		6.5e9	*

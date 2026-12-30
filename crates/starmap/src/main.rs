@@ -12,6 +12,13 @@
 //! It writes `all.bin` (every star placed), and into the out folder's `shipped/` what the game
 //! carries (`bright.bin`, `names.tsv`, `planets.tsv`, copied to `crates/protocol/stars/`).
 //!
+//! The galaxies (`near.rs`, then the far ones, `far.rs`), from the tables of VizieR as `asu-tsv` gives it:
+//!
+//! ```text
+//! cargo run -p mmo-starmap --release -- near <lv-catalog.tsv> crates/protocol/stars/near.tsv
+//! cargo run -p mmo-starmap --release -- far <2mrs.tsv> crates/protocol/stars/far.tsv
+//! ```
+//!
 //! The sky's diffuse light seen from the Sun is worked out apart: the model's stars and shining clouds
 //! through the dust truly measured (`dust.rs`: a folder with its two files):
 //!
@@ -20,6 +27,8 @@
 //! ```
 
 mod dust;
+mod far;
+mod near;
 mod view;
 
 use std::collections::HashMap;
@@ -56,6 +65,28 @@ fn main() -> Result<()> {
         && what == "sky"
     {
         return sky(Path::new(out), &dust::Dust::read(Path::new(dust))?);
+    }
+    if let [what, table, out] = args.as_slice()
+        && let ("near", first) | ("far", first) = (
+            what.as_str(),
+            if what == "near" {
+                near::FIRST
+            } else {
+                far::FIRST
+            },
+        )
+    {
+        // (What came before them, in the file read by hand or the near one.)
+        let listed: Vec<_> = (mmo_protocol::galaxies::all().iter())
+            .filter(|e| e.id < first)
+            .cloned()
+            .collect();
+        let lines = if what == "near" {
+            near::lines
+        } else {
+            far::lines
+        };
+        return Ok(std::fs::write(out, lines(Path::new(table), &listed)?)?);
     }
     let [athyg, planets, out] = args.as_slice() else {
         bail!("usage: mmo-starmap <athyg_40.csv.gz> <pscomppars.csv> <out folder>");

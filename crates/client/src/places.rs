@@ -458,8 +458,10 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
         )
 }
 
-/// So many galaxies are listed, the nearest; the others are found by their names.
+/// So many galaxies are listed, the nearest of those that shine as much as so many Suns; the others
+/// (hundreds, most of them faint dwarfs) are found by their names.
 const GALAXIES: usize = 24;
+const GREAT: f64 = 1e9;
 
 /// Whether a search finds a system, by its name in either language.
 fn system_found(nav: &nav::Nav, system: usize, searched: &str) -> bool {
@@ -1033,7 +1035,8 @@ fn fill(
                     rows.spawn(system_row(nav, landfall.system, here));
                 }
                 rows.spawn(heading(t("NEAR GALAXIES", "GALAXIES PROCHES")));
-                for galaxy in galaxies::all().iter().take(GALAXIES) {
+                let great = galaxies::all().iter().filter(|g| g.light() > GREAT);
+                for galaxy in great.take(GALAXIES) {
                     if let Some(system) = universe::landfall(galaxy.id) {
                         rows.spawn(system_row(nav, system, here));
                     }

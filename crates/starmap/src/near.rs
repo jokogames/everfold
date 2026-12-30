@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use mmo_protocol::galaxies::Entry;
 
 /// Its numbers start here, before the line's own: the catalogue gives no PGC number.
-const FIRST: u32 = 10_000_000;
+pub const FIRST: u32 = 10_000_000;
 /// What a galaxy with no diameter of its own is given by its light: magnitudes for a square second
 /// of arc, those of a faint dwarf.
 const FAINT: f64 = 25.5;
@@ -19,21 +19,46 @@ const BETTER: [[&str; 4]; 14] = [
     ["MESSIER032", "M32", "M32", ""],
     ["NGC4258", "M106", "M106", ""],
     ["NGC5055", "M63", "Sunflower Galaxy", "Galaxie du Tournesol"],
-    ["NGC4826", "M64", "Black Eye Galaxy", "Galaxie de l'Œil noir"],
-    ["NGC6946", "N6946", "Fireworks Galaxy", "Galaxie du Feu d'artifice"],
+    [
+        "NGC4826",
+        "M64",
+        "Black Eye Galaxy",
+        "Galaxie de l'Œil noir",
+    ],
+    [
+        "NGC6946",
+        "N6946",
+        "Fireworks Galaxy",
+        "Galaxie du Feu d'artifice",
+    ],
     ["NGC6822", "N6822", "Barnard's Galaxy", "Galaxie de Barnard"],
     ["NGC4631", "N4631", "Whale Galaxy", "Galaxie de la Baleine"],
-    ["Sag dSph", "SgrD", "Sagittarius Dwarf", "Naine du Sagittaire"],
+    [
+        "Sag dSph",
+        "SgrD",
+        "Sagittarius Dwarf",
+        "Naine du Sagittaire",
+    ],
     ["Sculptor", "Scl", "Sculptor Dwarf", "Naine du Sculpteur"],
     ["Fornax", "For", "Fornax Dwarf", "Naine du Fourneau"],
     ["Carina", "Car", "Carina Dwarf", "Naine de la Carène"],
     ["Draco", "Dra", "Draco Dwarf", "Naine du Dragon"],
-    ["UMin", "UMi", "Ursa Minor Dwarf", "Naine de la Petite Ourse"],
+    [
+        "UMin",
+        "UMi",
+        "Ursa Minor Dwarf",
+        "Naine de la Petite Ourse",
+    ],
 ];
 
 /// `NGC0253` as one writes it: `NGC 253`.
 fn tidy(name: &str) -> String {
-    for (from, to) in [("MESSIER", "M"), ("NGC", "NGC "), ("UGC", "UGC "), ("IC", "IC ")] {
+    for (from, to) in [
+        ("MESSIER", "M"),
+        ("NGC", "NGC "),
+        ("UGC", "UGC "),
+        ("IC", "IC "),
+    ] {
         if let Some(number) = name.strip_prefix(from)
             && number.starts_with(|c: char| c.is_ascii_digit())
         {
@@ -65,10 +90,12 @@ fn color(stage: f64) -> f64 {
 /// The lines of `near.tsv`, for the galaxies of the catalogue but those already `listed`.
 pub fn lines(table: &Path, listed: &[Entry]) -> Result<String> {
     let text = std::fs::read_to_string(table).with_context(|| table.display().to_string())?;
-    let mut rows = text.lines().filter(|l| !l.starts_with('#') && !l.is_empty());
+    let mut rows = text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty());
     let header: Vec<&str> = rows.next().context("no header")?.split('\t').collect();
     let mut out = String::new();
-    let (mut kept, mut known, mut unmeasured) = (0, 0, Vec::new());
+    let (mut kept, mut known, mut unmeasured) = (0, Vec::new(), Vec::new());
     for row in rows.skip(2) {
         let cells: Vec<&str> = row.split('\t').map(str::trim).collect();
         let text = |name: &str| {
@@ -84,8 +111,12 @@ pub fn lines(table: &Path, listed: &[Entry]) -> Result<String> {
             east.hypot(dec - e.declination)
         };
         let ours = ["Milky Way", "MESSIER031"].contains(&name);
-        if ours || listed.iter().any(|e| apart(e) < 0.05 + e.across[0] / 60.0 * 0.1) {
-            known += 1;
+        if ours
+            || listed
+                .iter()
+                .any(|e| apart(e) < 0.04 + e.across[0] / 60.0 * 0.02)
+        {
+            known.push(name);
             continue;
         }
         let (Some(distance), Some(blue)) = (number("Dist"), number("Bmag")) else {
@@ -96,6 +127,12 @@ pub fn lines(table: &Path, listed: &[Entry]) -> Result<String> {
         let stage = match text("Mcl") {
             "Sph" | "dE" | "dEem" => -5.0,
             _ => number("TT").unwrap_or(10.0).clamp(-3.0, 10.0),
+        };
+        // (Its neighbour's, whose stars it moves among; the catalogue has it at 0.49.)
+        let distance = if name == "MESSIER032" {
+            0.785
+        } else {
+            distance
         };
         let magnitude = blue - number("AB").unwrap_or(0.0) - color(stage);
         let long = number("a26").filter(|a| *a > 0.0).unwrap_or_else(|| {
@@ -116,6 +153,6 @@ pub fn lines(table: &Path, listed: &[Entry]) -> Result<String> {
         )?;
         kept += 1;
     }
-    eprintln!("{kept} galaxies, {known} already listed; not measured enough: {unmeasured:?}");
+    eprintln!("{kept} galaxies, already listed: {known:?}; not measured enough: {unmeasured:?}");
     Ok(out)
 }
