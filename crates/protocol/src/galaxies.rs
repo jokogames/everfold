@@ -21,6 +21,8 @@ pub struct Entry {
     /// Its number in the Principal Galaxies Catalogue (PGC), or one of our own from 10 000 000 on: its
     /// stars' addresses hold it.
     pub id: u32,
+    /// What nobody measured of it is drawn from this.
+    pub seed: u64,
     /// What its stars' names start with.
     pub sign: &'static str,
     pub en: &'static str,
@@ -65,10 +67,14 @@ impl Entry {
         (self.radius() * wide).min(FARTHEST)
     }
 
+    /// Its absolute visual magnitude.
+    pub fn absolute(&self) -> f64 {
+        self.magnitude - 5.0 * (self.distance / LY_PER_PARSEC / 10.0).log10()
+    }
+
     /// Its light, in Suns.
     pub fn light(&self) -> f64 {
-        let absolute = self.magnitude - 5.0 * (self.distance / LY_PER_PARSEC / 10.0).log10();
-        10f64.powf(0.4 * (4.83 - absolute))
+        10f64.powf(0.4 * (4.83 - self.absolute()))
     }
 }
 
@@ -99,8 +105,10 @@ fn read(line: &'static str) -> Option<Entry> {
     let en = Some(*f.get(2)?).filter(|n| !n.is_empty()).unwrap_or(f[1]);
     let (right_ascension, declination) = (num(4)?, num(5)?);
     let distance = num(6)? * 1e6 * LY_PER_PARSEC;
+    let id = f[0].parse().ok()?;
     Some(Entry {
-        id: f[0].parse().ok()?,
+        id,
+        seed: u64::from(id),
         sign: f[1],
         en,
         fr: Some(f[3]).filter(|n| !n.is_empty()).unwrap_or(en),
@@ -174,7 +182,7 @@ const YOUNG_LIGHT: f64 = 0.0414 / (LY_PER_PARSEC * LY_PER_PARSEC * LY_PER_PARSEC
 /// No place is more crowded, against what is round the Sun: see [`crate::andromeda`].
 const MOST_CROWDED: f64 = 1_000.0;
 /// The farthest from the middle an address can say.
-const FARTHEST: f64 = 380_000.0;
+pub(crate) const FARTHEST: f64 = 380_000.0;
 
 /// A value along the types, from what is known at some of them.
 fn along(table: &[(f64, f64)], stage: f64) -> f64 {
@@ -209,7 +217,7 @@ struct Model {
 }
 
 fn model(e: &Entry) -> Model {
-    let mut rng = Rng::new(0x6A1A_0000_0000 ^ u64::from(e.id));
+    let mut rng = Rng::new(0x6A1A_0000_0000 ^ e.seed);
     let elliptical = e.stage <= -3.5;
     let irregular = e.stage >= 8.5;
     let length = e.radius() / 3.8;
@@ -344,6 +352,17 @@ impl Model {
     }
 }
 
+/// V−K of a galaxy of a type, on the whole (Aaronson 1978): how much brighter it is in the infrared.
+pub fn infrared(stage: f64) -> f64 {
+    match stage {
+        s if s < -1.0 => 3.25,
+        s if s < 2.0 => 3.15,
+        s if s < 4.0 => 3.0,
+        s if s < 7.0 => 2.75,
+        _ => 2.3,
+    }
+}
+
 /// How far a disc leans from the sky's plane, radians, from how round it looks: no disc is quite
 /// flat (Hubble 1926).
 fn lean(ratio: f64, stage: f64) -> f64 {
@@ -352,18 +371,18 @@ fn lean(ratio: f64, stage: f64) -> f64 {
     flat.clamp(0.0, 1.0).sqrt().acos()
 }
 
-fn shape_of(e: &Entry) -> Shape {
+pub(crate) fn shape_of(e: &Entry) -> Shape {
     let way = sky_direction(e.right_ascension, e.declination);
     let north = sky_direction(e.right_ascension, e.declination + 90.0);
     let east = sky_direction(e.right_ascension + 90.0, 0.0);
-    let mut turned = Rng::new(0x7E11_0000_0000 ^ u64::from(e.id));
+    let mut turned = Rng::new(0x7E11_0000_0000 ^ e.seed);
     let turned = e
         .position_angle
         .unwrap_or_else(|| turned.range64(0.0, 180.0));
     let (s, c) = turned.to_radians().sin_cos();
     let long = [0, 1, 2].map(|k| north[k] * c + east[k] * s);
     let aside = [0, 1, 2].map(|k| north[k] * s - east[k] * c);
-    let mut rng = Rng::new(0x1EA0_0000_0000 ^ u64::from(e.id));
+    let mut rng = Rng::new(0x1EA0_0000_0000 ^ e.seed);
     // An elliptical is taken to be seen from its side: as flat as it looks.
     let angle = if e.stage <= -3.5 {
         std::f64::consts::FRAC_PI_2
@@ -500,7 +519,7 @@ mod tests {
         let mut tried = 0;
         for (_, e) in all().iter().enumerate().filter(some) {
             tried += 1;
-            let Some(system) = crate::universe::landfall(e.id) else {
+            let Some(system) = crate::universe::landfall(Galaxy::Listed(e.id)) else {
                 none.push(format!("{} {:.0e}", e.en, e.light()));
                 continue;
             };

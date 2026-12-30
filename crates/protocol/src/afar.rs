@@ -180,9 +180,16 @@ pub fn portraits(viewer: [f64; 3]) -> Vec<Portrait> {
         e.seen() >= SMALLEST * length(to)
     };
     let listed = crate::galaxies::all().iter().filter(wide);
+    let made = crate::beyond::around(viewer, crate::beyond::SEEN)
+        .filter(|s| {
+            let to = [0, 1, 2].map(|k| s.at[k] - viewer[k]);
+            s.radius * 1.35 >= SMALLEST * length(to)
+        })
+        .map(|s| s.galaxy);
     let mut seen: Vec<Portrait> = [Galaxy::MilkyWay, Galaxy::Andromeda]
         .into_iter()
         .chain(listed.map(|e| Galaxy::Listed(e.id)))
+        .chain(made)
         .filter_map(|galaxy| {
             let shape = galaxy.shape()?;
             let to = [0, 1, 2].map(|k| shape.centre[k] - viewer[k]);
@@ -217,21 +224,24 @@ pub fn portraits(viewer: [f64; 3]) -> Vec<Portrait> {
 /// each (a unit vector of the game's frame), its apparent magnitude and its colour (B−V).
 pub fn specks(viewer: [f64; 3], faintest: f64) -> Vec<([f64; 3], f64, f64)> {
     let drawn: Vec<Galaxy> = portraits(viewer).iter().map(|p| p.galaxy).collect();
-    crate::galaxies::all()
-        .iter()
-        .filter_map(|entry| {
-            let galaxy = Galaxy::Listed(entry.id);
-            let to = [0, 1, 2].map(|k| entry.centre[k] - viewer[k]);
-            let distance = length(to);
-            let magnitude = entry.magnitude + 5.0 * (distance / entry.distance).log10();
-            if distance < entry.reach() || magnitude > faintest || drawn.contains(&galaxy) {
-                return None;
-            }
-            // The old ones are yellow, those that make stars are blue.
-            let color = 0.9 - 0.05 * (entry.stage + 1.0).clamp(0.0, 10.0);
-            Some((to.map(|c| c / distance), magnitude, color))
-        })
-        .collect()
+    let point = |galaxy: Galaxy, at: [f64; 3], absolute: f64, stage: f64, reach: f64| {
+        let to = [0, 1, 2].map(|k| at[k] - viewer[k]);
+        let distance = length(to);
+        let magnitude = crate::stars::apparent_magnitude(absolute, distance);
+        if distance < reach || magnitude > faintest || drawn.contains(&galaxy) {
+            return None;
+        }
+        // The old ones are yellow, those that make stars are blue.
+        let color = 0.9 - 0.05 * (stage + 1.0).clamp(0.0, 10.0);
+        Some((to.map(|c| c / distance), magnitude, color))
+    };
+    let listed = (crate::galaxies::all().iter()).filter_map(|e| {
+        let galaxy = Galaxy::Listed(e.id);
+        point(galaxy, e.centre, e.absolute(), e.stage, e.reach())
+    });
+    let made = crate::beyond::around(viewer, crate::beyond::SEEN)
+        .filter_map(|s| point(s.galaxy, s.at, s.absolute, s.stage, s.radius * 2.2));
+    listed.chain(made).collect()
 }
 
 impl Portrait {

@@ -441,12 +441,12 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
         return t("Solar system", "Système solaire").to_string();
     }
     // (The place to start from in a galaxy goes by the name of the galaxy.)
-    if let Some(universe::Address {
-        galaxy: universe::Galaxy::Listed(id),
-        ..
-    }) = universe::address(system)
-        && universe::landfall(id) == Some(system)
-        && let Some(galaxy) = galaxies::entry(id)
+    if let Some(universe::Address { galaxy, .. }) = universe::address(system)
+        && !matches!(
+            galaxy,
+            universe::Galaxy::MilkyWay | universe::Galaxy::Andromeda
+        )
+        && universe::landfall(galaxy) == Some(system)
     {
         return galaxy.name(french()).to_string();
     }
@@ -458,8 +458,8 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
         )
 }
 
-/// So many galaxies are listed, the nearest of those that shine as much as so many Suns; the others
-/// (hundreds, most of them faint dwarfs) are found by their names.
+/// So many galaxies are listed, the nearest to where one is of those that shine as much as so many
+/// Suns; the others are found by their names.
 const GALAXIES: usize = 24;
 const GREAT: f64 = 1e9;
 
@@ -920,16 +920,15 @@ fn fill(
                         .map(|l| l.system),
                 );
             }
-            systems.extend(
-                (galaxies::all().iter())
-                    .filter(|g| {
-                        [g.en, g.fr, g.sign]
-                            .iter()
-                            .any(|name| matches(name, &searched))
-                    })
-                    .take(FOUND)
-                    .filter_map(|g| universe::landfall(g.id)),
-            );
+            // (Tens of thousands of galaxies: a letter or two would find too many to be of use.)
+            if searched.chars().count() > 2 {
+                systems.extend(
+                    (galaxies::all().iter())
+                        .filter(|g| [g.en, g.fr, g.sign].iter().any(|n| matches(n, &searched)))
+                        .take(GALAXIES)
+                        .filter_map(|g| universe::landfall(universe::Galaxy::Listed(g.id))),
+                );
+            }
             systems
                 .sort_by(|a, b| light_years(nav, here, *a).total_cmp(&light_years(nav, here, *b)));
             let places: Vec<u32> = (0u32..)
@@ -1035,11 +1034,23 @@ fn fill(
                     rows.spawn(system_row(nav, landfall.system, here));
                 }
                 rows.spawn(heading(t("NEAR GALAXIES", "GALAXIES PROCHES")));
-                let great = galaxies::all().iter().filter(|g| g.light() > GREAT);
-                for galaxy in great.take(GALAXIES) {
-                    if let Some(system) = universe::landfall(galaxy.id) {
+                let from = nav::catalog_position(here);
+                for (galaxy, _) in universe::great_round(from, GALAXIES, GREAT) {
+                    // (Andromeda has its own places over these; the Milky Way is gone back to.)
+                    let system = match galaxy {
+                        universe::Galaxy::MilkyWay => Some(SOL),
+                        _ => universe::landfall(galaxy),
+                    };
+                    if let Some(system) = system {
                         rows.spawn(system_row(nav, system, here));
                     }
+                }
+                rows.spawn(heading(t(
+                    "BEYOND ALL CATALOGUES",
+                    "AU-DELÀ DE TOUS LES CATALOGUES",
+                )));
+                for place in universe::horizons() {
+                    rows.spawn(system_row(nav, place.system, here));
                 }
                 rows.spawn(heading(t(
                     "PULSARS, BLACK HOLES AND OTHER RARE THINGS",

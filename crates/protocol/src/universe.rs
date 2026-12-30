@@ -18,7 +18,7 @@ use crate::nav::{Anchor, Beacon};
 use crate::procgen::Rng;
 use crate::reach::{Far, Reached};
 use crate::stars::{self, CatalogStar, LY_PER_PARSEC};
-use crate::{Source, StarKind, andromeda, galaxies, milkyway};
+use crate::{Source, StarKind, andromeda, beyond, galaxies, milkyway};
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -102,7 +102,7 @@ impl Shape {
 }
 
 impl Galaxy {
-    /// What is known of it; none for the ones still to be made.
+    /// What is known of it, or made of it; none if there is none such.
     pub fn shape(self) -> Option<&'static Shape> {
         static OURS: OnceLock<Shape> = OnceLock::new();
         static ANDROMEDA: OnceLock<Shape> = OnceLock::new();
@@ -110,7 +110,7 @@ impl Galaxy {
             Galaxy::MilkyWay => Some(OURS.get_or_init(milky_way)),
             Galaxy::Andromeda => Some(ANDROMEDA.get_or_init(andromeda::shape)),
             Galaxy::Listed(id) => galaxies::shape(id),
-            Galaxy::Made { .. } => None,
+            Galaxy::Made { .. } => beyond::shape(self),
         }
     }
 
@@ -121,8 +121,7 @@ impl Galaxy {
             Galaxy::Andromeda if french => "la galaxie d'Andromède",
             Galaxy::Andromeda => "the Andromeda galaxy",
             Galaxy::Listed(id) => galaxies::entry(id).map_or("?", |e| e.name(french)),
-            _ if french => "une galaxie lointaine",
-            _ => "a far galaxy",
+            Galaxy::Made { .. } => beyond::entry(self).map_or("?", |e| e.name(french)),
         }
     }
 
@@ -143,7 +142,8 @@ impl Galaxy {
         let listed = galaxies::round(place)
             .map(|e| Galaxy::Listed(e.id))
             .filter_map(|g| Some((g, g.shape()?)));
-        let mut there: Vec<_> = ours.chain(listed).collect();
+        let made = beyond::round(place).filter_map(|g| Some((g, g.shape()?)));
+        let mut there: Vec<_> = ours.chain(listed).chain(made).collect();
         if there.len() > 1 {
             // (One turns round another, within its halo: it is in the one of most of the stars there.)
             let crowd = |s: &Shape| (s.crowd)(s.within(place)).iter().sum::<f64>();
@@ -285,7 +285,7 @@ fn mix(a: u64, b: u64) -> u64 {
 
 impl Galaxy {
     /// What its stars are drawn from.
-    fn seed(self) -> u64 {
+    pub(crate) fn seed(self) -> u64 {
         let of = |kind: u64| mix(0x0B16_051B, kind);
         match self {
             Galaxy::Made { cell, index } => {
@@ -347,7 +347,7 @@ fn cell_seed(galaxy: Galaxy, layer: usize, cell: [i32; 3]) -> u64 {
 }
 
 /// So many on average, by Poisson's law; by the bell curve it comes to when there are many.
-fn drawn(mean: f64, rng: &mut Rng) -> u32 {
+pub(crate) fn drawn(mean: f64, rng: &mut Rng) -> u32 {
     if mean > 40.0 {
         let (a, b) = (rng.range64(1e-12, 1.0), rng.range64(0.0, 1.0));
         let bell = (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos();
@@ -487,7 +487,7 @@ impl Address {
 }
 
 /// In base 36, for names and addresses to be short.
-fn digits(mut n: u64) -> String {
+pub(crate) fn digits(mut n: u64) -> String {
     let mut out = Vec::new();
     loop {
         out.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(n % 36) as usize]);
@@ -704,7 +704,7 @@ fn make(system: usize, address: Address) -> Option<Far> {
 fn heart(system: usize, galaxy: Galaxy, shape: &Shape) -> (Reached, [&'static str; 2]) {
     let names = match galaxy {
         Galaxy::Andromeda => ["M31*, the heart of Andromeda", "M31*, le cœur d'Andromède"],
-        Galaxy::Listed(_) => [false, true].map(|french| {
+        Galaxy::Listed(_) | Galaxy::Made { .. } => [false, true].map(|french| {
             let name = galaxy.name(french);
             let of = if french {
                 format!("Le cœur : {name}")
@@ -967,21 +967,75 @@ pub fn landfalls() -> &'static [Landfall] {
     })
 }
 
-/// The place to start from in a galaxy of the catalogue, by its number there: found once.
-pub fn landfall(id: u32) -> Option<usize> {
-    static FOUND: OnceLock<Mutex<HashMap<u32, Option<usize>>>> = OnceLock::new();
+/// The place to start from in a galaxy of the catalogue, or in one that is made: found once.
+pub fn landfall(galaxy: Galaxy) -> Option<usize> {
+    static FOUND: OnceLock<Mutex<HashMap<Galaxy, Option<usize>>>> = OnceLock::new();
     let found = FOUND.get_or_init(Default::default);
     let known = || found.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(system) = known().get(&id) {
+    if let Some(system) = known().get(&galaxy) {
         return *system;
     }
-    let galaxy = Galaxy::Listed(id);
     let system = (galaxy.shape())
         // (The faintest have next to no stars but in their middle.)
         .and_then(|shape| welcoming(galaxy, shape.landfall).or_else(|| welcoming(galaxy, [0.0; 3])))
         .and_then(number);
-    known().insert(id, system);
+    known().insert(galaxy, system);
     system
+}
+
+/// The great galaxies nearest to a place, real and made, but the one it is in, as many at most and
+/// none fainter than so many Suns: the nearest first, each with its distance in light years.
+pub fn great_round(place: [f64; 3], many: usize, light: f64) -> Vec<(Galaxy, f64)> {
+    let here = Galaxy::at(place);
+    let apart = |at: [f64; 3]| length([0, 1, 2].map(|k| at[k] - place[k]));
+    let absolute = 4.83 - 2.5 * light.log10();
+    let listed = (galaxies::all().iter())
+        .map(|e| (Galaxy::Listed(e.id), apart(e.centre), e.light()))
+        .filter(|(_, far, shines)| *far < beyond::SEEN && *shines >= light)
+        .map(|(g, far, _)| (g, far));
+    let made = beyond::around(place, beyond::SEEN)
+        .filter(|s| s.absolute <= absolute)
+        .map(|s| (s.galaxy, apart(s.at)));
+    let home = Galaxy::MilkyWay.shape().map(|s| apart(s.centre));
+    let home = (home.into_iter())
+        .filter(|far| *far < beyond::SEEN)
+        .map(|far| (Galaxy::MilkyWay, far));
+    let mut all: Vec<_> = (home.chain(listed).chain(made))
+        .filter(|(g, _)| Some(*g) != here)
+        .collect();
+    all.sort_by(|a, b| a.1.total_cmp(&b.1));
+    all.truncate(many);
+    all
+}
+
+/// Galaxies farther than any catalogue goes, to go to by name: in English, in French, how far they are
+/// looked for, light years. (All one way, the empty one of the Great Bear, where Hubble looked.)
+const HORIZONS: [(&str, &str, f64); 3] = [
+    (
+        "A billion light years away",
+        "À un milliard d'années-lumière",
+        1.0e9,
+    ),
+    ("Halfway to the edge", "À mi-chemin du bord", 23.0e9),
+    (
+        "The edge of the observable universe",
+        "Le bord de l'univers observable",
+        46.4e9,
+    ),
+];
+
+/// The places to start from in them, found once.
+pub fn horizons() -> &'static [Landfall] {
+    static ALL: OnceLock<Vec<Landfall>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let way = crate::nav::sky_direction(189.2, 62.2);
+        (HORIZONS.iter())
+            .filter_map(|(en, fr, far)| {
+                let system = landfall(beyond::great(way, *far)?)?;
+                Some(Landfall { en, fr, system })
+            })
+            .collect()
+    })
 }
 
 /// How the numbers of here travel and are kept: as addresses. The others stay the plain numbers

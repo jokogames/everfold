@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use mmo_protocol::galaxies::Entry;
+use mmo_protocol::galaxies::{self, Entry};
 use mmo_protocol::procgen::Rng;
 
 /// Its numbers start here, before the line's own.
@@ -82,17 +82,6 @@ fn stage(code: &str, round: f64, rng: &mut Rng) -> f64 {
                 _ => 5.0,
             }
         }
-    }
-}
-
-/// V−K of a galaxy of a type, on the whole (Aaronson 1978).
-fn color(stage: f64) -> f64 {
-    match stage {
-        s if s < -1.0 => 3.25,
-        s if s < 2.0 => 3.15,
-        s if s < 4.0 => 3.0,
-        s if s < 7.0 => 2.75,
-        _ => 2.3,
     }
 }
 
@@ -180,7 +169,7 @@ pub fn lines(table: &Path, listed: &[Entry]) -> Result<String> {
         let round = number("b/a").filter(|r| *r > 0.0).unwrap_or(0.8).min(1.0);
         let stage = stage(text("type").get(..2).unwrap_or(""), round, &mut rng);
         let distance = distance(direction(ra, dec), redshift, &mut rng);
-        let magnitude = infrared + color(stage);
+        let magnitude = infrared + galaxies::infrared(stage);
         // In the infrared one sees two thirds of the way to the edge seen on blue plates.
         let long = 2.0 * 10f64.powf(size) * 1.5 / 60.0;
         let [mut sign, mut name] = names(text("ID").trim(), name);

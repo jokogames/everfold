@@ -1030,11 +1030,16 @@ fn spacewalk(
 }
 
 /// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons; `galaxy5818`:
-/// the one of a near galaxy, by its number.
+/// the one of a near galaxy, by its number; `horizon0` to 2: those beyond all catalogues.
 fn landfall(cosmos: &crate::space::Cosmos, name: &str) -> Option<u32> {
     if let Some(id) = name.strip_prefix("galaxy") {
-        let system = mmo_protocol::universe::landfall(id.parse().ok()?)?;
+        let galaxy = mmo_protocol::universe::Galaxy::Listed(id.parse().ok()?);
+        let system = mmo_protocol::universe::landfall(galaxy)?;
         return cosmos.nav.star_beacon(system);
+    }
+    if let Some(k) = name.strip_prefix("horizon") {
+        let place = mmo_protocol::universe::horizons().get(k.parse::<usize>().ok()?)?;
+        return cosmos.nav.star_beacon(place.system);
     }
     let k: usize = name.strip_prefix("andromeda")?.parse().ok()?;
     let landfall = mmo_protocol::universe::landfalls().get(k)?;

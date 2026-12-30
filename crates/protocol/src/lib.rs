@@ -6,6 +6,7 @@
 
 pub mod afar;
 pub mod andromeda;
+pub mod beyond;
 pub mod caves;
 pub mod city;
 pub mod computer;

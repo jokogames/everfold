@@ -2138,6 +2138,16 @@ pub fn sky_direction(right_ascension: f64, declination: f64) -> V3 {
     [eq[0], ecl_z, -ecl_y]
 }
 
+/// The other way round: right ascension and declination, degrees, of a unit vector of the game's frame.
+pub fn sky_coordinates(way: V3) -> (f64, f64) {
+    let e = 23.439_29f64.to_radians();
+    let (ecl_y, ecl_z) = (-way[2], way[1]);
+    let y = ecl_y * e.cos() - ecl_z * e.sin();
+    let z = ecl_y * e.sin() + ecl_z * e.cos();
+    let right_ascension = y.atan2(way[0]).to_degrees().rem_euclid(360.0);
+    (right_ascension, z.clamp(-1.0, 1.0).asin().to_degrees())
+}
+
 /// The stars seen from a system that are near enough to be drawn as more than the sky's map:
 /// where each is (metres from the system's star), its radius and colour.
 pub fn neighbours(system: usize) -> Vec<(&'static str, V3, f64, [f32; 3])> {
