@@ -164,6 +164,18 @@ impl Compas {
         self.target
     }
 
+    /// Whether it aims at the ground.
+    pub fn on_ground(&self) -> bool {
+        self.ground.is_some()
+    }
+
+    /// The ground aimed at, as a cell of the nearest base: the one that would stand on it.
+    pub fn ground_cell(&self, bodies: &Bodies, here: Frame) -> Option<(Entity, u64, IVec3)> {
+        let ships = bodies.iter().filter_map(|(e, b, t, s)| Some((e, b, t, s?)));
+        let (body, id, place) = base_for(over(self.ground?, 0), here, ships)?;
+        Some((body, id, place.floor().as_ivec3()))
+    }
+
     /// The paint it sets now.
     pub fn paint(&self) -> Option<Voxel> {
         self.active.then_some(self.paint)
