@@ -46,6 +46,20 @@ pub const LANDFALLS: [(&str, &str, Option<[f64; 3]>); 4] = [
     ),
 ];
 
+/// Places of it seen one by one ([`crate::known`]): their names, and those of the catalogues.
+pub const SEEN: [(&str, &str, &str); 2] = [
+    (
+        "Mayall II, the greatest cluster of Andromeda",
+        "Mayall II, le plus grand amas d'Andromède",
+        "G001-MII",
+    ),
+    (
+        "AE Andromedae, an unstable giant",
+        "AE Andromedae, une géante instable",
+        "J004302.52+414912.4",
+    ),
+];
+
 pub fn shape() -> Shape {
     let way = sky_direction(RIGHT_ASCENSION, DECLINATION);
     // North and east on the sky there.

@@ -19,6 +19,12 @@
 //! cargo run -p mmo-starmap --release -- far <2mrs.tsv> crates/protocol/stars/far.tsv
 //! ```
 //!
+//! The stars and clusters seen one by one in Andromeda and the Triangle (`known.rs` names the tables):
+//!
+//! ```text
+//! cargo run -p mmo-starmap --release -- known <lggs.tsv> <rbc5.tsv> <ap.tsv> crates/protocol/stars/known.tsv
+//! ```
+//!
 //! The sky's diffuse light seen from the Sun is worked out apart: the model's stars and shining clouds
 //! through the dust truly measured (`dust.rs`: a folder with its two files):
 //!
@@ -28,6 +34,7 @@
 
 mod dust;
 mod far;
+mod known;
 mod near;
 mod view;
 
@@ -60,6 +67,12 @@ fn main() -> Result<()> {
         && what == "view"
     {
         return view::view(photo, out, map.first().map(String::as_str));
+    }
+    if let [what, stars, bologna, project, out] = args.as_slice()
+        && what == "known"
+    {
+        let [stars, bologna, project] = [stars, bologna, project].map(Path::new);
+        return Ok(std::fs::write(out, known::lines(stars, bologna, project)?)?);
     }
     if let [what, out, dust] = args.as_slice()
         && what == "sky"

@@ -14,7 +14,7 @@ use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use mmo_protocol::nav::{self, Anchor, Frame, LIGHT_YEAR, Leg, PORTALS, SOL};
-use mmo_protocol::{ClientMessage, andromeda, galaxies, universe};
+use mmo_protocol::{ClientMessage, andromeda, galaxies, known, universe};
 
 use crate::join::Join;
 use crate::lang::{french, t};
@@ -916,15 +916,22 @@ fn fill(
             let galaxy = ["Andromeda galaxy", "Galaxie d'Andromède", "M31"];
             let whole = galaxy.iter().any(|name| matches(name, &searched));
             if whole
-                || andromeda::LANDFALLS
-                    .iter()
-                    .any(|(en, fr, _)| found([en, fr], &searched))
+                || (andromeda::LANDFALLS.iter().map(|l| [l.0, l.1]))
+                    .chain(andromeda::SEEN.iter().map(|l| [l.0, l.1]))
+                    .any(|names| found(names, &searched))
             {
                 systems.extend(
                     universe::landfalls()
                         .iter()
                         .filter(|l| whole || found([l.en, l.fr], &searched))
                         .map(|l| l.system),
+                );
+            }
+            // Its stars and clusters seen one by one, and those of the Triangle.
+            if searched.chars().count() > 2 {
+                systems.extend(
+                    known::named(GALAXIES, |name| matches(name, &searched))
+                        .filter_map(|k| universe::number(universe::Address::known(k, 0))),
                 );
             }
             // (Tens of thousands of galaxies: a letter or two would find too many to be of use.)

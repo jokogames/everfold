@@ -14,6 +14,8 @@ not code: they keep the licences of their sources.
 - `near.tsv`: the other near galaxies (848), from the Updated Nearby Galaxy Catalog.
 - `far.tsv`: the galaxies beyond, from the 2MASS Redshift Survey: placed by their redshift, those of the
   great clusters at the clusters' distances. Types and shapes nobody measured are drawn at random.
+- `known.tsv`: the brightest stars of Andromeda and the Triangle and Andromeda's clusters, seen one by
+  one. How deep each lies nobody measured: `mmo_protocol::known` says how it is taken to be.
 
 The whole catalogue (`all.bin`, about 2.5 million stars, 52 MB) is built the same way and is not
 kept in the repository.
@@ -40,7 +42,10 @@ kept in the repository.
 - **2MASS Redshift Survey**, Huchra et al. 2012, ApJS 199, 26 (VizieR J/ApJS/199/26,
   https://doi.org/10.1088/0067-0049/199/2/26): `far.tsv`.
 - **RC3**, de Vaucouleurs et al. 1991 (VizieR VII/155): angles and types of `galaxies.tsv`.
-- These three were read on 2026-12-30 through the VizieR catalogue access tool, CDS, Strasbourg, France
+- **LGGS**, Massey, Neugent & Smart 2016, AJ 152, 62 (VizieR J/AJ/152/62); **Revised Bologna Catalogue**, v5,
+  Galleti et al. 2004, A&A 416, 917 (VizieR V/143); **PHAT stellar cluster survey**, Johnson et al. 2015,
+  ApJ 802, 127 (VizieR J/ApJ/802/127): `known.tsv`.
+- These were read on 2026-12-30 through the VizieR catalogue access tool, CDS, Strasbourg, France
   (https://doi.org/10.26093/cds/vizier).
 
 ## Building them again
@@ -56,4 +61,8 @@ curl -L -o catalogs/near.tsv "${vizier}J/AJ/145/101"
 curl -L -o catalogs/far.tsv "${vizier}J/ApJS/199/26/table3"
 cargo run -p mmo-starmap --release -- near catalogs/near.tsv crates/protocol/stars/near.tsv
 cargo run -p mmo-starmap --release -- far catalogs/far.tsv crates/protocol/stars/far.tsv
+curl -L -o catalogs/lggs.tsv "${vizier}J/AJ/152/62/catalog&Mm=1&-out.add=_RAJ2000,_DEJ2000"
+curl -L -o catalogs/rbc5.tsv "${vizier}V/143"
+curl -L -o catalogs/ap.tsv "${vizier}J/ApJ/802/127/table2"
+cargo run -p mmo-starmap --release -- known catalogs/lggs.tsv catalogs/rbc5.tsv catalogs/ap.tsv crates/protocol/stars/known.tsv
 ```

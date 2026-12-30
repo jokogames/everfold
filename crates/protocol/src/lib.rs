@@ -19,6 +19,7 @@ pub mod galaxies;
 pub mod gas;
 pub mod gear;
 pub mod givers;
+pub mod known;
 pub mod laser;
 pub mod logic;
 pub mod market;

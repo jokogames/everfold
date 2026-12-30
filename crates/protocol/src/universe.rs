@@ -14,6 +14,7 @@
 //! saved is the address ([`wire`]), what draws anything at random takes [`stable`] or
 //! [`stable_system`].
 
+use crate::known::{self, Known};
 use crate::nav::{Anchor, Beacon};
 use crate::procgen::Rng;
 use crate::reach::{Far, Reached};
@@ -63,6 +64,8 @@ pub struct Address {
 const KNOWN: u64 = 1 << 63;
 /// The middle of a galaxy: its great black hole.
 pub const HEART: u64 = KNOWN;
+/// The others: their number in their galaxy, then the rank of a star in its cluster.
+const MEMBER_BITS: u32 = 20;
 
 /// How crowded a galaxy is, and where it lies.
 pub struct Shape {
@@ -453,12 +456,31 @@ fn color(magnitude: f64, young: bool, rng: &mut Rng) -> f64 {
 }
 
 impl Address {
-    /// The star worked out from the address; none if there is none by it, or if it is one of those
-    /// known one by one.
+    /// One of the stars of what was seen one by one, by its rank there.
+    pub fn known(of: &Known, rank: u32) -> Address {
+        Address {
+            galaxy: of.galaxy,
+            star: KNOWN | u64::from(of.number) << MEMBER_BITS | u64::from(rank),
+        }
+    }
+
+    /// The other way round.
+    pub fn listed(self) -> Option<(&'static Known, u32)> {
+        let number = (self.star & !KNOWN) >> MEMBER_BITS;
+        if self.star & KNOWN == 0 || number == 0 {
+            return None;
+        }
+        let rank = (self.star & ((1 << MEMBER_BITS) - 1)) as u32;
+        Some((known::get(self.galaxy, u32::try_from(number).ok()?)?, rank))
+    }
+
+    /// The star worked out from the address, or measured; none if there is none by it, or if it is
+    /// the middle of a galaxy.
     pub fn made(self) -> Option<Made> {
         let shape = self.galaxy.shape()?;
         if self.star & KNOWN != 0 {
-            return None;
+            let (of, rank) = self.listed()?;
+            return of.member(rank);
         }
         let (layer, cell, rank) = unpack(self.star)?;
         let census = census(self.galaxy, shape, layer, cell);
@@ -480,6 +502,12 @@ impl Address {
 
     /// A name for a star nobody named: its galaxy's sign, then its own letters.
     fn name(self, shape: &Shape) -> String {
+        if let Some((of, rank)) = self.listed() {
+            return match rank {
+                0 => format!("{} {}", shape.sign, of.name),
+                _ => format!("{} {} #{}", shape.sign, of.name, rank + 1),
+            };
+        }
         let letters = digits(self.star).to_uppercase();
         let half = letters.len() / 2;
         format!("{} {}-{}", shape.sign, &letters[..half], &letters[half..])
@@ -656,6 +684,13 @@ fn make(system: usize, address: Address) -> Option<Far> {
             };
             let mut of = crate::reach::made_system(system, &seen, name, address.seed());
             of.galactic_position = star.at;
+            // (The stars of a cluster are made; the others were measured, but for their worlds.)
+            if address.listed().is_some_and(|(k, _)| !k.cluster()) {
+                of.source = match of.planets.is_empty() {
+                    true => Source::Real,
+                    false => Source::RealStar,
+                };
+            }
             let position = shape.out(star.at);
             let reached = Reached {
                 id: 0,
@@ -795,8 +830,59 @@ impl Looking {
             before: 0,
             seen: Vec::new(),
         };
+        looking.look_at_known();
+        looking.before = looking.seen.len();
         looking.cells = looking.cubes();
         looking
+    }
+
+    /// The stars and the clusters known one by one: a cluster far away is one point.
+    fn look_at_known(&mut self) {
+        let Some((galaxy, shape)) = self.of else {
+            return;
+        };
+        let here = shape.within(self.viewer);
+        for k in known::of(galaxy) {
+            let away = length([0, 1, 2].map(|a| k.at[a] - here[a]));
+            if stars::apparent_magnitude(k.magnitude, away.max(1.0)) > self.faintest {
+                continue;
+            }
+            if k.cluster() && away < 400.0 * k.width() {
+                for rank in 0..k.members() {
+                    if let Some(star) = k.member(rank) {
+                        self.see(shape, here, Address::known(k, rank), &star);
+                    }
+                }
+            } else {
+                let whole = Made {
+                    at: k.at,
+                    magnitude: k.magnitude,
+                    color: k.color,
+                };
+                self.see(shape, here, Address::known(k, 0), &whole);
+            }
+        }
+    }
+
+    /// Keeps a star if it looks bright enough from here (the galaxy's own frame).
+    fn see(&mut self, shape: &Shape, here: [f64; 3], address: Address, star: &Made) {
+        let way = [0, 1, 2].map(|k| star.at[k] - here[k]);
+        let distance = length(way);
+        let bare = stars::apparent_magnitude(star.magnitude, distance);
+        if bare > self.faintest || distance < 1e-3 {
+            return;
+        }
+        let dimmed = dimming(shape, here, way, distance);
+        if bare + dimmed > self.faintest {
+            return;
+        }
+        self.seen.push(Seen {
+            address,
+            way: [0, 1, 2].map(|k| (0..3).map(|a| shape.axes[a][k] * way[a]).sum::<f64>()),
+            magnitude: bare + dimmed,
+            // Dust reddens what it dims.
+            color: stars::bv_color(star.color + dimmed / 3.1),
+        });
     }
 
     /// The cubes of the layer from which a star may be seen, the nearest last.
@@ -849,33 +935,17 @@ impl Looking {
             self.cells = self.cubes();
             return self.layer >= LAYERS.len();
         };
-        let (layer, here, faintest) = (self.layer, shape.within(self.viewer), self.faintest);
+        let (layer, here) = (self.layer, shape.within(self.viewer));
         let census = census(galaxy, shape, layer, cell);
         for rank in 0..census.count {
             let star = star_in(galaxy, layer, cell, rank, &census);
-            let way = [0, 1, 2].map(|k| star.at[k] - here[k]);
-            let distance = length(way);
-            let bare = stars::apparent_magnitude(star.magnitude, distance);
-            if bare > faintest || distance < 1e-3 {
-                continue;
-            }
-            let dimmed = dimming(shape, here, way, distance);
-            let Some(star_number) = pack(layer, cell, rank) else {
-                continue;
-            };
-            if bare + dimmed > faintest {
-                continue;
-            }
-            self.seen.push(Seen {
-                address: Address {
+            if let Some(number) = pack(layer, cell, rank) {
+                let address = Address {
                     galaxy,
-                    star: star_number,
-                },
-                way: [0, 1, 2].map(|k| (0..3).map(|a| shape.axes[a][k] * way[a]).sum::<f64>()),
-                magnitude: bare + dimmed,
-                // Dust reddens what it dims.
-                color: stars::bv_color(star.color + dimmed / 3.1),
-            });
+                    star: number,
+                };
+                self.see(shape, here, address, &star);
+            }
         }
         false
     }
@@ -963,6 +1033,14 @@ pub fn landfalls() -> &'static [Landfall] {
                     system: number(address)?,
                 })
             })
+            .chain(andromeda::SEEN.iter().filter_map(|(en, fr, name)| {
+                let known = known::of(Galaxy::Andromeda).find(|k| k.name == *name)?;
+                Some(Landfall {
+                    en,
+                    fr,
+                    system: number(Address::known(known, 0))?,
+                })
+            }))
             .collect()
     })
 }
