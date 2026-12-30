@@ -12,11 +12,11 @@ set -eu
 
 NAME=project-mmo
 HOME_DIR=/home/$NAME
-WEB_DIR=/var/www/html/mmo
-# The old address: emptied (the pages moved), kept so its redirect works (deploy/setup.sh).
-OLD_DIR=/var/www/html/$NAME
+WEB_DIR=/var/www/html/everfold
+# The old addresses: emptied (the pages moved), kept so their redirects work (deploy/setup.sh).
+OLD_DIRS="/var/www/html/mmo /var/www/html/$NAME"
 SERVICE=$NAME.service
-BINARY=mmo-server
+BINARY=everfold-server
 
 say() { echo "==> $1"; }
 die() {
@@ -50,10 +50,14 @@ chmod -R a+rX "$WEB_DIR.new"
 mv "$WEB_DIR" "$WEB_DIR.old"
 mv "$WEB_DIR.new" "$WEB_DIR"
 rm -rf "$WEB_DIR.old"
-if [ -d "$OLD_DIR" ] && [ -n "$(ls -A "$OLD_DIR")" ]; then
-    say "emptying the old $OLD_DIR"
-    find "$OLD_DIR" -mindepth 1 -delete
-fi
+for old in $OLD_DIRS; do
+    if [ -d "$old" ] && [ -n "$(ls -A "$old")" ]; then
+        say "emptying the old $old"
+        find "$old" -mindepth 1 -delete
+    fi
+done
+# The server had another name before the game had its own.
+rm -f "$HOME_DIR/mmo-server"
 
 # The unit restarts on failure, so a binary that dies on startup looks alive for a moment: give it
 # two seconds to fall over, or a broken build passes for a good deployment.

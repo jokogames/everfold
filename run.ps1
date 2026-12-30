@@ -138,7 +138,7 @@ function Start-Server {
 $profileDir = if ($release) { 'release' } else { 'debug' }
 $releaseArg = @(if ($release) { '--release' })
 $exe = "target/$profileDir/mmo-client.exe"
-$serverExe = "target/$profileDir/mmo-server.exe"
+$serverExe = "target/$profileDir/everfold-server.exe"
 $port = 7777
 
 $oldJobs = $env:CARGO_BUILD_JOBS
@@ -197,7 +197,7 @@ try {
 
         $url = 'http://localhost:8000/?server=ws://127.0.0.1:7777/ws'
         if ($solo) { $url = 'http://localhost:8000/' }
-        elseif ($online) { $url = 'http://localhost:8000/?server=wss://jokogames.com/mmo/play/ws' }
+        elseif ($online) { $url = 'http://localhost:8000/?server=wss://jokogames.com/everfold/play/ws' }
         else { Start-Server }
         $pages = Start-Background $python.Source @('-m', 'http.server', '8000', '--bind', '127.0.0.1', '--directory', $site) @{ NoNewWindow = $true }
         Wait-Listening $pages 8000 'the web server'
@@ -223,7 +223,7 @@ try {
     }
     if (-not (Test-Path $exe)) { throw "$exe is missing: run without -SkipBuild" }
 
-    if ($online) { $rest = @('--server', 'wss://jokogames.com/mmo/play/ws') + $rest }
+    if ($online) { $rest = @('--server', 'wss://jokogames.com/everfold/play/ws') + $rest }
     elseif ($rest -notcontains '--server') {
         Start-Server
         $rest = @('--server', 'ws://127.0.0.1:7777/ws') + $rest

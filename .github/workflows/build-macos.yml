@@ -16,8 +16,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   APP: mmo-client
-  FILES: mmo
-  SERVER: mmo-server
+  FILES: everfold
+  SERVER: everfold-server
   GAME_ARGS: -p mmo-client
   SERVER_ARGS: -p mmo-server
   PACK_ID: ProjectMMO

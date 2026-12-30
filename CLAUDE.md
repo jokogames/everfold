@@ -5,9 +5,10 @@ distances, real gravity, the cosmos to be generated as in No Man's Sky. The play
 an explorer leaving Everlasting Encounter, humanity's first giant station, to look for a way out
 of the Big Rip. Multiplayer, one server per galaxy. Rust everywhere it fits: a Bevy 0.19 client, a
 tokio server and a shared protocol crate. The details live in `docs/` (start at `docs/README.md`).
-The game is Everfold, in French and English alike (chosen by the user, 2026-12-30). Only what is seen carries
-the name: `mmo`, `project-mmo`, `ProjectMMO` and `org.jokogames.mmo` are what installed games, saves and
-updates are found by; never change one without a way across for them.
+The game is Everfold, in French and English alike (chosen by the user, 2026-12-30). Its address is
+jokogames.com/everfold/ (`/mmo/` redirects, but its WebSocket must keep answering), its repository `jokogames/everfold`.
+`mmo` stays inside, in the crates; `project-mmo`, `ProjectMMO` and `org.jokogames.mmo` are what installed games, saves
+and updates are found by: never change one without a way across for them.
 
 ## Standing decisions (from the user)
 
@@ -47,8 +48,8 @@ updates are found by; never change one without a way across for them.
   options are the same in every Joko Games project: keep them so.
 - 2026-12-03: Online in the browser, its server on the same machine behind Apache, deployed by
   GitHub Actions.
-- 2026-12-08: The publisher is Joko Games: the repository is `jokogames/mmo` on GitHub and
-  the game is at https://jokogames.com/mmo/ (it was at primo-ideas.xyz before). The deploy
+- 2026-12-08: The publisher is Joko Games: the repository is `jokogames/everfold` on GitHub and
+  the game is at https://jokogames.com/everfold/ (it was at primo-ideas.xyz before). The deploy
   target comes only from the `DEPLOY_HOST`, `DEPLOY_USER` and `DEPLOY_SSH_KEY` secrets.
 - 2026-12-08: CI and deployment run only on a version tag (`v*`, matching the version in
   `Cargo.toml`), as in the user's other repositories: `.github/workflows/ci.yml`, a Build job
@@ -292,14 +293,14 @@ updates are found by; never change one without a way across for them.
   turns that off). A search in the navigation finds English names too when the game is in French.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
-  qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
+  qu'on pourra mettre dans itch"); jokogames.com/everfold/play stays the online one. The galaxy's own
   rules run inside the page: `mmo-server` is a library and a binary, its network behind the default
   feature `online`, and the client's feature `solo` takes the library without it
   (`crates/server/src/solo.rs`, `crates/client/src/net/solo.rs`). A dozen bots live there through
   queues instead of sockets (`crates/bots/src/line.rs`), five on a phone. The galaxy is kept in the
   browser, or the player is told it is not. It only lives when called each frame, so a hidden page is
   a pause. Code reached from `solo` must stay free of files, threads, `tokio::time` and `std` clocks,
-  and never hold a frame long. CI's "Build web (solo)" makes `mmo-web-solo.zip`
+  and never hold a frame long. CI's "Build web (solo)" makes `everfold-web-solo.zip`
   (`deploy/web-solo.sh`), which `deploy/itch.sh` sends to itch.io's `web` channel.
 - 2026-12-28: One gets out of one's ship anywhere in space, in a futurist astronaut's suit
   (protocol 28). F at the controls: the ship comes to rest, one floats beside it; nobody is ever

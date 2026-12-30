@@ -9,7 +9,7 @@ name: itch.io
 #
 # Sending files never makes a page public: that is a setting of the page itself.
 #
-# Secret: BUTLER_API_KEY. Variable: ITCH_TARGET (optional), the page if it is not jokogames/mmo.
+# Secret: BUTLER_API_KEY. Variable: ITCH_TARGET (optional), the page if it is not jokogames/everfold.
 
 on:
   workflow_call:
@@ -27,10 +27,10 @@ concurrency:
   group: itch
 
 env:
-  TARGET: ${{ vars.ITCH_TARGET || 'jokogames/mmo' }}
+  TARGET: ${{ vars.ITCH_TARGET || 'jokogames/everfold' }}
   TITLE: Everfold
   APP: mmo-client
-  FILES: mmo
+  FILES: everfold
 
 jobs:
   itch:

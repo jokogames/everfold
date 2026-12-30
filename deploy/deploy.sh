@@ -10,14 +10,14 @@
 #                                                                  (idempotent; what GitHub does)
 #
 # The machine is always named on the command line, never written here. The landing page is served
-# at https://<host>/mmo/ and the game at play/ under it; /project-mmo/ redirects there (--web-path changes where it is
+# at https://<host>/everfold/ and the game at play/ under it; /mmo/ and /project-mmo/ redirect there (--web-path changes where it is
 # checked).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 server=
 key="$HOME/.ssh/id_ed25519"
-web_path=/mmo
+web_path=/everfold
 skip_build=false
 build_only=false
 setup=false
@@ -72,7 +72,7 @@ say "staging"
 rm -rf "$stage"
 mkdir -p "$stage/web/play"
 cp deploy/install.sh deploy/setup.sh "$stage/"
-cp target/x86_64-unknown-linux-musl/release/mmo-server "$stage/"
+cp target/x86_64-unknown-linux-musl/release/everfold-server "$stage/"
 # The landing page at the root, the game in play/.
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 sed "s|__VERSION__|$version|g" deploy/site/index.html > "$stage/web/index.html"
@@ -124,7 +124,12 @@ echo "    page $page, module ${module_type:-?}, websocket $ws"
 [[ "$page" == 200 ]] || die "the page did not answer 200"
 [[ "$module_type" == application/wasm* ]] || warn "the module is not served as application/wasm"
 [[ "$ws" != 404 ]] || die "$web_path/play/ws is not carried to the game server: run deploy/setup.sh on the machine"
-old=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$host/project-mmo/play/")
-echo "    old address: $old"
-[[ "$old" == "301 $url"play/ ]] || die "/project-mmo/play/ does not redirect to $web_path/play/"
+for old_path in /mmo /project-mmo; do
+    old=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$host$old_path/play/")
+    echo "    old address $old_path: $old"
+    [[ "$old" == "301 $url"play/ ]] || die "$old_path/play/ does not redirect to $web_path/play/"
+done
+# The games already installed reach the server by the old address, for as long as there are any.
+old_ws=$(curl -s -o /dev/null -w '%{http_code}' "https://$host/mmo/play/ws")
+[[ "$old_ws" == "$ws" ]] || die "/mmo/play/ws answers $old_ws, not $ws as the new address does"
 printf '\033[32mEverfold is live at %s\033[0m\n' "$url"

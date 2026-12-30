@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Android app: the game's native library for 64-bit ARM phones with
-# cargo-ndk, then the APK with Gradle. Writes target/android/mmo-android.apk.
+# cargo-ndk, then the APK with Gradle. Writes target/android/everfold-android.apk.
 #
 #   ./android/build.sh                 release build, signed with $ANDROID_KEYSTORE if set,
 #                                      else with the debug key
@@ -24,5 +24,5 @@ cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs \
 (cd android && gradle --no-daemon :app:assembleRelease)
 
 mkdir -p target/android
-cp android/app/build/outputs/apk/release/app-release.apk target/android/mmo-android.apk
-ls -l target/android/mmo-android.apk
+cp android/app/build/outputs/apk/release/app-release.apk target/android/everfold-android.apk
+ls -l target/android/everfold-android.apk

@@ -85,7 +85,7 @@ use mmo_protocol::Welcome;
 /// Where the installed game looks for its galaxy unless `--server host:port` (or a ws:// or
 /// wss:// address) says otherwise: the one on jokogames.com.
 #[cfg(not(target_arch = "wasm32"))]
-const DEFAULT_SERVER: &str = "wss://jokogames.com/mmo/play/ws";
+const DEFAULT_SERVER: &str = "wss://jokogames.com/everfold/play/ws";
 /// A page served from a development machine looks for the local server.
 #[cfg(target_arch = "wasm32")]
 const DEFAULT_SERVER: &str = "127.0.0.1:7777";

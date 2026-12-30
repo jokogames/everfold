@@ -14,8 +14,8 @@ This builds in release, starts a local galaxy server and opens the game. `-Debug
 `-Clients 2`, `-ServerOnly`, `-Online`, `-Web` and the rest are listed by `./run.ps1 -Help`
 (`./run.sh --help`, where they are written `--debug`, `--server-only`...).
 
-Landing page: https://jokogames.com/mmo/, the game in the browser at
-https://jokogames.com/mmo/play/
+Landing page: https://jokogames.com/everfold/, the game in the browser at
+https://jokogames.com/everfold/play/
 
 `-Web -Solo` (`--web --solo`) plays it alone in the browser, without a server: what itch.io gets.
 

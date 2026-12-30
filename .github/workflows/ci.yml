@@ -16,7 +16,7 @@ name: CI
 # - Release (tags only): the GitHub release of the tag, marked latest. A re-run replaces its files. It
 #   goes out without macOS, with a warning, when it is missing.
 # - Deploy (tags only): the landing page, the browser game and the match server on
-#   https://<DEPLOY_HOST>/mmo/ through deploy/deploy.sh, the machine set up on the way
+#   https://<DEPLOY_HOST>/everfold/ through deploy/deploy.sh, the machine set up on the way
 #   (deploy/setup.sh, idempotent).
 # - itch.io (tags only): the same version on the game's itch.io page (itch.yml, started by hand too),
 #   once it is online. Without the BUTLER_API_KEY secret or the page, it only warns.
@@ -38,8 +38,8 @@ env:
   # The game and the server: their binaries (the release's file names start with them) and what
   # cargo builds each with.
   APP: mmo-client
-  FILES: mmo
-  SERVER: mmo-server
+  FILES: everfold
+  SERVER: everfold-server
   GAME_ARGS: -p mmo-client
   SERVER_ARGS: -p mmo-server
   PACK_ID: ProjectMMO
@@ -362,13 +362,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: "{windows,linux,macos,web-solo,mmo-android}"
+          pattern: "{windows,linux,macos,web-solo,everfold-android}"
 
       - name: Gather the files
         run: |
           [ -d artifacts/macos ] || echo "::warning::no macOS build this time: the release goes out without it"
           [ -d artifacts/web-solo ] || echo "::warning::no solo browser game this time: the release goes out without it, and itch.io keeps the one it has"
-          [ -d artifacts/mmo-android ] || echo "::warning::no Android build this time: the release goes out without it"
+          [ -d artifacts/everfold-android ] || echo "::warning::no Android build this time: the release goes out without it"
           mkdir -p files
           for dir in artifacts/*/; do
             for file in "$dir"*; do
@@ -450,7 +450,7 @@ jobs:
       - name: Publish the site, the game and the galaxy server
         run: |
           ./deploy/deploy.sh --server "$DEPLOY_SERVER" --skip-build --setup
-          echo "Everfold ${GITHUB_REF_NAME#v} is live at https://$DEPLOY_HOST/mmo/" >> "$GITHUB_STEP_SUMMARY"
+          echo "Everfold ${GITHUB_REF_NAME#v} is live at https://$DEPLOY_HOST/everfold/" >> "$GITHUB_STEP_SUMMARY"
 
   # After the deployment, with the release's files: the browser game sent there is the one played alone.
   itch:

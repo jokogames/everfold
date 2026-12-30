@@ -21,7 +21,7 @@ use crate::lang::t;
 use crate::menu::Held;
 use crate::ui::{self, ACCENT, BRIGHT, SOFT};
 
-const REPOSITORY: &str = "https://github.com/jokogames/mmo";
+const REPOSITORY: &str = "https://github.com/jokogames/everfold";
 /// The environment variable holding a folder to update from instead of the releases, to try an
 /// update without publishing one: the packages and their feed.
 const UPDATES_FOLDER: &str = "MMO_UPDATES";
