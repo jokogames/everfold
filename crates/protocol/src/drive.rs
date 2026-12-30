@@ -33,6 +33,9 @@ pub const SIGHT: f32 = 30.0;
 pub const DRILL: f32 = 250.0;
 /// A ship going to a beacon stops this far from it, metres.
 pub const BESIDE: f32 = 10.0;
+/// How far a ship sees a foe to go to, and how far off it stands to shoot at it, metres.
+pub const FOE_SIGHT: f32 = 6_000.0;
+pub const FOE_STAND: f32 = 260.0;
 
 /// The acceleration `count` thrusters looking the same way give a ship of so many voxels.
 pub fn acceleration(count: usize, voxels: usize) -> f32 {

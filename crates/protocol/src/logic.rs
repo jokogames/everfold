@@ -16,10 +16,12 @@
 //!   parents, they only look while one is on;
 //! - the drives work while any parent is on, on a ship nobody pilots: thrusters, gyroscopes, the
 //!   drill, the unloader;
-//! - the shutter is a door: there while no parent is on, gone while one is.
+//! - the shutter is a door: there while no parent is on, gone while one is;
+//! - the weapons shoot while any parent is on, and when the pilot does ([`crate::arms`]); the way
+//!   to a foe is a sensor too; shields, reactors and armour only have to be there.
 //!
-//! The lasers, thrusters, gyroscopes, drills, seekers and rangefinders look somewhere: each has a
-//! paint for each of the six ways.
+//! The lasers, thrusters, gyroscopes, drills, weapons, seekers and rangefinders look somewhere:
+//! each has a paint for each of the six ways.
 //!
 //! The whole circuit moves one step a tick, ten a second, every voxel from what its parents were
 //! the tick before: a signal takes a tenth of a second through each gate, and loops just beat.
@@ -72,9 +74,25 @@ pub enum Kind {
     Shutter,
     /// A whole region in a block ([`crate::world`]).
     World,
+    /// Shoots bolts where it looks ([`crate::arms`]).
+    Cannon,
+    /// Burns what it looks at with a beam.
+    Lance,
+    /// Sends missiles after what the ship aims at.
+    Launcher,
+    /// On while the way to the nearest foe goes where it looks.
+    SeekFoe,
+    /// Shoots by itself at the foes about, any way.
+    Turret,
+    /// Makes the ship's shield stronger.
+    Shield,
+    /// Gives its weapons energy.
+    Reactor,
+    /// Makes its hull hold longer.
+    Armour,
 }
 
-pub const KINDS: [Kind; 22] = [
+pub const KINDS: [Kind; 30] = [
     Kind::And,
     Kind::Or,
     Kind::Not,
@@ -97,6 +115,14 @@ pub const KINDS: [Kind; 22] = [
     Kind::Range,
     Kind::Shutter,
     Kind::World,
+    Kind::Cannon,
+    Kind::Lance,
+    Kind::Launcher,
+    Kind::SeekFoe,
+    Kind::Turret,
+    Kind::Shield,
+    Kind::Reactor,
+    Kind::Armour,
 ];
 
 /// The paint of the first kind; the others follow. A paint is what voxel edits keep: kinds are
@@ -132,17 +158,19 @@ const fn run(paint: u8, kind: u8, kinds: u8, ways: u8) -> Run {
     }
 }
 
-const RUNS: [Run; 6] = [
+const RUNS: [Run; 8] = [
     run(FIRST, 0, 6, 1),
     run(62, 6, 2, 6),
     run(86, 8, 5, 1),
     run(96, 13, 7, 6),
     run(180, 20, 1, 1),
     run(182, 21, 1, 1),
+    run(184, 22, 4, 6),
+    run(232, 26, 4, 1),
 ];
 
 /// The last paint of all.
-pub const LAST: u8 = RUNS[5].end() - 1;
+pub const LAST: u8 = RUNS[7].end() - 1;
 
 fn run_of(paint: u8) -> Option<&'static Run> {
     RUNS.iter().find(|r| (r.paint..r.end()).contains(&paint))
@@ -302,6 +330,7 @@ impl Kind {
                 | Kind::SeekHome
                 | Kind::SeekBeacon
                 | Kind::Range
+                | Kind::SeekFoe
         )
     }
 
@@ -313,6 +342,19 @@ impl Kind {
         )
     }
 
+    /// Whether it is a weapon: it shoots while it is on, or when the pilot does.
+    pub fn is_weapon(self) -> bool {
+        matches!(
+            self,
+            Kind::Cannon | Kind::Lance | Kind::Launcher | Kind::Turret
+        )
+    }
+
+    /// Whether it only has to be there to count: nothing turns it on.
+    pub fn is_fitting(self) -> bool {
+        matches!(self, Kind::Shield | Kind::Reactor | Kind::Armour)
+    }
+
     /// Whether light goes out of it while it is on: the lasers, the drill, the thrusters.
     pub fn shines(self) -> bool {
         self.is_laser() || matches!(self, Kind::Drill | Kind::Thruster)
@@ -321,7 +363,11 @@ impl Kind {
     /// Whether what it says is worth passing on: a gate, a switch or a sensor does; a laser, a
     /// drive, a beacon or a shutter only does what it is told.
     pub fn speaks(self) -> bool {
-        !self.is_laser() && !self.is_drive() && !matches!(self, Kind::Beacon | Kind::Shutter)
+        !self.is_laser()
+            && !self.is_drive()
+            && !self.is_weapon()
+            && !self.is_fitting()
+            && !matches!(self, Kind::Beacon | Kind::Shutter)
     }
 
     /// Whether it may be smaller than a cell: what only works on signals. What acts on the world,
@@ -390,6 +436,22 @@ impl Kind {
             (Kind::Shutter, true) => "Volet",
             (Kind::World, false) => "World in a block",
             (Kind::World, true) => "Monde en bloc",
+            (Kind::Cannon, false) => "Cannon",
+            (Kind::Cannon, true) => "Canon",
+            (Kind::Lance, false) => "Burning lance",
+            (Kind::Lance, true) => "Lance ardente",
+            (Kind::Launcher, false) => "Missile launcher",
+            (Kind::Launcher, true) => "Lance-missiles",
+            (Kind::SeekFoe, false) => "Sensor: way to a foe",
+            (Kind::SeekFoe, true) => "Capteur : cap ennemi",
+            (Kind::Turret, false) => "Turret",
+            (Kind::Turret, true) => "Tourelle",
+            (Kind::Shield, false) => "Shield",
+            (Kind::Shield, true) => "Bouclier",
+            (Kind::Reactor, false) => "Reactor",
+            (Kind::Reactor, true) => "Réacteur",
+            (Kind::Armour, false) => "Armour",
+            (Kind::Armour, true) => "Blindage",
         }
     }
 }
@@ -398,7 +460,7 @@ impl Kind {
 /// heeds one. (The platform's own doors are plain voxels linked: those are its plan's, nobody
 /// makes others by hand.)
 pub fn may_link(from: u8, to: u8) -> bool {
-    Kind::of(from).is_some_and(Kind::speaks) && Kind::of(to).is_some()
+    Kind::of(from).is_some_and(Kind::speaks) && Kind::of(to).is_some_and(|k| !k.is_fitting())
 }
 
 /// Whether a paint is a look on.
@@ -648,7 +710,8 @@ impl Circuit {
             .map(|(at, k)| (at.cell, *k))
     }
 
-    fn asked(&self, at: Spot) -> bool {
+    /// Whether a block is told to work: it has no parent, or one that is on.
+    pub fn asked(&self, at: Spot) -> bool {
         self.parents
             .get(&at)
             .is_none_or(|p| p.iter().any(|p| self.on.contains(p)))
@@ -919,7 +982,11 @@ impl Circuit {
                     | Kind::Gyro
                     | Kind::Drill
                     | Kind::Unload
-                    | Kind::Shutter,
+                    | Kind::Shutter
+                    | Kind::Cannon
+                    | Kind::Lance
+                    | Kind::Launcher
+                    | Kind::Turret,
                 ) => lit > 0,
                 Some(Kind::Beacon) => count == 0 || lit > 0,
                 Some(
@@ -928,7 +995,8 @@ impl Circuit {
                     | Kind::SeekRock
                     | Kind::SeekHome
                     | Kind::SeekBeacon
-                    | Kind::Range,
+                    | Kind::Range
+                    | Kind::SeekFoe,
                 ) => (count == 0 || lit > 0) && self.sensed.contains(&at),
                 Some(Kind::Delay) if lit > 0 => {
                     let since = *self.since.entry(at).or_insert(self.tick);
@@ -956,7 +1024,7 @@ impl Circuit {
                     was ^ (coming && !self.settling)
                 }
                 // (Its ports speak for it.)
-                Some(Kind::World) => false,
+                Some(Kind::World | Kind::Shield | Kind::Reactor | Kind::Armour) => false,
                 None => lit > 0,
             };
             if now != was {

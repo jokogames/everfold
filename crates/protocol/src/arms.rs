@@ -1,0 +1,530 @@
+//! Weapons, shields and hulls: what a ship fights with, worked out from its blocks, what each shot
+//! does, who may hurt whom and where. The server decides all of it (`galaxy/war.rs`); the pilots'
+//! games and the bots know the same numbers, to show them and to aim.
+//!
+//! - A pilot says when they shoot, and what their bolts met: their game sees them fly. The server
+//!   counts the shots, their energy, how far and how long, before it believes a hit.
+//! - A shield takes everything while it lasts, and comes back after a while without being hit.
+//! - Then the hull: each hit tears voxels off round where it lands. What is torn is only wounded:
+//!   the ship keeps its plan, and is mended whole later. A weapon torn off shoots no more.
+//! - A hull with nothing left is a wreck: part of the hold floats there for whoever takes it, and
+//!   its pilot has the same ship again a little way off, after a moment.
+
+use serde::{Deserialize, Serialize};
+
+use crate::logic::{Cell, Kind, way_of};
+use crate::nav::{Frame, Nav};
+use crate::powers;
+use crate::shipyard::Design;
+
+/// A kind of weapon.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Arm {
+    Cannon,
+    Lance,
+    Missile,
+    Turret,
+}
+
+pub const ARMS: [Arm; 4] = [Arm::Cannon, Arm::Lance, Arm::Missile, Arm::Turret];
+
+/// What one weapon of a kind does each time it shoots.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot {
+    pub damage: f32,
+    /// How much of it a shield feels, and a hull.
+    pub on_shield: f32,
+    pub on_hull: f32,
+    /// How far it goes, metres, and how fast (metres a second; a beam is there at once).
+    pub reach: f32,
+    pub speed: Option<f32>,
+    /// Seconds between two shots.
+    pub pause: f32,
+    /// The energy it takes.
+    pub energy: f32,
+}
+
+impl Arm {
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn of(kind: Kind) -> Option<Arm> {
+        match kind {
+            Kind::Cannon => Some(Arm::Cannon),
+            Kind::Lance => Some(Arm::Lance),
+            Kind::Launcher => Some(Arm::Missile),
+            Kind::Turret => Some(Arm::Turret),
+            _ => None,
+        }
+    }
+
+    pub fn shot(self) -> Shot {
+        match self {
+            Arm::Cannon => Shot {
+                damage: 14.0,
+                on_shield: 0.9,
+                on_hull: 1.1,
+                reach: 1_300.0,
+                speed: Some(1_000.0),
+                pause: 0.25,
+                energy: 3.0,
+            },
+            Arm::Lance => Shot {
+                damage: 9.0,
+                on_shield: 1.6,
+                on_hull: 0.6,
+                reach: 700.0,
+                speed: None,
+                pause: 0.2,
+                energy: 4.5,
+            },
+            Arm::Missile => Shot {
+                damage: 110.0,
+                on_shield: 0.6,
+                on_hull: 1.3,
+                reach: 3_500.0,
+                speed: Some(MISSILE_SPEED),
+                pause: 4.0,
+                energy: 12.0,
+            },
+            Arm::Turret => Shot {
+                damage: 6.0,
+                on_shield: 1.0,
+                on_hull: 1.0,
+                reach: 900.0,
+                speed: Some(1_000.0),
+                pause: 0.4,
+                energy: 1.5,
+            },
+        }
+    }
+
+    pub fn name(self, french: bool) -> &'static str {
+        match (self, french) {
+            (Arm::Cannon, false) => "Cannons",
+            (Arm::Cannon, true) => "Canons",
+            (Arm::Lance, false) => "Lances",
+            (Arm::Lance, true) => "Lances",
+            (Arm::Missile, _) => "Missiles",
+            (Arm::Turret, false) => "Turrets",
+            (Arm::Turret, true) => "Tourelles",
+        }
+    }
+}
+
+/// How fast a missile goes, metres a second (a ship that boosts leaves it behind), how quickly it
+/// turns, radians a second, and how near it bursts.
+pub const MISSILE_SPEED: f32 = 330.0;
+pub const MISSILE_TURN: f32 = 1.6;
+pub const MISSILE_BURST: f32 = 9.0;
+/// A foe within this of the way a ship's nose looks (the cosine) may have a missile sent after it.
+pub const LOCK: f32 = 0.97;
+/// How near a missile turrets shoot at it, metres, and how often one brings it down (each shot).
+pub const FLAK_REACH: f32 = 450.0;
+pub const FLAK_LUCK: f32 = 0.12;
+
+/// How many blocks of a kind count at most, for a ship to stay a ship.
+const MOST: [u32; 4] = [12, 8, 6, 10];
+const MOST_FITTINGS: u32 = 24;
+
+/// What any hull has without a block for it.
+const SHIELD: f32 = 100.0;
+const SHIELD_EACH: f32 = 60.0;
+const ENERGY: f32 = 100.0;
+const ENERGY_EACH: f32 = 45.0;
+const CHARGE: f32 = 16.0;
+const CHARGE_EACH: f32 = 7.0;
+const HULL: f32 = 90.0;
+const HULL_EACH: f32 = 25.0;
+
+/// Seconds without a hit before a shield comes back, and how much of it does each second.
+pub const SHIELD_WAIT: f32 = 6.0;
+pub const SHIELD_BACK: f32 = 0.09;
+/// Seconds without a hit before what is torn begins to be mended by itself, and the share of the
+/// hull mended each second then.
+pub const MEND_WAIT: f32 = 20.0;
+pub const MEND: f32 = 0.05;
+/// The most of its voxels a ship may lose before it is a wreck, whatever its hull.
+pub const MOST_TORN: f32 = 0.45;
+
+/// Seconds between a ship's end and its pilot having it again, and how far off it is then.
+pub const BACK: f64 = 6.0;
+pub const BACK_OFF: f32 = 4_500.0;
+/// Seconds nothing hurts a ship that has just come back.
+pub const GRACE: f64 = 8.0;
+/// The share of the hold that floats by the wreck, how near one takes it (metres), and how long it
+/// stays there (seconds).
+pub const SPILLED: f32 = 0.5;
+pub const SALVAGE: f32 = 60.0;
+pub const WRECK_LASTS: f64 = 600.0;
+
+/// What a ship fights with.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Loadout {
+    /// How many weapons of each kind, in the order of [`ARMS`]: those that look ahead, as the pilot
+    /// aims with the ship's nose, and the turrets.
+    pub arms: [u32; 4],
+    pub shield: f32,
+    pub energy: f32,
+    /// Energy that comes back each second.
+    pub charge: f32,
+    pub hull: f32,
+}
+
+/// The way ahead of a ship.
+pub const AHEAD: Cell = [0, 0, -1];
+
+impl Loadout {
+    /// From a ship's blocks. (Its hull holds a little longer the larger it is.)
+    pub fn of(voxels: impl IntoIterator<Item = (Cell, u8)>) -> Loadout {
+        let mut arms = [0; 4];
+        let [mut shields, mut reactors, mut armour] = [0u32; 3];
+        let mut size = 0u32;
+        for (_, paint) in voxels {
+            size += 1;
+            let Some(kind) = Kind::of(paint) else {
+                continue;
+            };
+            match kind {
+                Kind::Shield => shields += 1,
+                Kind::Reactor => reactors += 1,
+                Kind::Armour => armour += 1,
+                _ => {}
+            }
+            if let Some(arm) = Arm::of(kind)
+                && way_of(paint).is_none_or(|way| way == AHEAD)
+            {
+                arms[arm.index()] += 1;
+            }
+        }
+        Loadout::with(arms, [shields, reactors, armour], size)
+    }
+
+    fn with(arms: [u32; 4], fittings: [u32; 3], size: u32) -> Loadout {
+        let [shields, reactors, armour] = fittings.map(|n| n.min(MOST_FITTINGS) as f32);
+        let mut counted = arms;
+        for (n, most) in counted.iter_mut().zip(MOST) {
+            *n = (*n).min(most);
+        }
+        Loadout {
+            arms: counted,
+            shield: SHIELD + SHIELD_EACH * shields,
+            energy: ENERGY + ENERGY_EACH * reactors,
+            charge: CHARGE + CHARGE_EACH * reactors,
+            hull: HULL + HULL_EACH * armour + 2.0 * (size.min(6_000) as f32).sqrt(),
+        }
+    }
+
+    /// What a ship that is given comes with, by its model: there is no block for it on its hull.
+    pub fn given(design: Option<Design>, size: usize) -> Loadout {
+        let (arms, fittings) = match design.map_or(0, |d| d.model) {
+            // The dart, the dragonfly: quick to shoot.
+            1 => ([3, 0, 0, 0], [0, 1, 0]),
+            10 => ([2, 1, 0, 0], [0, 1, 0]),
+            // The manta and the halo burn.
+            2 | 7 => ([1, 2, 0, 0], [1, 1, 0]),
+            // The hammerhead and the trident send missiles.
+            3 | 9 => ([2, 0, 2, 0], [0, 0, 1]),
+            // The large ones have turrets, and hold.
+            4 | 11 | 13 => ([1, 0, 0, 2], [2, 0, 2]),
+            5 => ([0, 1, 0, 2], [2, 1, 0]),
+            // The lone wolf: a little of everything.
+            12 => ([2, 1, 1, 0], [0, 1, 0]),
+            _ => ([2, 0, 1, 0], [1, 0, 0]),
+        };
+        Loadout::with(arms, fittings, size as u32)
+    }
+
+    pub fn has(&self, arm: Arm) -> u32 {
+        self.arms[arm.index()]
+    }
+
+    pub fn is_armed(&self) -> bool {
+        self.arms.iter().any(|n| *n > 0)
+    }
+
+    /// What its weapons do together in a second, against a hull.
+    pub fn strength(&self) -> f32 {
+        ARMS.iter()
+            .map(|arm| {
+                let shot = arm.shot();
+                self.has(*arm) as f32 * shot.damage * shot.on_hull / shot.pause
+            })
+            .sum()
+    }
+
+    /// How long it can go on shooting everything, seconds; none when it never runs out.
+    pub fn lasts(&self) -> Option<f32> {
+        let spent: f32 = ARMS
+            .iter()
+            .map(|arm| self.has(*arm) as f32 * arm.shot().energy / arm.shot().pause)
+            .sum();
+        (spent > self.charge).then(|| self.energy / (spent - self.charge))
+    }
+}
+
+/// How a ship is now: what is left of its shield, its hull and its energy.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Vitals {
+    pub shield: f32,
+    pub hull: f32,
+    pub energy: f32,
+}
+
+impl Vitals {
+    pub fn full(of: &Loadout) -> Vitals {
+        Vitals {
+            shield: of.shield,
+            hull: of.hull,
+            energy: of.energy,
+        }
+    }
+
+    /// A while goes by, the last hit `since` seconds ago.
+    pub fn rest(&mut self, of: &Loadout, since: f32, dt: f32) {
+        self.energy = (self.energy + of.charge * dt).min(of.energy);
+        if since >= SHIELD_WAIT {
+            self.shield = (self.shield + of.shield * SHIELD_BACK * dt).min(of.shield);
+        }
+        if since >= MEND_WAIT {
+            self.hull = (self.hull + of.hull * MEND * dt).min(of.hull);
+        }
+    }
+
+    /// So many shots taken: what of them went through to the hull.
+    pub fn take(&mut self, arm: Arm, shots: u32) -> f32 {
+        let shot = arm.shot();
+        let damage = shot.damage * shots as f32;
+        let on_shield = damage * shot.on_shield;
+        if self.shield >= on_shield {
+            self.shield -= on_shield;
+            return 0.0;
+        }
+        let left = 1.0 - self.shield / on_shield;
+        self.shield = 0.0;
+        let through = damage * left * shot.on_hull;
+        self.hull = (self.hull - through).max(0.0);
+        through
+    }
+
+    pub fn is_dead(&self) -> bool {
+        self.hull <= 0.0
+    }
+}
+
+/// How far round where it lands so much damage tears voxels off, in voxels.
+pub fn hole(damage: f32) -> f32 {
+    (damage.max(0.0).cbrt() * 0.75).clamp(0.0, 6.0)
+}
+
+/// Those who fight: the three powers, and those who wait for the end.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Side {
+    Sol,
+    Proxima,
+    Merry,
+    Torn,
+}
+
+pub const SIDES: [Side; 4] = [Side::Sol, Side::Proxima, Side::Merry, Side::Torn];
+
+pub const TORN: powers::Power = powers::Power {
+    en: "The Torn",
+    fr: "Les Déchirés",
+    regime: ("Cult of the Big Rip", "Culte du Big Rip"),
+    motto: ("Sooner is kinder.", "Plus tôt, c'est plus doux."),
+    story: (
+        "They read the proof and wept, then stopped weeping. Since everything will be torn apart, \
+         they hold that tearing it now is a mercy. They fly wrecks sewn back together, fear \
+         nothing, and take what they need from whoever still believes in tomorrow.",
+        "Ils ont lu la preuve et pleuré, puis cessé de pleurer. Puisque tout sera déchiré, le faire \
+         dès maintenant est pour eux une bonté. Ils volent dans des épaves recousues, ne craignent \
+         rien, et prennent ce qu'il leur faut à qui croit encore à demain.",
+    ),
+    color: [0.72, 0.3, 0.85],
+};
+
+impl Side {
+    pub fn power(self) -> &'static powers::Power {
+        match self {
+            Side::Sol => &powers::POWERS[0],
+            Side::Proxima => &powers::POWERS[1],
+            Side::Merry => &powers::POWERS[2],
+            Side::Torn => &TORN,
+        }
+    }
+
+    /// Who its ships belong to, on the server: no player may be called that.
+    pub fn owner(self) -> &'static str {
+        match self {
+            Side::Sol => "@sol",
+            Side::Proxima => "@proxima",
+            Side::Merry => "@merry",
+            Side::Torn => "@torn",
+        }
+    }
+
+    /// What its fighters fly, and in what livery.
+    pub fn design(self, seed: u64) -> Design {
+        let (models, liveries): (&[u8], &[u8]) = match self {
+            Side::Sol => (&[0, 9, 2, 11], &[0, 6]),
+            Side::Proxima => (&[1, 3, 9], &[2, 6]),
+            Side::Merry => (&[5, 10, 7], &[8, 10]),
+            Side::Torn => (&[12, 8, 3], &[4, 1]),
+        };
+        let pick = |of: &[u8], n: u64| of[(n % of.len() as u64) as usize];
+        Design {
+            model: pick(models, seed),
+            livery: pick(liveries, seed / 7),
+            seed: (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as u32,
+        }
+    }
+
+    /// What a pilot of theirs is called, on the radio.
+    pub fn call(self, number: u64) -> String {
+        let names: [&str; 6] = match self {
+            Side::Sol => ["Garonne", "Ceres", "Amazon", "Danube", "Titan", "Mekong"],
+            Side::Proxima => ["Anvil", "Bayonet", "Cutlass", "Drum", "Ensign", "Flint"],
+            Side::Merry => ["Tankard", "Confetti", "Encore", "Barrel", "Polka", "Foam"],
+            Side::Torn => ["Rend", "Shard", "Tatter", "Ash", "Seam", "Hollow"],
+        };
+        let name = names[(number % 6) as usize];
+        format!("{name} {}", number / 6 % 9 + 1)
+    }
+}
+
+/// What the law is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    /// Nobody shoots at a player: near the station, on the ground, at home with a power.
+    Peace,
+    /// Nobody's space: players may shoot at each other.
+    Free,
+    /// Where two sides fight.
+    War,
+}
+
+impl Zone {
+    pub fn name(self, french: bool) -> &'static str {
+        match (self, french) {
+            (Zone::Peace, false) => "Safe space",
+            (Zone::Peace, true) => "Espace protégé",
+            (Zone::Free, false) => "Lawless space",
+            (Zone::Free, true) => "Espace sans loi",
+            (Zone::War, false) => "Front line",
+            (Zone::War, true) => "Ligne de front",
+        }
+    }
+}
+
+/// The law where a ship is.
+pub fn zone(nav: &Nav, frame: Frame) -> Zone {
+    if crate::fronts::at(nav, frame).is_some() {
+        return Zone::War;
+    }
+    if matches!(frame, Frame::Station | Frame::Ground { .. }) || frame.has_deck() {
+        return Zone::Peace;
+    }
+    if powers::power_of(nav.system_of(frame)).is_some() {
+        Zone::Peace
+    } else {
+        Zone::Free
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_make_a_ship_stronger_and_only_so_far() {
+        let bare = Loadout::of([([1, 0, 0], 1), ([2, 0, 0], 1)]);
+        assert!(!bare.is_armed());
+        let ahead = Kind::Cannon.facing(AHEAD);
+        let armed = Loadout::of([
+            ([1, 0, 0], ahead),
+            ([2, 0, 0], Kind::Cannon.facing([0, 0, 1])),
+            ([3, 0, 0], Kind::Shield.paint()),
+            ([4, 0, 0], Kind::Reactor.paint()),
+            ([5, 0, 0], Kind::Armour.paint()),
+            ([6, 0, 0], Kind::Turret.paint()),
+        ]);
+        assert_eq!(armed.arms, [1, 0, 0, 1], "one looks behind");
+        assert!(armed.shield > bare.shield && armed.energy > bare.energy);
+        assert!(armed.hull > bare.hull + 20.0);
+        let many = |n: i32| Loadout::of((0..n).map(|x| ([x, 0, 0], ahead)));
+        assert_eq!(many(500).arms, many(12).arms);
+        // A wall of guns runs out of breath.
+        assert!(many(12).lasts().is_some_and(|s| s < 5.0));
+        assert_eq!(armed.lasts(), None);
+    }
+
+    #[test]
+    fn a_shield_takes_it_first_then_the_hull() {
+        let of = Loadout::given(None, 900);
+        let mut now = Vitals::full(&of);
+        assert_eq!(now.take(Arm::Cannon, 2), 0.0);
+        assert!(now.shield < of.shield && now.hull == of.hull);
+        let mut through = 0.0;
+        while now.shield > 0.0 {
+            through = now.take(Arm::Cannon, 3);
+        }
+        assert!(through >= 0.0);
+        assert!(now.take(Arm::Cannon, 1) > 14.0);
+        // A lance is better against a shield, a missile against a hull.
+        let hurt = |arm: Arm, shield: f32| {
+            let mut v = Vitals { shield, ..Vitals::full(&of) };
+            v.take(arm, 1);
+            (shield - v.shield, of.hull - v.hull)
+        };
+        assert!(hurt(Arm::Lance, 500.0).0 > Arm::Lance.shot().damage);
+        assert!(hurt(Arm::Missile, 0.0).1 > Arm::Missile.shot().damage);
+        // It comes back after a while, not before.
+        let low = now.shield;
+        now.rest(&of, 1.0, 1.0);
+        assert_eq!(now.shield, low);
+        now.rest(&of, SHIELD_WAIT, 60.0);
+        assert_eq!(now.shield, of.shield);
+        assert!(now.hull < of.hull);
+        now.rest(&of, MEND_WAIT, 60.0);
+        assert_eq!(now, Vitals::full(&of));
+    }
+
+    #[test]
+    fn a_duel_of_given_ships_lasts_neither_a_blink_nor_an_age() {
+        for a in 0..14 {
+            for b in 0..14 {
+                let of = |model| {
+                    let design = Design { model, livery: 0, seed: 1 };
+                    Loadout::given(Some(design), design.voxels().len())
+                };
+                let (a, b) = (of(a), of(b));
+                assert!(a.is_armed());
+                // (Half the shots land.)
+                let time = (b.shield + b.hull) / (a.strength() * 0.5);
+                assert!((1.5..40.0).contains(&time), "{time} {a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn sides_fly_ships_that_exist_and_no_player_has_their_name() {
+        for side in SIDES {
+            assert!(!crate::is_valid_name(side.owner()));
+            for seed in 0..40 {
+                assert!(side.design(seed).is_sane());
+                assert!(!side.call(seed).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn home_is_safe_and_the_void_is_not() {
+        let nav = Nav::new();
+        assert_eq!(zone(&nav, Frame::Station), Zone::Peace);
+        assert_eq!(zone(&nav, Frame::Beacon(4)), Zone::Peace);
+        let far = nav.star_beacon(crate::nav::first_exotic()).unwrap();
+        assert_eq!(zone(&nav, Frame::Beacon(far)), Zone::Free);
+    }
+}

@@ -39,6 +39,7 @@ mod perils;
 mod platform;
 mod tractor;
 mod trade;
+mod war;
 mod worlds;
 
 pub use carving::Carving;
@@ -241,6 +242,11 @@ pub struct PlayerRecord {
     pub caches: Vec<mmo_protocol::perils::Cache>,
     #[serde(default)]
     pub gear: mmo_protocol::gear::Gear,
+    /// Whom they fight for, and what they have earned there.
+    #[serde(default)]
+    pub side: Option<mmo_protocol::arms::Side>,
+    #[serde(default)]
+    pub merit: u32,
 }
 
 fn first_photons() -> u64 {
@@ -297,6 +303,9 @@ struct Saved {
     /// The ground built on before it went finer: none said, the save is from before that.
     #[serde(default)]
     settled: Option<Vec<Settled>>,
+    /// The lines of the fronts.
+    #[serde(default)]
+    fronts: Vec<mmo_protocol::fronts::Line>,
 }
 
 /// The ground under bases, and a little round them.
@@ -409,6 +418,7 @@ pub struct Galaxy {
     borrowed: HashMap<String, BTreeMap<[i32; 3], carving::Was>>,
     /// What there is to tell a player alone.
     told: HashMap<String, Vec<ServerMessage>>,
+    war: war::War,
     dirty: bool,
 }
 
@@ -570,6 +580,7 @@ impl Galaxy {
                         trading: 0.0,
                         borrowed: HashMap::new(),
                         told: HashMap::new(),
+                        war: war::War::new(saved.fronts, now().to_bits()),
                         dirty: replanned || renamed || forgotten,
                     };
                     galaxy.agree();
@@ -617,6 +628,7 @@ impl Galaxy {
             trading: 0.0,
             borrowed: HashMap::new(),
             told: HashMap::new(),
+            war: war::War::new(Vec::new(), now().to_bits()),
             dirty: true,
         };
         galaxy.ready_platform(mmo_protocol::platform::PLAN);
@@ -671,6 +683,8 @@ impl Galaxy {
                 friends: Vec::new(),
                 caches: Vec::new(),
                 gear: Default::default(),
+                side: None,
+                merit: 0,
             };
             self.players.insert(name.to_string(), record);
             self.dirty = true;
@@ -744,6 +758,7 @@ impl Galaxy {
         });
         let out = starter.and_then(|id| self.unstow(id, landed || helm == Some(id)));
         let record = &self.players[name];
+        let (fronts, wrecks) = self.war_news();
         let welcome = Welcome {
             player_id: record.player_id,
             galaxy: self.info.clone(),
@@ -789,6 +804,9 @@ impl Galaxy {
             joins: self.properties.joins,
             caches: record.caches.clone(),
             gear: self.gear(name),
+            fronts,
+            wrecks,
+            service: self.service(name),
         };
         (welcome, out, told)
     }
@@ -967,7 +985,7 @@ impl Galaxy {
     fn seen(&self, id: u64) -> bool {
         self.ships
             .get(&id)
-            .is_some_and(|s| !s.starter || self.homes.contains_key(&id))
+            .is_some_and(|s| !s.starter || self.homes.contains_key(&id) || self.is_of_the_war(id))
     }
 
     /// The controls a player held when they went, theirs again: the ship. Not in the hangar, where
@@ -1317,6 +1335,8 @@ impl Galaxy {
                 .map(Circuit::lit)
                 .unwrap_or_default(),
             blocks: self.blocks(Some(id)),
+            torn: self.war.torn(id),
+            side: self.war.side(id),
         })
     }
 
@@ -1508,6 +1528,7 @@ impl Galaxy {
             return ShipEdit::Refused;
         }
         self.hulls.remove(&id);
+        self.war.rebuilt(id, edit.at);
         ship.small.whole(edit.at);
         if edit.voxel == 0 {
             ship.voxels.remove(&edit.at);
@@ -2152,9 +2173,11 @@ impl Galaxy {
                 .collect(),
             next_lot: self.next_lot,
             settled: Some(self.settled.clone()),
+            fronts: self.war.lines.clone(),
             ships: self
                 .ships
                 .iter()
+                .filter(|(id, _)| !self.is_of_the_war(**id))
                 .filter(|(id, s)| lasts(&s.owner) || self.is_platform(**id) || platform::is_toy(s))
                 .map(|(&id, ship)| {
                     let links = self
