@@ -119,7 +119,7 @@ fn swing_arms(
     rig: Option<Res<CameraRig>>,
     compas: Option<Res<crate::compas::Compas>>,
     helm: Option<Res<Helm>>,
-    ghost: Res<crate::ghost::Ghost>,
+    (ghost, kit): (Res<crate::ghost::Ghost>, Res<crate::dig::tool::Kit>),
     mut swing: Local<Swing>,
     bodies: Query<&Player>,
     cameras: Query<&Transform, (With<MainCamera>, Without<OwnArms>, Without<Limb>)>,
@@ -152,7 +152,22 @@ fn swing_arms(
     swing.air = ease(swing.air, f32::from(u8::from(!body.grounded)), 7.0);
     swing.breath = (time.elapsed_secs() * 1.6).sin();
     *at = *camera;
+    // (With a tool, the hands are on it, and go where it goes.)
+    let grips = kit.grips(time.elapsed_secs());
     for (part, limb, mut joint) in &mut joints {
+        if let Some(grips) = &grips {
+            let (right, upper) = match limb {
+                Limb::LeftArm => (false, true),
+                Limb::RightArm => (true, true),
+                Limb::LeftForearm => (false, false),
+                Limb::RightForearm => (true, false),
+                _ => continue,
+            };
+            if part.of(root) {
+                *joint = grips[usize::from(right)].place(right, upper);
+            }
+            continue;
+        }
         if part.of(root)
             && let Some(place) = swing.place(*limb)
         {

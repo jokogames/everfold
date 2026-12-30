@@ -150,7 +150,7 @@ impl Tool {
     pub fn pace(self) -> f64 {
         match self {
             Tool::Pick => 0.45,
-            Tool::Laser => 0.14,
+            Tool::Laser => 0.2,
             Tool::Ship => 0.3,
             Tool::Fallen => 0.0,
         }
@@ -340,6 +340,11 @@ impl Geode {
         far - self.wide * (1.0 + 0.15 * noise(self.seed, way))
     }
 
+    /// How far within its wall a point is, for a scanner: a thick shell.
+    pub fn shell(&self, at: V3) -> f64 {
+        0.4 - self.far(at).abs()
+    }
+
     fn crystal(&self, at: V3) -> f64 {
         (self.crystals.iter())
             .map(|c| c.within(at))
@@ -525,6 +530,19 @@ impl Rock {
 
     pub fn lode(&self) -> Option<&Lode> {
         self.lode.as_ref().map(|(lode, _)| lode)
+    }
+
+    /// The same, and where its middle is in the plot's frame.
+    pub fn lode_at(&self) -> Option<(Lode, V3)> {
+        self.lode
+    }
+
+    /// Whether the veins at a point so deep are its lode's.
+    pub fn by_its_lode(&self, at: V3, depth: f64) -> bool {
+        self.lode.is_some_and(|(lode, middle)| {
+            let [x, z] = lode.winds(depth.max(0.0));
+            (at[0] - middle[0] - x).hypot(at[2] - middle[2] - z) < lode.wide + 1.0
+        })
     }
 
     /// A point of the plot's frame, from the world's centre.
@@ -891,6 +909,18 @@ impl Rock {
         }
         let [x, z] = lode.winds(depth.max(0.0));
         Some((at[0] - middle[0] - x).hypot(at[2] - middle[2] - z))
+    }
+
+    /// What a scanner shows at a point so deep: the veins, a little swollen.
+    pub fn shown(&self, at: V3, depth: f64) -> Option<Vein> {
+        if depth < -LATTICE && self.mound(at) < 0.0 {
+            return None;
+        }
+        let vein = self.vein(at, depth)?;
+        Some(Vein {
+            within: (vein.within + 0.12).min(1.0),
+            ..vein
+        })
     }
 
     /// Whether the ground is ice rather than stone.
@@ -1348,7 +1378,7 @@ pub struct Taken {
 }
 
 /// Points of the lattice that make one of a mineral as it is held and sold, and one of raw ore.
-pub const POINTS: u32 = 24;
+pub const POINTS: u32 = 48;
 pub const ROCK_POINTS: u32 = 120;
 
 #[cfg(test)]

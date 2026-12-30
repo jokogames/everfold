@@ -36,6 +36,7 @@ mod hands;
 mod mesh;
 pub mod scanner;
 pub mod tool;
+mod veins;
 pub mod workshop;
 
 use mesh::{PATCHES, Piece, Skin, Soup};
@@ -50,6 +51,7 @@ impl Plugin for DigPlugin {
             tool::ToolPlugin,
             descent::DescentPlugin,
             scanner::ScannerPlugin,
+            veins::VeinsPlugin,
             workshop::WorkshopPlugin,
             hands::HandsPlugin,
             crystals::CrystalsPlugin,

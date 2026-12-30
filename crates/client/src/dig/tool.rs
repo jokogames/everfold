@@ -10,6 +10,7 @@ use mmo_protocol::market::Good;
 use mmo_protocol::minerals::Mineral;
 
 use super::Digs;
+use crate::avatar::Grip;
 use crate::lang::{french, t};
 use crate::net::Connection;
 use crate::player::{CameraRig, Footing, Mouse, Player};
@@ -74,6 +75,50 @@ struct Aim {
 }
 
 impl Kit {
+    /// Where the tool in hand is, from the eyes.
+    fn in_hand(&self, now: f32) -> Option<(Tool, Transform)> {
+        let tool = self.tool?;
+        let at = match tool {
+            Tool::Pick => swung(self.since),
+            _ => {
+                let shakes = if self.at_it { 0.0025 } else { 0.0 };
+                let s = now * 61.0;
+                Transform::from_translation(
+                    LASER_AT + Vec3::new(s.sin(), (s * 1.3).cos(), 0.0) * shakes,
+                )
+            }
+        };
+        Some((tool, at))
+    }
+
+    /// Where the left hand and the right one hold it.
+    pub fn grips(&self, now: f32) -> Option<[Grip; 2]> {
+        let (tool, held) = self.in_hand(now)?;
+        let grip = |at: Vec3, thumb: Vec3, elbow: Vec3| Grip {
+            at: held.transform_point(at),
+            thumb: held.rotation * thumb,
+            elbow,
+        };
+        Some(match tool {
+            Tool::Pick => [
+                grip(Vec3::Y * 0.25, Vec3::Y, Vec3::new(-0.16, -0.62, -0.28)),
+                grip(Vec3::Y * 0.02, Vec3::Y, Vec3::new(0.44, -0.78, -0.26)),
+            ],
+            _ => [
+                grip(
+                    Vec3::new(-0.02, -0.055, -0.13),
+                    Vec3::NEG_Z,
+                    Vec3::new(-0.2, -0.56, -0.24),
+                ),
+                grip(
+                    Vec3::new(0.0, -0.1, 0.09),
+                    Vec3::Y,
+                    Vec3::new(0.36, -0.46, -0.04),
+                ),
+            ],
+        })
+    }
+
     pub fn hauled(&mut self, got: &[(Good, u64)]) {
         self.fresh.extend_from_slice(got);
     }
@@ -611,16 +656,9 @@ fn hold(
         if !shown {
             continue;
         }
-        *place = match of.0 {
-            Tool::Pick => swung(kit.since),
-            _ => {
-                let shakes = if kit.at_it { 0.0025 } else { 0.0 };
-                let s = time.elapsed_secs() * 61.0;
-                Transform::from_translation(
-                    LASER_AT + Vec3::new(s.sin(), (s * 1.3).cos(), 0.0) * shakes,
-                )
-            }
-        };
+        if let Some((_, at)) = kit.in_hand(time.elapsed_secs()) {
+            *place = at;
+        }
     }
 }
 
