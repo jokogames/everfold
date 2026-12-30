@@ -32,6 +32,8 @@
 //! - `platform` (`--name Special`): Special's platform: a picture (`<file>-<step>.png`) from where
 //!   one arrives, from over it, and at each experiment, its activators turned.
 //! - `views:<file>`: one picture (`<file>-<name>.png`) from each view a file lists (see `views`).
+//! - `war:<beacon>`: to a front (`fronts::FRONTS`), enlisted on its first side, then into the battle:
+//!   whom the weapons are for is flown to and shot at for `MMO_FIGHT` seconds (60); told each second.
 //! - `from:x,y,z,yaw,pitch`: the station seen from a point outside.
 //! - `ground`: for a player left on a world, a run of some 60 m over it.
 //! - `board`: the player walks (runs) the guided way from the arrival point to the ship; how long
@@ -91,6 +93,7 @@ struct Pilot<'w> {
 fn destination(scenario: &str) -> &str {
     match scenario {
         s if s.starts_with("cloud:") => &s[6..],
+        s if s.starts_with("war:") => &s[4..],
         "warp" | "portal" | "stop" | "stopped" => "Jupiter's portal",
         "saturn" | "suit-saturn" => "Saturn",
         "leap" => "Sirius",
@@ -124,6 +127,91 @@ struct Frames {
     /// The mean brightness when it was last printed.
     told: f32,
     blinks: usize,
+}
+
+/// `war:<beacon>`: once there, flies and shoots as a player would, with the same controls.
+#[allow(clippy::too_many_arguments)]
+fn fight(
+    time: Res<Time>,
+    mut scenario: ResMut<CaptureScenario>,
+    connection: Option<Res<crate::net::Connection>>,
+    cosmos: Res<crate::space::Cosmos>,
+    war: Res<crate::war::War>,
+    helm: Option<Res<crate::ship::Helm>>,
+    mut input: ResMut<crate::ship::HelmInput>,
+    mut buttons: ResMut<ButtonInput<MouseButton>>,
+    mut mouse: ResMut<crate::player::Mouse>,
+    flown: Query<(&crate::ship::Ship, &Transform), With<crate::ship::Helmed>>,
+    others: Query<(&crate::ship::Ship, &Transform), Without<crate::ship::Helmed>>,
+    (mut since, mut told): (Local<Option<f64>>, Local<f64>),
+) {
+    use mmo_protocol::fronts;
+    if scenario.step != 40 {
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let (Ok((ship, at)), Some(helm)) = (flown.single(), helm) else {
+        return;
+    };
+    if since.is_none()
+        && let Some(front) = fronts::at(&cosmos.nav, ship.frame)
+        && let Some(connection) = &connection
+    {
+        let side = Some(fronts::FRONTS[front].sides[0]);
+        println!("fight: on front {front}, for {side:?}");
+        connection.send(ClientMessage::Enlist { side });
+    }
+    let t = now - *since.get_or_insert(now);
+    (mouse.taken, mouse.kept) = (true, true);
+    let foe = others
+        .iter()
+        .filter(|(s, _)| {
+            s.frame == ship.frame && !s.wrecked && crate::war::is_foe(s, &war.service, &cosmos)
+        })
+        .min_by(|a, b| {
+            let far = |p: &Transform| p.translation.distance(at.translation);
+            far(a.1).total_cmp(&far(b.1))
+        });
+    let place = foe.map_or(Vec3::from_array(fronts::MIDDLE), |f| f.1.translation);
+    let far = place.distance(at.translation);
+    let to = war.lead.filter(|_| far < 1_500.0).unwrap_or(place) - at.translation;
+    let way = (at.rotation.inverse() * to).normalize_or(Vec3::NEG_Z);
+    let behind = if way.z > 0.0 { 1.0 } else { 0.0 };
+    let turn = Vec3::new(way.y * 2.5, -way.x * 2.5 - behind * way.x.signum(), 0.0);
+    let ahead = if far > 220.0 { -1.0 } else { 0.4 };
+    let hurry = far > 1_800.0 && way.z < -0.9;
+    input.0 = Some((Vec3::new(0.0, 0.0, ahead), turn, hurry));
+    let mut hold = |button, on: bool| {
+        if on {
+            buttons.press(button);
+        } else {
+            buttons.release(button);
+        }
+    };
+    let bears = war.target.is_some() && way.z < -0.985 && far < 1_400.0;
+    hold(MouseButton::Left, bears);
+    hold(MouseButton::Right, war.lock >= 1.0);
+    if now - *told > 1.0 {
+        *told = now;
+        let own = war.known.get(&ship.id).map(|k| k.now);
+        let its = foe.and_then(|f| war.known.get(&f.0.id)).map(|k| k.now);
+        println!(
+            "fight: {t:.0} s, {far:.0} m, {:.0} m/s, {:.2} off, armed {}, target {}, lock {:.1}, \
+             merit {}; own {own:.0?}; its {its:.0?}; {:.0} frames a second",
+            helm.velocity.length(),
+            way.z,
+            helm.armed,
+            war.target.is_some(),
+            war.lock,
+            war.service.merit,
+            1.0 / time.delta_secs().max(1e-3),
+        );
+    }
+    let long = std::env::var("MMO_FIGHT").ok().and_then(|v| v.parse().ok());
+    if t > long.unwrap_or(60.0) {
+        input.0 = None;
+        scenario.step = 9;
+    }
 }
 
 /// A pixel changed by so much, and back within so much, blinks; so many of them (a share of the
@@ -210,6 +298,7 @@ impl Plugin for CapturePlugin {
                 (trip, join),
                 spacewalk,
                 drone,
+                fight.before(crate::space::Step::Physics),
                 (platform, views).before(crate::space::Step::Physics),
                 build_house,
                 open_over,
@@ -882,7 +971,7 @@ fn after(scenario: &CaptureScenario) -> f64 {
             let long = s.split(':').nth(2).and_then(|v| v.parse::<f64>().ok());
             12.0 + long.unwrap_or(9.0)
         }
-        Some(s) if s.starts_with("cloud:") => 600.0,
+        Some(s) if s.starts_with("cloud:") || s.starts_with("war:") => 600.0,
         Some(s) if s.starts_with("bore:") => 170.0,
         Some("drone" | "platform") => 240.0,
         Some(s) if s.starts_with("views:") => 900.0,
@@ -1967,7 +2056,9 @@ fn scenario(
         return;
     };
     // `cloud:<name>`: to a nebula and into its gas, which the ship takes in.
-    let cloud = (wanted.name.as_deref()).filter(|n| n.starts_with("cloud:"));
+    let cloud =
+        (wanted.name.as_deref()).filter(|n| n.starts_with("cloud:") || n.starts_with("war:"));
+    let fights = (wanted.name.as_deref()).is_some_and(|n| n.starts_with("war:"));
     let cloud = cloud.map(|n| destination(n).to_string());
     let name = match cloud {
         Some(_) => Some("proxima-end".to_string()),
@@ -2611,7 +2702,7 @@ fn scenario(
             if done {
                 println!("travel: {name} after {t:.1} s ({phase:?})");
                 *started = elapsed;
-                wanted.step = 4;
+                wanted.step = if fights { 40 } else { 4 };
             } else if t > 240.0 {
                 println!("travel: {name} not reached ({phase:?})");
                 wanted.step = 9;
