@@ -1724,14 +1724,16 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                     "Joueurs : amis, recherche, rejoindre",
                 ),
             ),
-            (vec!["B"], t("Build", "Construire")),
-            (vec!["U"], t("Pick, laser", "Pioche, laser")),
+            (
+                vec!["B", "U"],
+                t("Build; pick, laser", "Construire ; pioche, laser"),
+            ),
             (
                 vec!["C", "L"],
                 t("Scan the rock, workshop", "Sonder la roche, atelier"),
             ),
-            (vec!["M"], t("Music, sound", "Musique, son")),
-            (vec!["O"], t("Settings", "Paramètres")),
+            // (Few enough lines not to cover the name at the top of a small window.)
+            (vec!["M", "O"], t("Sound, settings", "Son, paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),
         ],
         Mode::Suit => vec![

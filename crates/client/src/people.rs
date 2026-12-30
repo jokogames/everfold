@@ -31,7 +31,15 @@ impl Plugin for PeoplePlugin {
             .add_systems(OnEnter(Screen::Playing), begin)
             .add_systems(
                 Update,
-                (hear, look, find, star, face, tell)
+                (
+                    // (What is said while the world loads waits: its notices would not be seen.)
+                    hear.run_if(crate::loading::loaded),
+                    look,
+                    find,
+                    star,
+                    face,
+                    tell,
+                )
                     .chain()
                     .run_if(in_state(Screen::Playing)),
             );
