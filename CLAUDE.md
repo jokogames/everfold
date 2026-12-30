@@ -591,6 +591,18 @@ waits out of sight (`loading::hold_back`, browser only) until its shader is comp
 each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
 the arrival goes the same way.
 
+Then (protocol 39, 2026-12-30): living worlds. `mmo_protocol::flora`: which life covers a world beyond the solar system
+(`Terrain::life`, nine kinds; `KNOWN` names a real planet for each, Teegarden's Star b the lush one) and
+its climate, place by place; `mmo_protocol::ruins`: where the ancient works stand (no ship lands on one:
+a rule, so the protocol's number goes up when they move). Neither is saved nor sent. The planets are
+real, their life is made up, and the cards say so. On the client `flora/`: `grow.rs` (forms, voxel by
+voxel), `species.rs` (a world's own species and colours, `Palette` also for the ground), `mod.rs`
+(patches of four sizes of plants round the view; nothing on what is built, landed or dug; `Place`, what
+the surroundings are like). `ruins.rs`: seven works built stone by stone, then worn. `daylight.rs`: how
+high the star is where one stands, what it does to the light (`graphics.rs` applies it): slowly, always.
+`sound/places.rs` mixes the loops of `synth/nature.rs` by place and hour; the wind must stay faint: the
+user heard too much of it. Views: `land:<world>:<day, dusk, night or a work>` in a file of `views:`.
+
 Then (0.24.0, protocol 38, 2026-12-30): what nothing holds comes down. After each stroke the server looks
 through the lattice for pieces the ground no longer holds (`Dug::loose`: as far as 5 m, a thread thinner than
 10 cm holds nothing) and takes them away by strokes of its own (`Tool::Fallen`, never a player's), given to who
@@ -602,5 +614,9 @@ The scanner (`dig/veins.rs`, `veins.wgsl`) lights the veins and the geodes in th
 rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a line where the nearest lode is. A
 tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
 bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
+
+The user's decisions of 2026-12-30: the drawn style (pastel, ink) is given up and gone; and voxels stay
+possible, but cubes are no longer the look nor the way of the game: new things are made of free shapes. What is
+there stays until it is made again.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

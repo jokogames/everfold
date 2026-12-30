@@ -14,6 +14,7 @@ pub mod dig;
 pub mod drive;
 pub mod drone;
 pub mod exotic;
+pub mod flora;
 pub mod gas;
 pub mod gear;
 pub mod givers;
@@ -35,6 +36,7 @@ pub mod procgen;
 pub mod quests;
 pub mod reach;
 pub mod research;
+pub mod ruins;
 pub mod rules;
 pub mod shipyard;
 pub mod sights;
@@ -51,7 +53,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;

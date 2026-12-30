@@ -89,7 +89,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let day = clamp(light / max(1.0 - exp(-depth), 1e-4), 0.0, 1.0);
         // (Long before the sun is high, the stars are gone.)
         let closed = (1.0 - exp(-depth * 14.0)) * smoothstep(0.02, 0.45, day);
-        let sky = air.color.rgb * closed * (0.55 + 0.45 * exp(-depth * 0.5)) * (1.0 + forward);
+        // The star low, the sky warms all round the horizon, most of all on its side, and deepens
+        // overhead.
+        let over = from_center / length(from_center);
+        let high = dot(over, air.sun.xyz);
+        let dusk = smoothstep(-0.2, 0.02, high) * (1.0 - smoothstep(0.06, 0.4, high));
+        let side = 0.5 + 0.5 * dot(ray, air.sun.xyz);
+        let flat_ = 1.0 - smoothstep(0.0, 0.2 + 0.45 * side, abs(dot(ray, over)));
+        let rest = vec3<f32>(1.0) - air.color.rgb * 0.75;
+        let ember = rest / max(max(rest.r, rest.g), rest.b) * vec3<f32>(1.0, 0.62, 0.4);
+        let tint = mix(air.color.rgb * (1.0 - 0.45 * dusk), ember,
+            dusk * flat_ * (0.3 + 0.65 * side));
+        let sky = tint * closed * (0.55 + 0.45 * exp(-depth * 0.5)) * (1.0 + forward);
         glow = mix(glow, sky, deep * day);
         veil = mix(veil, max(veil, closed), deep);
     }

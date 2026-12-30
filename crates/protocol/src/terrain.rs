@@ -95,6 +95,8 @@ pub struct Terrain {
     pub small: bool,
     /// How many times its blocks are halved, from [`BLOCK`].
     pub fine: u8,
+    /// What grows on it (`flora.rs`): told by the nav, for it depends on where the world is.
+    pub life: Option<crate::flora::Life>,
 }
 
 /// Bodies under this radius (metres) are lumps, their own weight not having made them round.
@@ -162,6 +164,7 @@ impl Terrain {
             } else {
                 fine()
             },
+            life: None,
         }
     }
 
@@ -176,6 +179,7 @@ impl Terrain {
             tint: moon.color,
             small: false,
             fine: fine(),
+            life: None,
         }
     }
 

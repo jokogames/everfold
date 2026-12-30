@@ -1464,12 +1464,63 @@ fn platform(
     }
 }
 
+/// A place on a world's ground to look at, for `views`: `<world>:<what>`, the world by its English
+/// name (`_` for a space), and `day`, `dusk`, `night` (where it is thick, at that hour) or an
+/// ancient work (`Dome`, `Spire`...), by day.
+fn spot(
+    cosmos: &crate::space::Cosmos,
+    said: &str,
+    t: f64,
+) -> Option<(mmo_protocol::nav::Site, mmo_protocol::nav::Frame)> {
+    use mmo_protocol::nav::{Site, rotate};
+    use mmo_protocol::{flora, orbit, ruins};
+    let (world, what) = said.rsplit_once(':')?;
+    let world = world.replace('_', " ");
+    let id = cosmos.nav.beacons.iter().position(|b| b.en == world)? as u32;
+    let (system, body, terrain) = cosmos.nav.body(id)?;
+    let life = terrain.life?;
+    let middle = cosmos.nav.body_position(system, body, t);
+    let work = ruins::WORKS.iter().find(|w| format!("{w:?}") == what);
+    let high = match what {
+        "dusk" => 0.12,
+        "night" => -0.6,
+        _ => 0.75,
+    };
+    (0..1_000)
+        .filter_map(|k| {
+            // All over the world, evenly.
+            let y = (f64::from(k) + 0.5) / 500.0 - 1.0;
+            let (a, r) = (f64::from(k) * 2.399_963, (1.0 - y * y).sqrt());
+            let dir = [r * a.cos(), y, r * a.sin()];
+            let frame = match work {
+                Some(work) => {
+                    ruins::ruins_near(&terrain, id, dir, 2_000.0)
+                        .into_iter()
+                        .find(|r| r.work == *work)?
+                        .frame
+                }
+                None => {
+                    let rock = terrain.elevation(dir);
+                    let lush = flora::climate(&terrain, life, dir, rock, 1.0).lush;
+                    (lush > 0.6).then(|| cosmos.nav.landing_at(id, dir, &[]))??
+                }
+            };
+            let (_, turn) = cosmos.nav.frame_at(frame, t);
+            let up = rotate(turn, [0.0, 1.0, 0.0]);
+            let to_star = orbit::scale(middle, -1.0 / orbit::length(middle));
+            Some(((orbit::dot(up, to_star) - high).abs(), frame))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, frame)| (Site::new(terrain, frame), frame))
+}
+
 /// `views:<file>`: from one view to the next, as the file says, a line each: a name, `walk`,
 /// `fly` (the Compas) or `ghost:<beacon>` (a spectator, from that beacon, by its number or its
 /// English name, `_` for a space; `ghost:town`, from the middle of the party city), x, y, z, yaw,
 /// pitch, and how long to wait before its picture, seconds. (`gaze:<beacon>` is the same, but looks
 /// along x, y, z whatever turns there, its yaw and pitch meaning nothing.) `mode:<0 to 2>` asks for that mode, its
-/// numbers but the last meaning nothing.
+/// numbers but the last meaning nothing. `land:<world>:<what>` is a spectator on a world's ground
+/// (see [`spot`]), y over the ground there.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn views(
     mut commands: Commands,
@@ -1483,7 +1534,7 @@ pub fn views(
         ResMut<crate::ghost::Ghost>,
         ResMut<crate::space::Cosmos>,
     ),
-    connection: Option<Res<crate::net::Connection>>,
+    (connection, session): (Option<Res<crate::net::Connection>>, Res<Session>),
     mut players: Query<(&mut Player, &mut Transform)>,
     camera: Query<&GlobalTransform, With<crate::sky::MainCamera>>,
     mut frames: Local<u32>,
@@ -1553,7 +1604,15 @@ pub fn views(
             compas.active = false;
         }
         let host = how.strip_prefix("ghost:");
-        if let Some(host) = host.or_else(|| how.strip_prefix("gaze:")) {
+        if let Some(said) = how.strip_prefix("land:") {
+            if let Some((site, frame)) = spot(&cosmos, said, session.universe_time(&time)) {
+                cosmos.shown = cosmos.nav.system_of(frame);
+                ghost.put(frame, Vec3::new(*x, *y + site.height(*x, *z), *z));
+                rig.tilt = Quat::IDENTITY;
+            } else {
+                println!("views: no such place, {said}");
+            }
+        } else if let Some(host) = host.or_else(|| how.strip_prefix("gaze:")) {
             let named = host.replace('_', " ");
             let id = host.parse().ok().or_else(|| {
                 let at = cosmos.nav.beacons.iter().position(|b| b.en == named);

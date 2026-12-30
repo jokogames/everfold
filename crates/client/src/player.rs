@@ -672,7 +672,11 @@ fn walk(
     mut rig: ResMut<CameraRig>,
     deck: Res<Deck>,
     mut autopilot: ResMut<Autopilot>,
-    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
+    (underfoot, digs, flora): (
+        Res<Underfoot>,
+        Res<crate::dig::Digs>,
+        Res<crate::flora::Flora>,
+    ),
     mut players: Query<(&mut Player, &mut Transform, &Footing)>,
     mut models: Query<&mut Transform, (With<Model>, Without<Player>)>,
     bodies: Query<&VoxelBody, With<Insides>>,
@@ -680,7 +684,11 @@ fn walk(
     caves: Query<
         (&VoxelBody, &Transform),
         (
-            Or<(With<crate::caves::CaveBody>, With<Hall>)>,
+            Or<(
+                With<crate::caves::CaveBody>,
+                With<crate::ruins::RuinBody>,
+                With<Hall>,
+            )>,
             Without<Player>,
             Without<Model>,
         ),
@@ -746,6 +754,7 @@ fn walk(
             let (lo, hi) = (p.xz() - RADIUS, p.xz() + RADIUS);
             digs.footing(site, lo, hi, p.y + STEP + 0.03) > p.y + 0.02
                 || digs.in_rock(site, p, RADIUS)
+                || flora.blocks(footing.frame, p, RADIUS)
                 || in_ships(p, &ships)
         }
         None if open || in_hall => in_ships(p, &ships),
@@ -1123,7 +1132,11 @@ pub fn follow_camera(
     caves: Query<
         (&VoxelBody, &Transform),
         (
-            Or<(With<crate::caves::CaveBody>, With<Hall>)>,
+            Or<(
+                With<crate::caves::CaveBody>,
+                With<crate::ruins::RuinBody>,
+                With<Hall>,
+            )>,
             Without<MainCamera>,
         ),
     >,

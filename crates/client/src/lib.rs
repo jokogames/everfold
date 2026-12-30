@@ -14,10 +14,12 @@ mod cockpit;
 mod compas;
 mod contact;
 mod context;
+mod daylight;
 mod device;
 mod dig;
 mod entry;
 mod fauna;
+mod flora;
 mod gas;
 mod ghost;
 mod givers;
@@ -49,6 +51,7 @@ mod player;
 mod portrait;
 mod powers;
 mod relativity;
+mod ruins;
 mod settings;
 mod ship;
 mod sights;
@@ -60,7 +63,6 @@ mod suit;
 mod system;
 mod terrain;
 mod tips;
-mod toon;
 mod touch;
 mod town;
 mod trail;
@@ -323,9 +325,14 @@ pub fn main() {
                 capture: silent,
             },
             settings::SettingsPlugin,
-            (lens::LensPlugin, toon::ToonPlugin, lamps::LampsPlugin),
+            (lens::LensPlugin, lamps::LampsPlugin),
             context::ContextPlugin,
-            fauna::FaunaPlugin,
+            (
+                fauna::FaunaPlugin,
+                flora::FloraPlugin,
+                ruins::RuinsPlugin,
+                daylight::DaylightPlugin,
+            ),
             entry::EntryPlugin,
             (logic::LogicPlugin, laser::LaserPlugin, worlds::WorldsPlugin),
         ))
