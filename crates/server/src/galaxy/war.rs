@@ -1400,6 +1400,8 @@ fn spill(ship: &mut ShipRecord) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use mmo_protocol::shipyard::Design;
+
     use super::*;
 
     fn galaxy(name: &str) -> Galaxy {
@@ -1418,7 +1420,14 @@ mod tests {
             rotation: [0.0, 0.0, 0.0, 1.0],
             frame,
         };
-        galaxy.ships.get_mut(&id).unwrap().place = place;
+        // (Always the same model: drawn at random, some have no cannon, some shoot missiles down.)
+        let ship = galaxy.ships.get_mut(&id).unwrap();
+        ship.design = Some(Design {
+            model: 0,
+            livery: 0,
+            seed: 1,
+        });
+        ship.place = place;
         galaxy.pilots.insert(id, name.to_string());
         let now = galaxy.time();
         galaxy.flights.insert(id, Flight::from(&place, now));
