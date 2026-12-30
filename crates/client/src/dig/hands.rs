@@ -9,6 +9,7 @@ use mmo_protocol::dig::{Stroke, Tool};
 use super::Digs;
 use super::tool::{Bits, LASER_AT, swung};
 use crate::Screen;
+use crate::avatar::{Gait, Holds};
 use crate::others::Other;
 use crate::ship::Ship;
 
@@ -21,7 +22,9 @@ impl Plugin for HandsPlugin {
             .add_systems(OnExit(Screen::Playing), forget)
             .add_systems(
                 Update,
-                dig.after(super::tool::dust)
+                (dig, hold)
+                    .chain()
+                    .after(super::tool::dust)
                     .run_if(in_state(Screen::Playing)),
             );
     }
@@ -186,6 +189,29 @@ fn dig(
         }
         true
     });
+}
+
+/// Who digs has both hands on the tool.
+fn hold(
+    mut commands: Commands,
+    diggers: Res<Diggers>,
+    others: Query<&Other>,
+    models: Query<(Entity, &ChildOf, Has<Holds>), With<Gait>>,
+) {
+    for (model, body, holds) in &models {
+        let digs = (others.get(body.parent()).ok())
+            .and_then(|other| diggers.0.get(&other.presence()))
+            .is_some_and(|digger| digger.tool != Tool::Ship);
+        match (digs, holds) {
+            (true, false) => {
+                commands.entity(model).insert(Holds);
+            }
+            (false, true) => {
+                commands.entity(model).remove::<Holds>();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Something in another's hand.
