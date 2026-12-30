@@ -35,6 +35,10 @@ const WALK: f32 = 2.6;
 const RUN: f32 = 8.0;
 const JUMP: f32 = 4.2;
 const GRAVITY: f32 = 9.81;
+/// Out of a hole, the jump key held: how fast the thrusters carry one up, metres a second, and
+/// how high above the ground they still do.
+const LIFT: f32 = 3.4;
+const LIFT_OVER: f32 = 0.8;
 pub const EYE: f32 = 1.6;
 const LOOK_SENSITIVITY: f32 = 0.0025;
 /// How often where the player stands is sent while they move: it is how the others see them walk.
@@ -115,7 +119,7 @@ fn swing_arms(
     rig: Option<Res<CameraRig>>,
     compas: Option<Res<crate::compas::Compas>>,
     helm: Option<Res<Helm>>,
-    ghost: Res<crate::ghost::Ghost>,
+    (ghost, kit): (Res<crate::ghost::Ghost>, Res<crate::dig::tool::Kit>),
     mut swing: Local<Swing>,
     bodies: Query<&Player>,
     cameras: Query<&Transform, (With<MainCamera>, Without<OwnArms>, Without<Limb>)>,
@@ -148,7 +152,22 @@ fn swing_arms(
     swing.air = ease(swing.air, f32::from(u8::from(!body.grounded)), 7.0);
     swing.breath = (time.elapsed_secs() * 1.6).sin();
     *at = *camera;
+    // (With a tool, the hands are on it, and go where it goes.)
+    let grips = kit.grips(time.elapsed_secs());
     for (part, limb, mut joint) in &mut joints {
+        if let Some(grips) = &grips {
+            let (right, upper) = match limb {
+                Limb::LeftArm => (false, true),
+                Limb::RightArm => (true, true),
+                Limb::LeftForearm => (false, false),
+                Limb::RightForearm => (true, false),
+                _ => continue,
+            };
+            if part.of(root) {
+                *joint = grips[usize::from(right)].place(right, upper);
+            }
+            continue;
+        }
         if part.of(root)
             && let Some(place) = swing.place(*limb)
         {
@@ -181,6 +200,12 @@ fn own_body(
 pub struct Player {
     pub velocity: Vec3,
     pub grounded: bool,
+    /// Carried up out of a hole by the thrusters on their back.
+    pub lifted: bool,
+    /// In a hole deeper than they can jump out of.
+    pub sunk: bool,
+    /// For how long they have pushed against something without getting anywhere, seconds.
+    held_up: f32,
     /// Which way the body faces, radians about the station's up (0 looks along -z).
     pub heading: f32,
 }
@@ -324,6 +349,9 @@ fn spawn_player(
             Player {
                 velocity: Vec3::ZERO,
                 grounded: true,
+                lifted: false,
+                sunk: false,
+                held_up: 0.0,
                 heading: place.heading,
             },
             Footing::new(place.frame),
@@ -789,10 +817,14 @@ fn walk(
             )
         }
     };
-    let speed = if running { RUN } else { WALK };
+    let speed = if running && !player.lifted { RUN } else { WALK };
     let target = wish * speed;
     // Quick to start and stop on the ground, slow to change course in the air.
-    let grip = if player.grounded { 12.0 } else { 2.0 };
+    let grip = match player.grounded {
+        true => 12.0,
+        false if player.lifted => 7.0,
+        false => 2.0,
+    };
     let horizontal = Vec3::new(player.velocity.x, 0.0, player.velocity.z);
     let horizontal = horizontal.lerp(target, (grip * dt).min(1.0));
     player.velocity.x = horizontal.x;
@@ -804,6 +836,21 @@ fn walk(
         player.grounded = false;
     }
     player.velocity.y -= GRAVITY * dt;
+    // Nobody stays at the bottom of what was dug: the key held, up to over its edge. (Led by the
+    // autopilot, by itself.)
+    let dug = site.filter(|site| digs.density(site, at + Vec3::Y * STEP).is_some());
+    let under = dug.map_or(-1.0, |site| site.height(at.x, at.z) - at.y);
+    // (Told how to get out: deep in it, shut in, or held up by its side.)
+    player.sunk = under > 0.7
+        || (under > 0.25 && player.held_up > 0.4)
+        || dug.is_some_and(|site| digs.pit(site, at));
+    let within = under > if player.lifted { -LIFT_OVER } else { STEP };
+    player.lifted = (keys.pressed(KeyCode::Space)
+        && (within || dug.is_some_and(|site| digs.walled(site, at, RADIUS + 0.5))))
+        || (autopilot.0.is_some() && within);
+    if player.lifted && player.velocity.y < LIFT {
+        player.velocity.y = (player.velocity.y + (GRAVITY + 16.0) * dt).min(LIFT);
+    }
 
     // Moved axis by axis, so a wall stops one and lets the body slide along it.
     let mut next = at;
@@ -847,6 +894,12 @@ fn walk(
             None => player.velocity[axis] = 0.0,
         }
     }
+    let gone = (next - at).xz().length();
+    player.held_up = if wish != Vec3::ZERO && gone < WALK * dt * 0.25 {
+        player.held_up + dt
+    } else {
+        0.0
+    };
     if step.y > 0.0 {
         let up = next + Vec3::Y * step.y;
         if hits(up) {
@@ -1014,8 +1067,8 @@ fn animate(
         return;
     };
     let wanted = Suited {
-        on: suit.on,
-        thrust: suit.thrust,
+        on: suit.on || player.lifted,
+        thrust: if player.lifted { 0.8 } else { suit.thrust },
     };
     suited.set_if_neq(wanted);
     if suit.on {

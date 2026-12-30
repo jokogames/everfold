@@ -7,7 +7,7 @@
 //! What a block holds is asked for once one comes near it, and its miniature made once for all
 //! the blocks that hold the same.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
 use mmo_protocol::logic::{Kind, Spot, WAYS};
@@ -20,7 +20,7 @@ use crate::inventory::Belt;
 use crate::lang::t;
 use crate::logic::{COLORS, Wiring};
 use crate::net::Connection;
-use crate::player::{CameraRig, Player};
+use crate::player::{CameraRig, Footing, Player};
 use crate::station::Insides;
 use crate::tips::Tip;
 use crate::ui::{self, ACCENT, BRIGHT, SOFT};
@@ -37,6 +37,8 @@ const FILLS: f32 = 0.72;
 const NEAR: f32 = 30.0;
 /// How far ahead a corner is set when nothing is aimed at, metres.
 const AHEAD: f32 = 2.0;
+/// How long the server has to make a block of a region, seconds; then it is told it did not.
+const PATIENCE: f64 = 4.0;
 /// Those they made that the panel shows, the latest.
 const LISTED: usize = 10;
 
@@ -44,7 +46,7 @@ type Place = (Option<u64>, Spot);
 
 #[derive(Resource, Default)]
 pub struct Worlds {
-    known: HashMap<Id, Held>,
+    known: BTreeMap<Id, Held>,
     asked: HashSet<Id>,
     /// Those they made, the latest last.
     mine: Vec<(Id, String)>,
@@ -55,6 +57,10 @@ pub struct Worlds {
     was: HashMap<Place, Id>,
     /// The first corner of the frame, on which grid.
     first: Option<(Entity, Option<u64>, IVec3)>,
+    /// That corner is on the ground: the grid may still be that of what the other one is on.
+    loose: bool,
+    /// Until when the region asked for is waited for.
+    due: Option<f64>,
     /// What is to be said at the bottom of the screen while framing.
     pub hint: Option<String>,
 }
@@ -132,6 +138,13 @@ impl Worlds {
             Some(world) => called(world),
             None => format!("n° {id}"),
         }
+    }
+
+    /// What the block in hand costs in survival (of what is in it, only what is known here).
+    pub fn price(&self) -> Option<u64> {
+        let world = self.known.get(&self.hand?)?;
+        let paint = mmo_protocol::modes::cost(Kind::World.paint());
+        Some(mmo_protocol::modes::world_cost(world, &self.known).saturating_add(paint))
     }
 
     /// What the block in hand holds, in words.
@@ -270,6 +283,7 @@ fn receive(
                 worlds.known.insert(world.id, *world);
             }
             ServerMessage::Made { world } => {
+                worlds.due = None;
                 let id = world.id;
                 worlds.mine.retain(|(i, _)| *i != id);
                 worlds.mine.push((id, world.name.clone()));
@@ -317,7 +331,11 @@ fn frame(
     mut worlds: ResMut<Worlds>,
     bodies: Bodies,
     edges: Query<Entity, With<Edge>>,
-    (time, mut autopilot): (Res<Time>, ResMut<crate::travel::Autopilot>),
+    (time, mut autopilot, feet): (
+        Res<Time>,
+        ResMut<crate::travel::Autopilot>,
+        Query<&Footing, With<Player>>,
+    ),
     mut drawn: Local<Option<(Entity, IVec3, IVec3)>>,
 ) {
     let compas = compas.filter(|c| c.active);
@@ -329,6 +347,15 @@ fn frame(
         .is_some_and(|(body, _, _)| bodies.get(body).is_err())
     {
         worlds.first = None;
+    }
+    let now = time.elapsed_secs_f64();
+    if worlds.due.is_some_and(|due| now > due) {
+        worlds.due = None;
+        let words = t(
+            "The server did not make this block: too far, too many, or it holds someone else's",
+            "Le serveur n'a pas fait ce bloc : trop loin, déjà trop de blocs, ou il contient celui de quelqu'un d'autre",
+        );
+        autopilot.notice = Some((words.into(), now + 5.0));
     }
     let asked = keys.just_pressed(KeyCode::KeyK);
     let mut wanted = None;
@@ -343,24 +370,79 @@ fn frame(
             Some(cell.as_ivec3())
         };
         let aimed = compas.aimed().map(|aim| (aim.body, aim.ship, aim.cell));
+        let here = feet.single().map(|f| f.frame).unwrap_or_default();
+        let ground = compas
+            .ground_cell(&bodies, here)
+            .map(|(body, id, cell)| (body, Some(id), cell));
+        // (A ship as it was given is not to be copied: the server says no.)
+        let given = |body: Entity| {
+            let ship = bodies.get(body).ok().and_then(|(_, _, _, ship)| ship);
+            ship.is_some_and(|s| s.starter)
+        };
+        // From the ground to what the other corner is on: the same place, in its grid.
+        if let (true, Some((body, _, a)), Some((to, ship, _))) = (worlds.loose, worlds.first, aimed)
+            && body != to
+            && !given(to)
+            && let (Ok((_, from, at, _)), Ok((_, there, its, _))) =
+                (bodies.get(body), bodies.get(to))
+        {
+            let middle = from.grid.origin + (a.as_vec3() + 0.5) * from.grid.scale;
+            let middle = its
+                .compute_affine()
+                .inverse()
+                .transform_point3(at.transform_point(middle));
+            let cell = ((middle - there.grid.origin) / there.grid.scale).floor();
+            worlds.first = Some((to, ship, cell.as_ivec3()));
+            worlds.loose = false;
+        }
         match worlds.first {
             None => {
-                worlds.first = aimed;
-                if aimed.is_none() {
-                    let words = t(
-                        "Aim at a block for the first corner, then K",
-                        "Vise un bloc pour le premier coin, puis K",
-                    );
-                    autopilot.notice = Some((words.into(), time.elapsed_secs_f64() + 3.0));
+                let refused = match aimed {
+                    Some((body, _, _)) if given(body) => Some(t(
+                        "The ship you were given cannot be put in a block: aim at something built",
+                        "Le vaisseau de départ ne se met pas dans un bloc : visez une construction",
+                    )),
+                    Some(_) => None,
+                    None if ground.is_some() => None,
+                    None if compas.on_ground() => Some(t(
+                        "The ground alone does not go in a block: set one here, then K on it",
+                        "Le sol seul ne se met pas dans un bloc : posez d'abord un bloc ici, puis K dessus",
+                    )),
+                    None => Some(t(
+                        "Nothing within 10 m: come closer to a block, aim at it, then K",
+                        "Rien à moins de 10 m : approchez-vous d'un bloc, visez-le, puis K",
+                    )),
+                };
+                if let Some(words) = refused {
+                    autopilot.notice = Some((words.into(), now + 5.0));
+                } else {
+                    worlds.loose = aimed.is_none();
+                    worlds.first = aimed.or(ground);
                 }
             }
             Some((body, ship, a)) => {
                 let there = aimed
+                    .or(ground)
                     .filter(|(b, _, _)| *b == body)
                     .map(|(_, _, cell)| cell);
                 if let Some(b) = there.or_else(|| ahead(body)) {
                     wanted = Some((body, a.min(b), a.max(b)));
-                    if asked {
+                    let (low, high) = (a.min(b), a.max(b));
+                    let empty = asked
+                        && bodies.get(body).is_ok_and(|(_, there, _, _)| {
+                            !there
+                                .grid
+                                .voxels()
+                                .any(|(at, _)| at.cmpge(low).all() && at.cmple(high).all())
+                        });
+                    if empty {
+                        let words = t(
+                            "Nothing built in this frame: take in at least a block, then K",
+                            "Rien de construit dans ce cadre : prenez au moins un bloc dedans, puis K",
+                        );
+                        autopilot.notice = Some((words.into(), now + 5.0));
+                    } else if asked {
+                        worlds.due = Some(now + PATIENCE);
                         if let Some(connection) = &connection {
                             connection.send(ClientMessage::MakeWorld {
                                 ship,

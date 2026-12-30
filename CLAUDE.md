@@ -1,11 +1,14 @@
-# MMO
+# Everfold
 
 A space MMO in our own universe, a "small Star Citizen" or "small EVE Online": real sizes, real
 distances, real gravity, the cosmos to be generated as in No Man's Sky. The player is a person,
 an explorer leaving Everlasting Encounter, humanity's first giant station, to look for a way out
 of the Big Rip. Multiplayer, one server per galaxy. Rust everywhere it fits: a Bevy 0.19 client, a
 tokio server and a shared protocol crate. The details live in `docs/` (start at `docs/README.md`).
-The project will be renamed (probably "Big Rip").
+The game is Everfold, in French and English alike (chosen by the user, 2026-12-30). Its address is
+jokogames.com/everfold/ (`/mmo/` redirects, but its WebSocket must keep answering), its repository `jokogames/everfold`.
+`mmo` stays inside, in the crates; `project-mmo`, `ProjectMMO` and `org.jokogames.mmo` are what installed games, saves
+and updates are found by: never change one without a way across for them.
 
 ## Standing decisions (from the user)
 
@@ -18,7 +21,7 @@ The project will be renamed (probably "Big Rip").
   investigators and scientists sent on open-ended missions to look anywhere in the cosmos, to the
   far end of everything if need be, for solutions nobody can find. The character was trained, but
   is above all extremely gifted; they joined the station three months ago and must now leave for
-  good. "Big Rip" is probably the game's name.
+  good.
 - 2026-12-01: Every player first arrives at the same place: Everlasting Encounter (French:
   Éternelle Rencontre), humanity's first giant station, this far out, at the Sun–Earth L2 point
   where JWST flew; the arrival and departure point, for a long time to come, of every explorer.
@@ -45,8 +48,8 @@ The project will be renamed (probably "Big Rip").
   options are the same in every Joko Games project: keep them so.
 - 2026-12-03: Online in the browser, its server on the same machine behind Apache, deployed by
   GitHub Actions.
-- 2026-12-08: The publisher is Joko Games: the repository is `jokogames/mmo` on GitHub and
-  the game is at https://jokogames.com/mmo/ (it was at primo-ideas.xyz before). The deploy
+- 2026-12-08: The publisher is Joko Games: the repository is `jokogames/everfold` on GitHub and
+  the game is at https://jokogames.com/everfold/ (it was at primo-ideas.xyz before). The deploy
   target comes only from the `DEPLOY_HOST`, `DEPLOY_USER` and `DEPLOY_SSH_KEY` secrets.
 - 2026-12-08: CI and deployment run only on a version tag (`v*`, matching the version in
   `Cargo.toml`), as in the user's other repositories: `.github/workflows/ci.yml`, a Build job
@@ -290,14 +293,14 @@ The project will be renamed (probably "Big Rip").
   turns that off). A search in the navigation finds English names too when the game is in French.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
-  qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
+  qu'on pourra mettre dans itch"); jokogames.com/everfold/play stays the online one. The galaxy's own
   rules run inside the page: `mmo-server` is a library and a binary, its network behind the default
   feature `online`, and the client's feature `solo` takes the library without it
   (`crates/server/src/solo.rs`, `crates/client/src/net/solo.rs`). A dozen bots live there through
   queues instead of sockets (`crates/bots/src/line.rs`), five on a phone. The galaxy is kept in the
   browser, or the player is told it is not. It only lives when called each frame, so a hidden page is
   a pause. Code reached from `solo` must stay free of files, threads, `tokio::time` and `std` clocks,
-  and never hold a frame long. CI's "Build web (solo)" makes `mmo-web-solo.zip`
+  and never hold a frame long. CI's "Build web (solo)" makes `everfold-web-solo.zip`
   (`deploy/web-solo.sh`), which `deploy/itch.sh` sends to itch.io's `web` channel.
 - 2026-12-28: One gets out of one's ship anywhere in space, in a futurist astronaut's suit
   (protocol 28). F at the controls: the ship comes to rest, one floats beside it; nobody is ever
@@ -525,7 +528,7 @@ Then (protocol 34): what one goes down for. Geodes are part of the rock too (`Ro
 16 m of depth of a plot, one in five a cave one walks in, lined with crystals of a mineral the world has).
 `dig::echoes` tells what there is about (seams, geodes, gas): the scanner (C, `dig/scanner.rs`) asks it on
 the client alone, since all of it follows from the seed. `mmo_protocol::gear`: the pick, the laser, the
-suit and the scanner bettered three times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
+suit and the scanner bettered five times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
 `galaxy/gear.rs`); the workshop (L, `dig/workshop.rs`) is where. Outside survival all is at its best.
 `Dug` says whose stroke it was: `dig/hands.rs` draws the tool and the beam in the others' hands. One builds on
 dug ground as on any: the Compas (`compas::meet_ground`, `off_wall`) asks `Digs::solid`, and `Found` says
@@ -587,5 +590,17 @@ screen `station/works.rs` builds the station and its people a piece at a time (`
 waits out of sight (`loading::hold_back`, browser only) until its shader is compiled, one kind at a time:
 each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
 the arrival goes the same way.
+
+Then (0.24.0, protocol 38, 2026-12-30): what nothing holds comes down. After each stroke the server looks
+through the lattice for pieces the ground no longer holds (`Dug::loose`: as far as 5 m, a thread thinner than
+10 cm holds nothing) and takes them away by strokes of its own (`Tool::Fallen`, never a player's), given to who
+dug; a tile asked for is looked through once (`Mining::sweep`), for galaxies dug before. Space held lifts one out
+of any hole (`Player::lifted`), the autopilot does it by itself; a hint says so in a pit (`Digs::pit`). Ground
+nobody dug, in a patch drawn smooth, keeps its blocks exactly (`mesh.rs`: points in the middle of the cells,
+each face lit as a block's), or the same wall drawn twice shows. `MMO_PRESS` has `SPACE` and `LET`.
+The scanner (`dig/veins.rs`, `veins.wgsl`) lights the veins and the geodes in their true shape, drawn over the
+rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a line where the nearest lode is. A
+tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
+bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").
