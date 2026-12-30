@@ -400,7 +400,7 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
                     (out, rock.point(out, height(k as f64 + f64::from(p.z))))
                 };
                 let (out, mut point) = place(p);
-                let spot = look(dug, skin, out, &point);
+                let spot = look(dug, skin, (out, place(Vec3::splat(0.5)).0), &point);
                 if spot.whole > 0.0 {
                     // (The blocks' faces, edges and corners all go through the middle of the lattice's
                     // cells: what nobody dug keeps them sharp, right where the blocks beside have them.)
@@ -494,9 +494,21 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
 const GAS: [f32; 3] = [0.42, 0.46, 0.06];
 
 /// What the rock is at a point of its surface.
-fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> Spot {
+fn look(
+    dug: &Dug,
+    skin: &Skin,
+    (out, cell): ([f64; 2], [f64; 2]),
+    p: &mmo_protocol::dig::Point,
+) -> Spot {
     let rock = &dug.rock;
-    let k = skin.index(p.fine);
+    // (Between two columns, it is the side of the higher one: a wall is the ground's, not rock
+    // standing over the lower.)
+    let half = 0.5 / PER_COLUMN;
+    let k = [(-half, -half), (half, -half), (-half, half), (half, half)]
+        .map(|(a, b)| skin.index(rock.fine([cell[0] + a, cell[1] + b])))
+        .into_iter()
+        .max_by(|a, b| skin.tops[*a].total_cmp(&skin.tops[*b]))
+        .unwrap_or_default();
     let depth = skin.tops[k] - p.height;
     let ground = skin.colors[k];
     let ground = [ground[0], ground[1], ground[2]];
@@ -721,7 +733,11 @@ mod tests {
                         continue;
                     }
                     let off = (p.height / LATTICE - (p.height / LATTICE).round()).abs();
-                    assert!(off < 0.02, "{off}");
+                    assert!(
+                        off < 0.02,
+                        "{off} {normal:?} {}",
+                        skin.top(p.fine) - p.height
+                    );
                     points += 1;
                     // Lit as a face of a block: from above, or from one of its four sides.
                     let up = normal[1].abs();

@@ -546,8 +546,14 @@ fn series(
             "G" => keys.press(KeyCode::KeyG),
             "B" => keys.press(KeyCode::KeyB),
             "C" => keys.press(KeyCode::KeyC),
-            "L" => keys.press(KeyCode::KeyL),
-            "U" => keys.press(KeyCode::KeyU),
+            "L" => {
+                keys.release(KeyCode::KeyL);
+                keys.press(KeyCode::KeyL);
+            }
+            "U" => {
+                keys.release(KeyCode::KeyU);
+                keys.press(KeyCode::KeyU);
+            }
             "LET" => keys.release(KeyCode::Space),
             // Three notches of the wheel.
             "IN" | "OUT" => {
