@@ -251,9 +251,9 @@ pub(super) fn start(
         ))
         .with_child(ui::floating(
             if crate::touch::on() {
-                t("Hold Jump to climb out", "Maintiens Sauter pour remonter")
+                t("Hold Jump to climb out", "Maintenez Sauter pour remonter")
             } else {
-                t("Hold Space to climb out", "Maintiens Espace pour remonter")
+                t("Hold Space to climb out", "Maintenez Espace pour remonter")
             },
             15.0,
             600,

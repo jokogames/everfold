@@ -400,17 +400,17 @@ fn frame(
                 let refused = match aimed {
                     Some((body, _, _)) if given(body) => Some(t(
                         "The ship you were given cannot be put in a block: aim at something built",
-                        "Le vaisseau de départ ne se met pas dans un bloc : vise une construction",
+                        "Le vaisseau de départ ne se met pas dans un bloc : visez une construction",
                     )),
                     Some(_) => None,
                     None if ground.is_some() => None,
                     None if compas.on_ground() => Some(t(
                         "The ground alone does not go in a block: set one here, then K on it",
-                        "Le sol seul ne se met pas dans un bloc : pose d'abord un bloc ici, puis K dessus",
+                        "Le sol seul ne se met pas dans un bloc : posez d'abord un bloc ici, puis K dessus",
                     )),
                     None => Some(t(
                         "Nothing within 10 m: come closer to a block, aim at it, then K",
-                        "Rien à moins de 10 m : approche-toi d'un bloc, vise-le, puis K",
+                        "Rien à moins de 10 m : approchez-vous d'un bloc, visez-le, puis K",
                     )),
                 };
                 if let Some(words) = refused {
@@ -438,7 +438,7 @@ fn frame(
                     if empty {
                         let words = t(
                             "Nothing built in this frame: take in at least a block, then K",
-                            "Rien de construit dans ce cadre : prends au moins un bloc dedans, puis K",
+                            "Rien de construit dans ce cadre : prenez au moins un bloc dedans, puis K",
                         );
                         autopilot.notice = Some((words.into(), now + 5.0));
                     } else if asked {
