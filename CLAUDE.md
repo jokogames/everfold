@@ -501,6 +501,26 @@ air, no caves. A ship flies low over a small one (`ship::obstacles`), carried ro
 one part in twenty is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
 `bore:<seconds>`, a named player already at the controls by one of them.
 
+Then (protocol 34): the risk of going down. `mmo_protocol::perils`: how deep each world is
+bearable, what heat, cold, thorium's rays, gas and falling rock take of a suit. Pockets of gas are part
+of the rock (`Rock::pocket`, a hollow the first stroke opens; the client stains the rock round it).
+The server (`galaxy/perils.rs`) decides: a game says `Breathe` twice a second while its player is under
+the ground, and hears `Suit`; what is dug since the open air is a haul, left at the bottom
+(`PlayerRecord::caches`) when the suit gives out, until its owner stands by it. Survival only. On the
+client `dig/descent.rs` is all of it, `hud::marker` leads to what was left.
+
+Then (protocol 34): what one goes down for. Geodes are part of the rock too (`Rock::geodes`: at most one to
+16 m of depth of a plot, one in five a cave one walks in, lined with crystals of a mineral the world has).
+`dig::echoes` tells what there is about (seams, geodes, gas): the scanner (C, `dig/scanner.rs`) asks it on
+the client alone, since all of it follows from the seed. `mmo_protocol::gear`: the pick, the laser, the
+suit and the scanner bettered three times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
+`galaxy/gear.rs`); the workshop (L, `dig/workshop.rs`) is where. Outside survival all is at its best.
+`Dug` says whose stroke it was: `dig/hands.rs` draws the tool and the beam in the others' hands. One builds on
+dug ground as on any: the Compas (`compas::meet_ground`, `off_wall`) asks `Digs::solid`, and `Found` says
+how far over (or under) the ground's blocks a new base stands. The depths wear a suit while one builds too
+(`Kit::down`). To try it with two and one graphics card: the ignored tests `a_cave_to_try` (server) and
+`someone_digs` (bots), captures `dig:watch` (looks at whoever is nearest) and `MMO_HOLD` (PUT and TAKE).
+
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before

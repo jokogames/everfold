@@ -127,6 +127,8 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
             | ServerMessage::Carved { .. }
             | ServerMessage::Dug { .. }
             | ServerMessage::Holes { .. }
+            | ServerMessage::Burst { .. }
+            | ServerMessage::Cracks { .. }
     )
 }
 
@@ -142,6 +144,7 @@ pub fn tick(galaxy: &mut Galaxy) -> Vec<ServerMessage> {
             .map(|(ship, place)| ServerMessage::ShipPlaced { ship, place }),
     );
     told.extend(galaxy.tick_moves());
+    told.extend(galaxy.tick_perils());
     told
 }
 
@@ -257,8 +260,12 @@ fn does(
                 told.push((To::Everyone, ServerMessage::Redrawn { ship }));
             }
         }
-        ClientMessage::Found { frame, voxel } => {
-            let id = galaxy.found_as(presence, name, frame, voxel);
+        ClientMessage::Found {
+            frame,
+            voxel,
+            height,
+        } => {
+            let id = galaxy.found_as(presence, name, frame, voxel, height);
             if let Some(base) = ship_of(galaxy, id) {
                 println!("{from}: {name} starts {} ({:?})", base.name, frame);
                 let ship = Box::new(base);
@@ -363,12 +370,30 @@ fn does(
             }
         }
         ClientMessage::Dig { plot, stroke } => {
+            if galaxy.holds_breath(name) {
+                let others = galaxy.breathe(presence, name);
+                told.extend(others.into_iter().map(|m| (To::Others, m)));
+            }
             if let Some(got) = galaxy.dig(presence, name, plot, stroke) {
-                told.push((To::Everyone, ServerMessage::Dug { plot, stroke }));
+                told.push((
+                    To::Everyone,
+                    ServerMessage::Dug {
+                        plot,
+                        stroke,
+                        by: presence,
+                    },
+                ));
                 if !got.is_empty() {
                     told.push((To::Them, ServerMessage::Haul { got }));
                 }
             }
+            let loose = galaxy.take_news();
+            told.extend(loose.into_iter().map(|m| (To::Everyone, m)));
+        }
+        ClientMessage::Better { piece } => galaxy.better(name, piece),
+        ClientMessage::Breathe => {
+            let others = galaxy.breathe(presence, name);
+            told.extend(others.into_iter().map(|m| (To::Others, m)));
         }
         ClientMessage::Holes { tile } => {
             let plots = galaxy.holes(tile);
@@ -381,6 +406,8 @@ fn does(
             let mode = galaxy.mode(name);
             println!("{from}: {name} plays in {}", mode.name(false));
             told.push((To::Them, ServerMessage::Mode { mode }));
+            let gear = galaxy.gear(name);
+            told.push((To::Them, ServerMessage::Gear { gear }));
         }
         ClientMessage::IgnoreQuests { ignored } => galaxy.ignore_quests(name, ignored),
         ClientMessage::Deal { deal } => {

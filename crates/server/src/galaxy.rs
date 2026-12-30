@@ -29,8 +29,10 @@ use crate::files;
 use crate::properties::Properties;
 
 mod carving;
+mod gear;
 mod lives;
 mod mining;
+mod perils;
 mod platform;
 mod tractor;
 mod trade;
@@ -227,6 +229,11 @@ pub struct PlayerRecord {
     pub goods: BTreeMap<Good, u64>,
     #[serde(default)]
     pub quests_ignored: bool,
+    /// What they left at the bottom of the worlds.
+    #[serde(default)]
+    pub caches: Vec<mmo_protocol::perils::Cache>,
+    #[serde(default)]
+    pub gear: mmo_protocol::gear::Gear,
 }
 
 fn first_photons() -> u64 {
@@ -343,6 +350,7 @@ pub struct Galaxy {
     gathered: HashMap<Frame, BTreeSet<[i32; 3]>>,
     /// What is dug of the ground of the worlds.
     mining: mining::Mining,
+    perils: perils::Perils,
     /// How fast lasers move the ships nobody flies ([`tractor`]).
     drifts: BTreeMap<u64, laser::V3>,
     /// How fast gyroscopes turn them, about their own axes.
@@ -495,6 +503,7 @@ impl Galaxy {
                             .map(|(cave, cells)| (cave, cells.into_iter().collect()))
                             .collect(),
                         mining: mining::Mining::load(saved.dug),
+                        perils: perils::Perils::default(),
                         drifts: BTreeMap::new(),
                         spins: BTreeMap::new(),
                         hulls: HashMap::new(),
@@ -539,6 +548,7 @@ impl Galaxy {
             circuits: BTreeMap::new(),
             gathered: HashMap::new(),
             mining: mining::Mining::default(),
+            perils: perils::Perils::default(),
             drifts: BTreeMap::new(),
             spins: BTreeMap::new(),
             hulls: HashMap::new(),
@@ -598,6 +608,8 @@ impl Galaxy {
                 photons: first_photons(),
                 goods: BTreeMap::new(),
                 quests_ignored: false,
+                caches: Vec::new(),
+                gear: Default::default(),
             };
             self.players.insert(name.to_string(), record);
             self.dirty = true;
@@ -708,6 +720,8 @@ impl Galaxy {
             mode: self.mode(name),
             purse: self.purse(name),
             quests_ignored: record.quests_ignored,
+            caches: record.caches.clone(),
+            gear: self.gear(name),
         };
         (welcome, out, told)
     }
@@ -1292,13 +1306,23 @@ impl Galaxy {
 
     /// A player sets the first voxel of a base on the ground of the world they stand on, not far
     /// from them. Its id, unless they have too many already or the place is nonsense.
-    pub fn found(&mut self, presence: u64, owner: &str, frame: Frame, voxel: u8) -> Option<u64> {
+    /// `height`: of its foot over the ground's blocks; below them, in a hole dug there.
+    pub fn found(
+        &mut self,
+        presence: u64,
+        owner: &str,
+        frame: Frame,
+        voxel: u8,
+        height: f32,
+    ) -> Option<u64> {
         let theirs = self
             .ships
             .values()
             .filter(|s| s.owner == owner && s.base && !s.tree)
             .count();
-        if !self.on_ground_near(presence, frame)
+        let deep = mmo_protocol::dig::DEEPEST as f32;
+        if !(-deep..=deep).contains(&height)
+            || !self.on_ground_near(presence, frame, height)
             || voxel == 0
             || voxel > MAX_PAINT
             || theirs >= MAX_BASES_EACH
@@ -1310,11 +1334,15 @@ impl Galaxy {
             0 => format!("Base de {owner}"),
             n => format!("Base {} de {owner}", n + 1),
         };
-        Some(self.stand(name, owner, frame, BTreeMap::from([([0, 0, 0], voxel)])))
+        let id = self.stand(name, owner, frame, BTreeMap::from([([0, 0, 0], voxel)]));
+        if let Some(base) = self.ships.get_mut(&id) {
+            base.place.position[1] += height;
+        }
+        Some(id)
     }
 
     /// Whether a frame is that of a piece of ground of the world a player is on, not far from them.
-    fn on_ground_near(&self, presence: u64, frame: Frame) -> bool {
+    fn on_ground_near(&self, presence: u64, frame: Frame, height: f32) -> bool {
         let Some(here) = self.present.get(&presence) else {
             return false;
         };
@@ -1330,7 +1358,9 @@ impl Galaxy {
             && cell.iter().all(|c| *c < columns)
             && nav::Site::new(terrain, here.frame)
                 .seen_from_here(frame)
-                .is_some_and(|(at, _)| distance(at, here.from) <= FOUND_REACH)
+                .is_some_and(|(at, _)| {
+                    distance([at[0], at[1] + height, at[2]], here.from) <= FOUND_REACH
+                })
     }
 
     /// Something built on the ground there: its id.
@@ -2851,12 +2881,15 @@ mod tests {
         let over = galaxy.nav.beacon_world(earth, now);
         let site = galaxy.nav.landing_site(earth, over, now, &[]).unwrap();
         // Not from the station.
-        assert!(galaxy.found(alpha, "Alpha", site, 3).is_none());
+        assert!(galaxy.found(alpha, "Alpha", site, 3, 0.0).is_none());
         let here = galaxy.present.get_mut(&alpha).unwrap();
         here.frame = site;
         here.from = [4.0, 0.0, 0.0];
-        assert!(galaxy.found(alpha, "Alpha", site, 0).is_none());
-        let id = galaxy.found(alpha, "Alpha", site, 3).unwrap();
+        assert!(galaxy.found(alpha, "Alpha", site, 0, 0.0).is_none());
+        // (Nor deeper than one digs.)
+        assert!(galaxy.found(alpha, "Alpha", site, 3, -61.0).is_none());
+        assert!(galaxy.found(alpha, "Alpha", site, 3, f32::NAN).is_none());
+        let id = galaxy.found(alpha, "Alpha", site, 3, 0.0).unwrap();
         let edit = |at: [i32; 3], voxel: u8| VoxelEdit {
             at,
             voxel,
