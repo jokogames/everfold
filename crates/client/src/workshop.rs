@@ -108,7 +108,9 @@ fn weigh(compas: Res<Compas>, mut bench: ResMut<Bench>, ships: Query<(&Ship, &Vo
     let Some((entity, (ship, body))) = on.filter(|(_, (s, _))| s.base.is_none()) else {
         // (Something else is aimed at: the panel goes.)
         if aimed.is_some() || bench.ship.is_some_and(|e| !ships.contains(e)) {
-            bench.changed |= bench.ship.take().is_some();
+            if bench.ship.take().is_some() {
+                bench.changed = true;
+            }
         }
         return;
     };

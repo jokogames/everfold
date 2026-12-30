@@ -1229,7 +1229,16 @@ fn bolts(
     ships: Seen,
     mut under_way: Query<(Entity, &mut Bolt, &mut Transform), Without<Ship>>,
     bits: Query<(), With<Bit>>,
+    mut last: Local<Option<Entity>>,
 ) {
+    // (Gone elsewhere, what flew in the frame one left flies no more.)
+    let left = std::mem::replace(&mut *last, focus.0) != focus.0;
+    let Some(frame) = focus.0.filter(|_| !left) else {
+        for (entity, ..) in &under_way {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
     if under_way.is_empty() {
         return;
     }
@@ -1244,7 +1253,7 @@ fn bolts(
     let mut painter = Painter {
         commands: &mut commands,
         look: &look,
-        frame: focus.0.unwrap_or(Entity::PLACEHOLDER),
+        frame,
         bits: bits.iter().len(),
     };
     for (entity, mut bolt, mut at) in &mut under_way {
@@ -1289,6 +1298,7 @@ fn bolts(
 }
 
 /// The missiles go after their target as the server's do, until it says where they ended.
+#[allow(clippy::too_many_arguments)]
 fn rockets(
     mut commands: Commands,
     time: Res<Time>,
@@ -1297,7 +1307,15 @@ fn rockets(
     ships: Query<(&Ship, &Transform), Without<Rocket>>,
     mut under_way: Query<(Entity, &mut Rocket, &mut Transform), Without<Ship>>,
     bits: Query<(), With<Bit>>,
+    mut last: Local<Option<Entity>>,
 ) {
+    let left = std::mem::replace(&mut *last, focus.0) != focus.0;
+    let Some(frame) = focus.0.filter(|_| !left) else {
+        for (entity, ..) in &under_way {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
     if under_way.is_empty() {
         return;
     }
@@ -1305,7 +1323,7 @@ fn rockets(
     let mut painter = Painter {
         commands: &mut commands,
         look: &look,
-        frame: focus.0.unwrap_or(Entity::PLACEHOLDER),
+        frame,
         bits: bits.iter().len(),
     };
     for (entity, mut rocket, mut at) in &mut under_way {
