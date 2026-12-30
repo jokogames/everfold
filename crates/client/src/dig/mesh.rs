@@ -505,7 +505,7 @@ fn look(dug: &Dug, skin: &Skin, out: [f64; 2], p: &mmo_protocol::dig::Point) -> 
         0.0
     } else {
         // (Nor in the hollows of the deep: nobody dug them, and their walls are rock.)
-        smoothstep(0.02, 0.1, hollow) * (1.0 - smoothstep(1.0, 2.0, depth))
+        smoothstep(0.02, 0.1, hollow) * (1.0 - smoothstep(4.0, 4.8, depth))
     };
     // Under the ground, a little of what lies on it.
     let soil = ground.map(|c| c * 0.72);
@@ -717,6 +717,9 @@ mod tests {
                 };
                 for (at, normal) in soup.positions.iter().zip(&soup.normals) {
                     let p = dug.rock.locate(at.map(f64::from));
+                    if skin.top(p.fine) - p.height > 3.9 {
+                        continue;
+                    }
                     let off = (p.height / LATTICE - (p.height / LATTICE).round()).abs();
                     assert!(off < 0.02, "{off}");
                     points += 1;

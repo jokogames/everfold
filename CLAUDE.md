@@ -525,7 +525,7 @@ Then (protocol 34): what one goes down for. Geodes are part of the rock too (`Ro
 16 m of depth of a plot, one in five a cave one walks in, lined with crystals of a mineral the world has).
 `dig::echoes` tells what there is about (seams, geodes, gas): the scanner (C, `dig/scanner.rs`) asks it on
 the client alone, since all of it follows from the seed. `mmo_protocol::gear`: the pick, the laser, the
-suit and the scanner bettered three times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
+suit and the scanner bettered five times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
 `galaxy/gear.rs`); the workshop (L, `dig/workshop.rs`) is where. Outside survival all is at its best.
 `Dug` says whose stroke it was: `dig/hands.rs` draws the tool and the beam in the others' hands. One builds on
 dug ground as on any: the Compas (`compas::meet_ground`, `off_wall`) asks `Digs::solid`, and `Found` says
@@ -595,5 +595,9 @@ dug; a tile asked for is looked through once (`Mining::sweep`), for galaxies dug
 of any hole (`Player::lifted`), the autopilot does it by itself; a hint says so in a pit (`Digs::pit`). Ground
 nobody dug, in a patch drawn smooth, keeps its blocks exactly (`mesh.rs`: points in the middle of the cells,
 each face lit as a block's), or the same wall drawn twice shows. `MMO_PRESS` has `SPACE` and `LET`.
+The scanner (`dig/veins.rs`, `veins.wgsl`) lights the veins and the geodes in their true shape, drawn over the
+rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a line where the nearest lode is. A
+tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
+bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

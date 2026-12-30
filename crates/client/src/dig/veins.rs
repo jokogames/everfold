@@ -85,7 +85,10 @@ const SIDE: f64 = GRAIN * CELLS as f64;
 /// So near, metres, the thin veins that belong to no lode show too.
 const THIN: f64 = 9.0;
 /// Cubes worked out at once: few on the web, where they are done between two frames.
-const AT_ONCE: usize = if cfg!(target_arch = "wasm32") { 3 } else { 6 };
+const AT_ONCE: usize = if cfg!(target_arch = "wasm32") { 1 } else { 6 };
+
+/// So many tasks done, what they made is drawn: a few times in all.
+const OFTEN: usize = if cfg!(target_arch = "wasm32") { 40 } else { 6 };
 
 /// Where to look for what.
 #[derive(Clone, Copy, Debug)]
@@ -553,7 +556,7 @@ fn shape(
         }));
     }
     let done = lit.tasks.is_empty() && lit.plots.is_empty() && lit.cubes.is_empty();
-    if (done || lit.pending >= 24) && !lit.made.indices.is_empty() {
+    if (done || lit.pending >= OFTEN) && !lit.made.indices.is_empty() {
         lit.pending = 0;
         let shape = std::mem::take(&mut lit.made);
         let drawn = commands
