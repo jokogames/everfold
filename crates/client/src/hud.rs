@@ -1853,6 +1853,13 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec!["E"], t("Turn a switch", "Actionner un activateur")),
             (
+                vec!["K", "K"],
+                t(
+                    "Put a whole region in a block",
+                    "Mettre toute une région dans un bloc",
+                ),
+            ),
+            (
                 vec!["N"],
                 t("New ship (station)", "Nouveau vaisseau (station)"),
             ),

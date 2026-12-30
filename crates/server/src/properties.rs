@@ -24,6 +24,10 @@ pub struct Properties {
     pub station_voxels: usize,
     /// Voxels, air too, in all the divided cells of a ship, a base or the station.
     pub small_voxels: usize,
+    /// Gates of all the circuits together, those in blocks counted at each block.
+    pub gates: usize,
+    /// Worlds in blocks that may be made, all players together.
+    pub worlds: usize,
     pub port: u16,
     pub bots: usize,
     /// Whether the autopilot may take a player to another.
@@ -38,6 +42,8 @@ impl Default for Properties {
             ship_voxels: 1_000_000,
             station_voxels: 1_000_000,
             small_voxels: 1_000_000,
+            gates: 100_000,
+            worlds: 10_000,
             port: mmo_protocol::DEFAULT_PORT,
             bots: 72,
             joins: true,
@@ -51,7 +57,7 @@ const HEAD: &str = "\
 ";
 
 /// The keys, in their order, each with its lines of explanation.
-const KEYS: [(&str, &str); 8] = [
+const KEYS: [(&str, &str); 10] = [
     (
         "min-voxel-cm",
         "\
@@ -93,6 +99,20 @@ const KEYS: [(&str, &str); 8] = [
 # Smaller voxels each ship, base, and the station may have (about 20 bytes of memory each).
 # Voxels plus petits que chaque vaisseau, base, et la station peuvent avoir (environ 20 octets de
 # mémoire chacun).",
+    ),
+    (
+        "max-gates",
+        "\
+# Logic blocks at work before no more blocks holding a circuit may be set. Those inside such a
+# block count each time it is set: each works by itself.
+# Blocs logiques au travail avant qu'on ne puisse plus poser de blocs contenant un circuit. Ceux
+# de l'intérieur comptent à chaque pose : chaque bloc travaille pour lui-même.",
+    ),
+    (
+        "max-worlds",
+        "\
+# Regions put in a block that are kept, all players together (setting one again costs nothing).
+# Régions mises dans un bloc qui sont gardées, tous joueurs compris (en reposer une ne coûte rien).",
     ),
     (
         "server-port",
@@ -141,6 +161,8 @@ impl Properties {
             "max-ship-voxels" => self.ship_voxels.to_string(),
             "max-station-voxels" => self.station_voxels.to_string(),
             "max-small-voxels" => self.small_voxels.to_string(),
+            "max-gates" => self.gates.to_string(),
+            "max-worlds" => self.worlds.to_string(),
             "server-port" => self.port.to_string(),
             "join-players" => self.joins.to_string(),
             _ => self.bots.to_string(),
@@ -170,6 +192,8 @@ impl Properties {
             "max-ship-voxels" => into(value, &mut self.ship_voxels),
             "max-station-voxels" => into(value, &mut self.station_voxels),
             "max-small-voxels" => into(value, &mut self.small_voxels),
+            "max-gates" => into(value, &mut self.gates),
+            "max-worlds" => into(value, &mut self.worlds),
             "server-port" => into(value, &mut self.port),
             "bots" => into(value, &mut self.bots),
             "join-players" => into(value, &mut self.joins),

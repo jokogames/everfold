@@ -45,12 +45,13 @@ pub mod starter;
 pub mod terrain;
 pub mod town;
 pub mod universe;
+pub mod world;
 
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -216,6 +217,30 @@ pub enum ClientMessage {
         from: logic::Spot,
         to: logic::Spot,
     },
+    /// A box of a grid, between two cells, made a block one may set ([`world`]); answered by
+    /// [`ServerMessage::Made`].
+    MakeWorld {
+        #[serde(default)]
+        ship: Option<u64>,
+        from: [i32; 3],
+        to: [i32; 3],
+        name: String,
+    },
+    /// The same with a whole galaxy, whatever its size.
+    MakeGalaxy {
+        galaxy: world::GalaxyIn,
+    },
+    /// Such a block set.
+    PutWorld {
+        #[serde(default)]
+        ship: Option<u64>,
+        at: logic::Spot,
+        world: world::Id,
+    },
+    /// What a block holds (answered by [`ServerMessage::World`]).
+    AskWorld {
+        world: world::Id,
+    },
     /// E on an activator.
     Press {
         #[serde(default)]
@@ -360,6 +385,9 @@ pub struct Ship {
     pub links: Vec<(logic::Spot, logic::Spot)>,
     #[serde(default)]
     pub lit: Vec<logic::Spot>,
+    /// Its blocks that hold a world, and which.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<(logic::Spot, world::Id)>,
     /// Special's platform: a base whose voxels are [`platform::plan`]'s; `voxels` has only what
     /// was changed since (0 where one was taken off).
     #[serde(default)]
@@ -400,6 +428,17 @@ impl Place {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type")]
 pub enum ServerMessage {
+    /// A block that holds a world set, its voxel with it.
+    WorldPut {
+        #[serde(default)]
+        ship: Option<u64>,
+        at: logic::Spot,
+        world: world::Id,
+    },
+    /// What a block holds.
+    World { world: Box<world::World> },
+    /// A world just made, for who asked.
+    Made { world: Box<world::World> },
     /// The handshake succeeded: who the player is, and where they are.
     Welcome(Box<Welcome>),
     /// The handshake failed; the server closes the connection after it.
@@ -576,6 +615,12 @@ pub struct Welcome {
     pub station_links: Vec<(logic::Spot, logic::Spot)>,
     #[serde(default)]
     pub station_lit: Vec<logic::Spot>,
+    /// Its blocks that hold a world, and which.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub station_blocks: Vec<(logic::Spot, world::Id)>,
+    /// The worlds they made, and their names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worlds: Vec<(world::Id, String)>,
     /// The ore taken out of the caves so far: each cave by its frame, and its cells.
     #[serde(default)]
     pub gathered: Vec<(nav::Frame, Vec<[i32; 3]>)>,

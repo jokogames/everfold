@@ -2,7 +2,8 @@
 //! told of it. The same for everyone, whether they are heard over the network or play alone.
 
 use mmo_protocol::{
-    ClientMessage, PROTOCOL_VERSION, ServerMessage, Welcome, is_valid_name, sol::STATION_NAME,
+    ClientMessage, PROTOCOL_VERSION, ServerMessage, VoxelEdit, Welcome, is_valid_name, logic::Kind,
+    small::SmallEdit, sol::STATION_NAME,
 };
 
 use crate::galaxy::{Carving, Galaxy, ShipEdit};
@@ -125,6 +126,7 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
             | ServerMessage::ShipMoved { .. }
             | ServerMessage::Edited { .. }
             | ServerMessage::Carved { .. }
+            | ServerMessage::WorldPut { .. }
             | ServerMessage::Dug { .. }
             | ServerMessage::Holes { .. }
             | ServerMessage::Burst { .. }
@@ -205,6 +207,45 @@ fn does(
         ClientMessage::QuestDone { quest } => {
             println!("{from}: {name} completed quest {quest}");
             galaxy.quest_done(name, &quest);
+        }
+        // (One that holds a world says which: `PutWorld`.)
+        ClientMessage::Edit {
+            edit: VoxelEdit { voxel, .. },
+        }
+        | ClientMessage::Carve {
+            edit: SmallEdit { voxel, .. },
+        } if Kind::of(voxel) == Some(Kind::World) => {}
+        ClientMessage::Found { voxel, .. } if Kind::of(voxel) == Some(Kind::World) => {}
+        ClientMessage::MakeWorld {
+            ship,
+            from: a,
+            to: b,
+            name: called,
+        } => {
+            if let Some(world) = galaxy.make_world(presence, name, ship, (a, b), &called) {
+                println!("{from}: {name} puts {:?} cells in a block", world.size);
+                let world = Box::new(world);
+                told.push((To::Them, ServerMessage::Made { world }));
+            }
+        }
+        ClientMessage::MakeGalaxy { galaxy: which } => {
+            if let Some(world) = galaxy.make_galaxy(name, which) {
+                let world = Box::new(world);
+                told.push((To::Them, ServerMessage::Made { world }));
+            }
+        }
+        ClientMessage::PutWorld { ship, at, world } => {
+            let put = galaxy.put_world(presence, name, ship, at, world);
+            match put {
+                Ok(()) => told.push((To::Everyone, ServerMessage::WorldPut { ship, at, world })),
+                Err(still) => told.extend(still.into_iter().map(|message| (To::Them, message))),
+            }
+        }
+        ClientMessage::AskWorld { world } => {
+            if let Some(world) = galaxy.world(world) {
+                let world = Box::new(world.clone());
+                told.push((To::Them, ServerMessage::World { world }));
+            }
         }
         ClientMessage::Edit { edit } if edit.ship.is_none() => {
             match galaxy.edit_as(name, edit) {
