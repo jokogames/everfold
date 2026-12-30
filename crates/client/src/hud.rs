@@ -567,6 +567,7 @@ pub enum Opens {
     Journal,
     Navigation,
     Players,
+    Realm,
     Help,
     Settings,
     Menu,
@@ -574,7 +575,7 @@ pub enum Opens {
 
 /// How high the panels stand over the buttons.
 pub fn over_buttons() -> f32 {
-    if crate::touch::on() { 12.0 } else { 148.0 }
+    if crate::touch::on() { 12.0 } else { 192.0 }
 }
 
 const BUTTON: Color = crate::ui::QUIET;
@@ -596,6 +597,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
                 for (opens, face, name) in [
                     (Opens::Navigation, Icon::Compass, "Navigation"),
                     (Opens::Players, Icon::Person, t("Players", "Joueurs")),
+                    (Opens::Realm, Icon::Crown, t("Realms", "Royaumes")),
                     (Opens::Journal, Icon::Journal, "Journal"),
                     (Opens::Menu, Icon::Power, "Menu"),
                 ] {
@@ -616,6 +618,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
     ));
     buttons.with_children(|side| {
         for (opens, face, name, cap) in [
+            (Opens::Realm, Icon::Crown, t("Realms", "Royaumes"), "N"),
             (Opens::Players, Icon::Person, t("Players", "Joueurs"), "K"),
             (Opens::Navigation, Icon::Compass, "Navigation", "Tab"),
             (Opens::Journal, Icon::Journal, "Journal", "J"),
@@ -707,6 +710,11 @@ fn great_button(
             "Who is here and where, your friends, and the way to them.",
             "Qui est là et où, vos amis, et le chemin jusqu'à eux.",
         ),
+        Opens::Realm => t(
+            "Take a world, say how it is ruled and who may change it, alone or together.",
+            "Prendre un astre, dire comment on le gouverne et qui peut le modifier, seul ou à \
+             plusieurs.",
+        ),
         Opens::Journal => t(
             "The quests you were given, and what they bring.",
             "Les quêtes qu'on vous a confiées, et ce qu'elles rapportent.",
@@ -761,6 +769,7 @@ fn open_panels(
     pressed: Query<(&Interaction, &Opens), Changed<Interaction>>,
     mut buttons: Query<(&Opens, &mut Lights, &mut BorderColor)>,
     mut pause: ResMut<crate::pause::Pause>,
+    mut realms: ResMut<crate::realms::Realms>,
     compas: Option<Res<crate::compas::Compas>>,
 ) {
     let Some(mut journal) = journal else {
@@ -814,6 +823,15 @@ fn open_panels(
     {
         pause.open = true;
     }
+    // (Its key is in `realms.rs`.)
+    if pressed
+        .iter()
+        .any(|(i, o)| *o == Opens::Realm && *i == Interaction::Pressed)
+    {
+        realms.open = !realms.open;
+        places.open = false;
+        journal.open = false;
+    }
     // (Its key is its own: it is open over the menu too.)
     if pressed
         .iter()
@@ -826,6 +844,7 @@ fn open_panels(
             Opens::Journal => journal.open,
             Opens::Navigation => places.open && !places.on_people(),
             Opens::Players => places.open && places.on_people(),
+            Opens::Realm => realms.open,
             Opens::Help => help.open,
             Opens::Settings => settings.open,
             Opens::Menu => pause.open,
@@ -1732,6 +1751,7 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 vec!["C", "L"],
                 t("Scan the rock, workshop", "Sonder la roche, atelier"),
             ),
+            (vec!["N"], t("Realms", "Royaumes")),
             // (Few enough lines not to cover the name at the top of a small window.)
             (vec!["M", "O"], t("Sound, settings", "Son, paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),

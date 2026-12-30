@@ -1603,6 +1603,9 @@ fn about_body(
         }
         _ => return,
     }
+    if let Some(realm) = crate::realms::holder(id) {
+        open.lines.insert(0, (t("Held by", "Tenu par"), realm));
+    }
     if let Some(source) = source(nav, beacon) {
         // (The ground of a real world is made up too: nobody has seen it.)
         let made = anchor.body().is_some() && beacon.system != nav::SOL && nav.landable(id);

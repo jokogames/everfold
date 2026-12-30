@@ -332,11 +332,12 @@ pub enum Icon {
     Coin,
     Eye,
     Leaf,
+    Crown,
     /// An active block's sign, as on its screens; the lower part is left for a word.
     Gate(Kind),
 }
 
-const ICONS: [Icon; 42] = [
+const ICONS: [Icon; 43] = [
     Icon::Journal,
     Icon::Compass,
     Icon::Ship,
@@ -357,6 +358,7 @@ const ICONS: [Icon; 42] = [
     Icon::Coin,
     Icon::Eye,
     Icon::Leaf,
+    Icon::Crown,
     Icon::Gate(Kind::And),
     Icon::Gate(Kind::Or),
     Icon::Gate(Kind::Not),
@@ -678,6 +680,16 @@ fn inside(icon: Icon, p: Vec2) -> bool {
             off < 0.92 && !line([-0.3, -0.3], [0.32, 0.32], 0.06)
                 || line([-0.78, -0.78], [-0.5, -0.5], 0.08)
         }
+        // Three points over a band.
+        Icon::Crown => shape(&[
+            [-0.78, -0.62],
+            [0.78, -0.62],
+            [0.84, 0.44],
+            [0.4, 0.0],
+            [0.0, 0.7],
+            [-0.4, 0.0],
+            [-0.84, 0.44],
+        ]),
         // Three lines, a knob on each.
         Icon::Sliders => [(0.56, -0.36), (0.0, 0.34), (-0.56, -0.1)]
             .iter()

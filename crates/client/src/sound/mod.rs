@@ -527,7 +527,7 @@ fn flight(
 /// What was so at the last frame.
 #[derive(Default)]
 struct Before {
-    panels: [bool; 3],
+    panels: [bool; 4],
     done: Option<f64>,
     engaged: bool,
     flying: bool,
@@ -548,12 +548,13 @@ fn events(
     journal: Option<Res<Journal>>,
     panel: Res<NavPanel>,
     autopilot: Res<Autopilot>,
-    (helm, kit, descent, scanner, tools): (
+    (helm, kit, descent, scanner, tools, realms): (
         Res<Helm>,
         Res<crate::dig::tool::Kit>,
         Res<crate::dig::descent::Descent>,
         Res<crate::dig::scanner::Scanner>,
         Res<crate::dig::workshop::Tools>,
+        Res<crate::realms::Realms>,
     ),
     flown: Query<&Ship, With<Helmed>>,
     mut before: Local<Before>,
@@ -564,6 +565,7 @@ fn events(
             panel.open,
             journal.as_ref().is_some_and(|j| j.open),
             tools.open,
+            realms.open,
         ],
         done: journal.and_then(|j| j.done_at),
         engaged: autopilot.engaged(),

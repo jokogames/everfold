@@ -131,6 +131,8 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
             | ServerMessage::Holes { .. }
             | ServerMessage::Burst { .. }
             | ServerMessage::Cracks { .. }
+            | ServerMessage::Realm { .. }
+            | ServerMessage::RealmGone { .. }
     )
 }
 
@@ -147,6 +149,7 @@ pub fn tick(galaxy: &mut Galaxy) -> Vec<ServerMessage> {
     );
     told.extend(galaxy.tick_moves());
     told.extend(galaxy.tick_perils());
+    told.extend(galaxy.tick_realms());
     told
 }
 
@@ -437,6 +440,10 @@ fn does(
             told.extend(loose.into_iter().map(|m| (To::Everyone, m)));
         }
         ClientMessage::Better { piece } => galaxy.better(name, piece),
+        ClientMessage::Realm { ask } => {
+            let news = galaxy.realm_asked(presence, name, ask);
+            told.extend(news.into_iter().map(|m| (To::Everyone, m)));
+        }
         ClientMessage::Breathe => {
             let others = galaxy.breathe(presence, name);
             told.extend(others.into_iter().map(|m| (To::Others, m)));

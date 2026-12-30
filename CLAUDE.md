@@ -288,6 +288,12 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-29: The other players are seen by thumbnails, found by name, kept as friends, and the
   autopilot goes to them ("pour l'instant pour les tests": `join-players` in `server.properties`
   turns that off). A search in the navigation finds English names too when the game is in French.
+- 2026-12-30: Realms, tools for players and never an obligation: anyone may found one ("fonder" is the
+  word, never "coloniser") on nearly any body, alone or together, rule it by a regime of the list or
+  always one of their own, and say what may be changed there. Taking bodies by hand is fine far from
+  others; huge empires are to take drones, programmed by linked blocks only, no code, and nothing ready
+  made. An abandoned realm falls into ruin and others may take it; another's realm is only taken if both
+  accepted war.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
@@ -599,5 +605,12 @@ The scanner (`dig/veins.rs`, `veins.wgsl`) lights the veins and the geodes in th
 rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a line where the nearest lode is. A
 tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
 bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
+
+Then (protocol 39): realms, first step. `mmo_protocol::realm` is all the rules (regimes, how each decides,
+motions, rights by body, then system, then realm, ruin); the server's `galaxy/realms.rs` says who may take a
+body (being there; one realm a system; not the powers' nor the aliens') and is asked before anything that
+changes a world: anything new that builds, digs or works machines there, drones too, must ask
+`is_kept_from` or `is_kept_off`. Whoever built a base always changes it. `realms` in `server.properties` turns
+it off. On the client `realms.rs` is the panel (N, not in build mode). Capture `--show realm:<0 to 2>`.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

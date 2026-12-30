@@ -8,6 +8,7 @@ use mmo_protocol::market::Good;
 use mmo_protocol::minerals::{self, Makeup, Mineral};
 use mmo_protocol::nav::{Frame, Site};
 use mmo_protocol::orbit;
+use mmo_protocol::realm::What;
 use mmo_protocol::terrain::Terrain;
 use mmo_protocol::{Mode, ServerMessage, tester};
 
@@ -189,6 +190,9 @@ impl Galaxy {
         plot: Plot,
         stroke: Stroke,
     ) -> Option<Vec<(Good, u64)>> {
+        if self.is_kept_from(name, What::Dig, plot.body) {
+            return None;
+        }
         let now = self.time();
         let here = self.present.get(&presence)?;
         if here.name != name {

@@ -32,6 +32,8 @@ pub struct Properties {
     pub bots: usize,
     /// Whether the autopilot may take a player to another.
     pub joins: bool,
+    /// Whether players may found realms.
+    pub realms: bool,
 }
 
 impl Default for Properties {
@@ -47,6 +49,7 @@ impl Default for Properties {
             port: mmo_protocol::DEFAULT_PORT,
             bots: 72,
             joins: true,
+            realms: true,
         }
     }
 }
@@ -57,7 +60,7 @@ const HEAD: &str = "\
 ";
 
 /// The keys, in their order, each with its lines of explanation.
-const KEYS: [(&str, &str); 10] = [
+const KEYS: [(&str, &str); 11] = [
     (
         "min-voxel-cm",
         "\
@@ -132,6 +135,15 @@ const KEYS: [(&str, &str); 10] = [
 # Whether the autopilot may take a player to another one (true or false).
 # Si le pilote auto peut emmener un joueur jusqu'à un autre (true ou false).",
     ),
+    (
+        "realms",
+        "\
+# Whether players may found realms, and say who builds and digs on the worlds they hold (true or
+# false). Turned off, those there are stay in the save, and their rights hold no more.
+# Si les joueurs peuvent fonder des royaumes, et dire qui construit et creuse sur les astres qu'ils
+# tiennent (true ou false). Désactivé, ceux qui existent restent enregistrés, sans que leurs droits
+# ne s'appliquent.",
+    ),
 ];
 
 /// A size in centimetres as it is written: no zeros that say nothing.
@@ -165,6 +177,7 @@ impl Properties {
             "max-worlds" => self.worlds.to_string(),
             "server-port" => self.port.to_string(),
             "join-players" => self.joins.to_string(),
+            "realms" => self.realms.to_string(),
             _ => self.bots.to_string(),
         }
     }
@@ -197,6 +210,7 @@ impl Properties {
             "server-port" => into(value, &mut self.port),
             "bots" => into(value, &mut self.bots),
             "join-players" => into(value, &mut self.joins),
+            "realms" => into(value, &mut self.realms),
             _ => false,
         }
     }

@@ -48,6 +48,7 @@ mod places;
 mod player;
 mod portrait;
 mod powers;
+mod realms;
 mod relativity;
 mod settings;
 mod ship;
@@ -350,6 +351,7 @@ pub fn main() {
                 powers::PowersPlugin,
                 ghost::GhostPlugin,
                 market::MarketPlugin,
+                realms::RealmsPlugin,
                 suit::SuitPlugin,
                 givers::GiversPlugin,
                 tips::TipsPlugin,

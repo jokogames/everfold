@@ -102,7 +102,7 @@ fn destination(scenario: &str) -> &str {
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
 /// stars, 3 the players; the beacon picked, else the first bookmark; `MMO_WHO` a player's card), `menu:x,y` or
 /// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
-/// trading post within reach; 1 the auctions), `workshop` (where tools are bettered), `scan` (a pulse of
+/// trading post within reach; 1 the auctions), `workshop` (where tools are bettered), `realm:<0 to 2>` (its panel), `scan` (a pulse of
 /// the scanner).
 #[derive(Resource)]
 pub struct Show(pub Option<String>);
@@ -790,9 +790,10 @@ fn open_over(
     mut context: ResMut<crate::context::Context>,
     mut pause: ResMut<crate::pause::Pause>,
     mut counter: ResMut<crate::market::Counter>,
-    (mut tools, mut scanner): (
+    (mut tools, mut scanner, mut realms): (
         ResMut<crate::dig::workshop::Tools>,
         ResMut<crate::dig::scanner::Scanner>,
+        ResMut<crate::realms::Realms>,
     ),
     (compas, mut belt, players, mut places): (
         Option<ResMut<crate::compas::Compas>>,
@@ -818,6 +819,7 @@ fn open_over(
         }
         ("pause", _) => pause.open = true,
         ("workshop", _) => tools.open = true,
+        ("realm", page) => realms.show(page.first().map_or(0, |p| *p as usize)),
         ("scan", _) => scanner.asked = true,
         ("market", tab) => {
             if !counter.show(tab.first() == Some(&1.0)) {

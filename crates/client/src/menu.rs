@@ -624,6 +624,18 @@ fn receive(
                     tools.said(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::Realm { .. }
+                | ServerMessage::RealmGone { .. }
+                | ServerMessage::RealmRefused { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::realms::Realms>()
+                        .news
+                        .push(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Gathered { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world

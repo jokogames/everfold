@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::Result;
 use mmo_protocol::logic::Kind;
 use mmo_protocol::nav::Frame;
+use mmo_protocol::realm::What;
 use mmo_protocol::small::{Packed, SPLIT};
 use mmo_protocol::{ClientMessage, Mode, ServerMessage, Tester, VoxelEdit, modes, tester};
 
@@ -185,8 +186,11 @@ impl Galaxy {
         edit: VoxelEdit,
     ) -> Result<ShipEdit, Option<VoxelEdit>> {
         let ore = self.costs(name, edit.ship, edit.at, edit.voxel);
-        if !self.may_pay(name, ore) {
-            self.tell_purse(name);
+        let kept = self.is_kept_off(name, What::Build, edit.ship);
+        if kept || !self.may_pay(name, ore) {
+            if !kept {
+                self.tell_purse(name);
+            }
             let voxel = self.voxel(edit.ship, edit.at);
             let voxel = if voxel == SPLIT { 0 } else { voxel };
             return Err(Some(VoxelEdit { voxel, ..edit }));
@@ -207,6 +211,11 @@ impl Galaxy {
         voxel: u8,
         height: f32,
     ) -> Option<u64> {
+        if let Frame::Ground { body, .. } = frame
+            && self.is_kept_from(name, What::Build, body)
+        {
+            return None;
+        }
         let ore = self.costs(name, None, [i32::MAX; 3], voxel);
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
@@ -299,6 +308,7 @@ impl Galaxy {
             told.extend(self.put_back(at, before));
         }
         told.extend(self.fill_again(name));
+        told.extend(self.realm_forgets(name));
         self.lots.retain(|l| l.seller != name);
         self.players.remove(name);
         self.told.remove(name);

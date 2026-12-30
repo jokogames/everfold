@@ -34,6 +34,7 @@ pub mod powers;
 pub mod procgen;
 pub mod quests;
 pub mod reach;
+pub mod realm;
 pub mod research;
 pub mod rules;
 pub mod shipyard;
@@ -51,7 +52,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -286,6 +287,11 @@ pub enum ClientMessage {
     /// One of the player's tools bettered, for what [`gear::price`] says.
     Better {
         piece: gear::Piece,
+    },
+    /// Something asked about realms ([`realm`]): everyone hears what it changes
+    /// ([`ServerMessage::Realm`]), or who asked why it is not done ([`ServerMessage::RealmRefused`]).
+    Realm {
+        ask: realm::Ask,
     },
 }
 
@@ -560,6 +566,12 @@ pub enum ServerMessage {
     Fainted { place: Place },
     /// What the player digs with now (sent to them alone).
     Gear { gear: gear::Gear },
+    /// A realm founded or changed, as it is now (sent to everyone).
+    Realm { realm: Box<realm::Realm> },
+    /// A realm that is no more (sent to everyone).
+    RealmGone { realm: realm::Id },
+    /// Why something was not done, or not allowed on a realm's ground (sent to them alone).
+    RealmRefused { why: realm::Refusal },
     /// All they left at the bottom of the worlds.
     Caches { caches: Vec<perils::Cache> },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
@@ -645,6 +657,9 @@ pub struct Welcome {
     /// What they dig with.
     #[serde(default)]
     pub gear: gear::Gear,
+    /// The realms there are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub realms: Vec<realm::Realm>,
 }
 
 /// Someone who came to this galaxy, there now or not.

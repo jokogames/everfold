@@ -4,6 +4,7 @@
 //! nobody touched is [`KEPT`].
 
 use mmo_protocol::logic::{Cell, Kind, Spot, unlit};
+use mmo_protocol::realm::What;
 use mmo_protocol::small::{KEPT, Node, SPLIT, Small, SmallEdit};
 use mmo_protocol::{MAX_BASE_REACH, MAX_SHIP_REACH, ServerMessage, VoxelEdit};
 
@@ -82,6 +83,9 @@ impl Galaxy {
             return Carving::Refused(Vec::new());
         }
         if edit.ship.is_none() && self.lent(name, edit.at) {
+            return Carving::Refused(self.still(&edit));
+        }
+        if self.is_kept_off(name, What::Build, edit.ship) {
             return Carving::Refused(self.still(&edit));
         }
         let empty = self.voxel(edit.ship, edit.at) == 0;

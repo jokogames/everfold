@@ -356,6 +356,11 @@ impl Galaxy {
         {
             return None;
         }
+        if let Frame::Ground { body, .. } = frame
+            && self.is_kept_from(name, What::Build, body)
+        {
+            return None;
+        }
         let voxels = quests::tree(self.next_ship ^ 0x5eed).into_iter().collect();
         let id = self.stand(format!("Arbre de {name}"), name, frame, voxels);
         self.ships.get_mut(&id)?.tree = true;

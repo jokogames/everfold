@@ -416,10 +416,11 @@ fn grab_cursor(
     mut belt: ResMut<crate::inventory::Belt>,
     lift: Res<crate::station::lift::Lift>,
     pause: Res<crate::pause::Pause>,
-    (mut counter, mut talk, mut tools): (
+    (mut counter, mut talk, mut tools, mut realms): (
         ResMut<crate::market::Counter>,
         ResMut<crate::givers::Talk>,
         ResMut<crate::dig::workshop::Tools>,
+        ResMut<crate::realms::Realms>,
     ),
     mut mouse: ResMut<Mouse>,
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
@@ -459,6 +460,9 @@ fn grab_cursor(
         if tools.open {
             tools.open = false;
         }
+        if realms.open {
+            realms.open = false;
+        }
     }
     let open = journal.open
         || places.open
@@ -469,6 +473,7 @@ fn grab_cursor(
         || counter.open
         || talk.open
         || tools.open
+        || realms.open
         || pause.open;
     let fingers = crate::touch::on();
     let held = (mouse.taken || fingers) && !alt && !open;

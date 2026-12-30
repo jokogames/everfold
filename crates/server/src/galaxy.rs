@@ -13,6 +13,7 @@ use mmo_protocol::market::{self, Good, Lot};
 use mmo_protocol::modes;
 use mmo_protocol::nav::{self, Anchor, Frame, Nav, Warp, Way};
 use mmo_protocol::procgen::galaxy_info;
+use mmo_protocol::realm::What;
 use mmo_protocol::rules::{self, distance};
 use mmo_protocol::shipyard::{self, Design};
 use mmo_protocol::sights::SIGHTS;
@@ -37,6 +38,7 @@ mod lives;
 mod mining;
 mod perils;
 mod platform;
+mod realms;
 mod tractor;
 mod trade;
 mod worlds;
@@ -294,6 +296,8 @@ struct Saved {
     lots: Vec<Lot>,
     #[serde(default)]
     next_lot: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    realms: Vec<mmo_protocol::realm::Realm>,
     /// The ground built on before it went finer: none said, the save is from before that.
     #[serde(default)]
     settled: Option<Vec<Settled>>,
@@ -394,6 +398,7 @@ pub struct Galaxy {
     gathered: HashMap<Frame, BTreeSet<[i32; 3]>>,
     /// What is dug of the ground of the worlds.
     mining: mining::Mining,
+    realms: realms::Realms,
     perils: perils::Perils,
     /// How fast lasers move the ships nobody flies ([`tractor`]).
     drifts: BTreeMap<u64, laser::V3>,
@@ -561,6 +566,7 @@ impl Galaxy {
                             .map(|(cave, cells)| (cave, cells.into_iter().collect()))
                             .collect(),
                         mining: mining::Mining::load(saved.dug),
+                        realms: realms::Realms::load(saved.realms, now() - saved.epoch),
                         perils: perils::Perils::default(),
                         drifts: BTreeMap::new(),
                         spins: BTreeMap::new(),
@@ -608,6 +614,7 @@ impl Galaxy {
             worlds: BTreeMap::new(),
             gathered: HashMap::new(),
             mining: mining::Mining::default(),
+            realms: realms::Realms::default(),
             perils: perils::Perils::default(),
             drifts: BTreeMap::new(),
             spins: BTreeMap::new(),
@@ -675,6 +682,7 @@ impl Galaxy {
             self.players.insert(name.to_string(), record);
             self.dirty = true;
         }
+        told.extend(self.realm_seen(name));
         let looks_on = tester(name) == Some(Tester::Observer);
         if first && let Some(record) = self.players.get_mut(name) {
             record.watching = looks_on;
@@ -789,6 +797,7 @@ impl Galaxy {
             joins: self.properties.joins,
             caches: record.caches.clone(),
             gear: self.gear(name),
+            realms: self.realms.all(),
         };
         (welcome, out, told)
     }
@@ -1184,6 +1193,10 @@ impl Galaxy {
         if !self.at_grid(presence, ship) {
             return None;
         }
+        let name = self.who(presence)?;
+        if self.is_kept_off(&name, What::Build, ship) {
+            return None;
+        }
         // (One that is there may always be taken away.)
         let there = self.circuits.get(&ship)?.linked(from, to);
         // (A port: the block knows which may be told, and which say something.)
@@ -1230,6 +1243,9 @@ impl Galaxy {
             return None;
         }
         let name = here.name.clone();
+        if self.is_kept_from(&name, What::Dig, body) {
+            return None;
+        }
         self.gathered.entry(cave).or_default().insert(at);
         let record = self.players.get_mut(&name)?;
         record.ore += u64::from(ore.worth());
@@ -1246,6 +1262,10 @@ impl Galaxy {
     /// E on an activator: whether it was one.
     pub fn press(&mut self, presence: u64, ship: Option<u64>, at: Spot) -> bool {
         if !self.at_grid(presence, ship) {
+            return false;
+        }
+        let who = self.who(presence).unwrap_or_default();
+        if self.is_kept_off(&who, What::Work, ship) {
             return false;
         }
         let pressed = self.circuits.get_mut(&ship).is_some_and(|c| c.press(at));
@@ -2212,6 +2232,7 @@ impl Galaxy {
                 .cloned()
                 .collect(),
             dug: self.mining.save(),
+            realms: self.realms.save(),
             gathered: self
                 .gathered
                 .iter()
