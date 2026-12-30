@@ -12,12 +12,14 @@
 //! It writes `all.bin` (every star placed), and into the out folder's `shipped/` what the game
 //! carries (`bright.bin`, `names.tsv`, `planets.tsv`, copied to `crates/protocol/stars/`).
 //!
-//! The sky's diffuse light seen from the Sun is worked out apart, from the model alone:
+//! The sky's diffuse light seen from the Sun is worked out apart: the model's stars and shining clouds
+//! through the dust truly measured (`dust.rs`: a folder with its two files):
 //!
 //! ```text
-//! cargo run -p mmo-starmap --release -- sky crates/client/assets/sky.jpg
+//! cargo run -p mmo-starmap --release -- sky crates/client/assets/sky.jpg <dust folder>
 //! ```
 
+mod dust;
 mod view;
 
 use std::collections::HashMap;
@@ -50,10 +52,10 @@ fn main() -> Result<()> {
     {
         return view::view(photo, out, map.first().map(String::as_str));
     }
-    if let [what, out] = args.as_slice()
+    if let [what, out, dust] = args.as_slice()
         && what == "sky"
     {
-        return sky(Path::new(out));
+        return sky(Path::new(out), &dust::Dust::read(Path::new(dust))?);
     }
     let [athyg, planets, out] = args.as_slice() else {
         bail!("usage: mmo-starmap <athyg_40.csv.gz> <pscomppars.csv> <out folder>");
@@ -120,14 +122,31 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// The light of the uncatalogued galaxy and its clouds, seen from the Sun, as a picture.
-fn sky(out: &Path) -> Result<()> {
+/// The light of the uncatalogued galaxy and its clouds, seen from the Sun through the dust measured,
+/// as a picture.
+fn sky(out: &Path, dust: &dust::Dust) -> Result<()> {
     let (width, height) = (milkyway::MAP_WIDTH, milkyway::MAP_HEIGHT);
     let mut map = vec![[0.0; 3]; width * height];
     view::by_rows(&mut map, width, |y, row| {
-        let mut made = Vec::with_capacity(width);
-        milkyway::sky_row([0.0; 3], width, height, y, &mut made);
-        row.copy_from_slice(&made);
+        let fine = std::f64::consts::TAU / width as f64;
+        for (x, light) in row.iter_mut().enumerate() {
+            // (The dust's pixels are finer than the picture's: four of them.)
+            let mut through = 0.0;
+            for k in 0..4 {
+                let part =
+                    |i: usize, n: usize, of: usize| (i as f64 + 0.25 + 0.5 * n as f64) / of as f64;
+                let d = milkyway::sky_map_direction(part(x, k & 1, width), part(y, k >> 1, height));
+                let (l, b) = milkyway::galactic_coordinates(d);
+                through += dust.through(l.to_radians(), b.to_radians()) * 0.25;
+            }
+            let (u, v) = (
+                (x as f64 + 0.5) / width as f64,
+                (y as f64 + 0.5) / height as f64,
+            );
+            let to = milkyway::sky_map_direction(u, v);
+            let [b, g, r] = milkyway::glow_measured(to, fine, through);
+            *light = [r, g, b].map(|c| (c / milkyway::BRIGHTEST) as f32);
+        }
     });
     let picture =
         image::RgbImage::from_raw(width as u32, height as u32, milkyway::encode_map(&map))

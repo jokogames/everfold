@@ -254,6 +254,103 @@ pub fn glow(viewer: [f64; 3], direction: [f64; 3], fine: f64) -> [f64; 3] {
     )
 }
 
+/// [`glow`] from the Sun, through the dust measured that way: `through` is how opaque it is to
+/// green light all the way out of the galaxy. Where along the way it is, the measure does not say:
+/// it is laid out as the galaxy's layer is; what there is more toward a cloud that shines is in its
+/// back, as in Orion; and within the plane, where the look goes through the whole galaxy, what is
+/// out of the ordinary is mostly far away, behind much of the light.
+pub fn glow_measured(direction: [f64; 3], fine: f64, through: f64) -> [f64; 3] {
+    let sun = [-SUN_FROM_CENTRE, 0.0, SUN_ABOVE_PLANE];
+    let way = game_direction_to_galactic(direction);
+    let at = |s: f64| [0, 1, 2].map(|k| sun[k] + way[k] * s);
+    let layer = |s: f64| {
+        let bubble = ((s - 150.0) / 500.0).clamp(0.0, 1.0);
+        dust_layer(at(s)) * bubble * DUST_OPACITY
+    };
+    let (mut usual, mut far, mut s) = (0.0, 0.0, 0.0);
+    while s < 90_000.0 {
+        let step = f64::clamp(s * 0.05, 30.0, 1_500.0);
+        let here = layer(s + step * 0.5) * step;
+        usual += here;
+        far += here * beyond(s + step * 0.5);
+        s += step;
+    }
+    let usual = usual.max(1e-6);
+    let far = far / usual;
+    // The cloud most in the way: how much so, from where to where.
+    let mut cloud = (0.0, 0.0, 1.0);
+    for n in lit_clouds() {
+        let m = n.middle();
+        let to = [0, 1, 2].map(|k| m[k] - sun[k]);
+        let along: f64 = (0..3).map(|k| to[k] * way[k]).sum();
+        let aside = (to.iter().map(|c| c * c).sum::<f64>() - along * along).max(0.0);
+        let reach = n.reach() + n.radius * TORN;
+        let share = (1.0 - aside.sqrt() / reach) * 2.0;
+        if along > 0.0 && share > cloud.0 {
+            // (Behind its middle, which its torn shape puts here or there.)
+            // (And no thinner than some steps of the look.)
+            let from = along + n.radius * 0.8;
+            cloud = (share, from, from + (n.radius * 1.2).max(along * 0.2));
+        }
+    }
+    let more = (through - usual).max(0.0) * f64::min(cloud.0, 1.0);
+    let whole = (through - more) / usual;
+    // Near, in so far as there is a far: a root of what is out of the ordinary.
+    let near = whole + (whole.powf(NEARBY) - whole) * (far * 2.0).min(1.0);
+    let away = if far > 0.0 {
+        ((whole - near * (1.0 - far)) / far).max(0.0)
+    } else {
+        near
+    };
+    look(sun, way, fine, lit_clouds(), emission, |p, _| {
+        let s = (0..3).map(|k| (p[k] - sun[k]) * way[k]).sum::<f64>();
+        // (Thickest in its middle.)
+        let inside = (s - cloud.1) / (cloud.2 - cloud.1);
+        let inside = (2.0 - (inside * 4.0 - 2.0).abs()).max(0.0);
+        layer(s) * (near + (away - near) * beyond(s)) + inside * more / (cloud.2 - cloud.1)
+    })
+    .map(|c| c * MEASURED_LIGHT)
+}
+
+/// How far along a look its dust counts as far away, from 0 to 1.
+fn beyond(s: f64) -> f64 {
+    let t = ((s - 5_000.0) / 6_000.0).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// See [`glow_measured`].
+const NEARBY: f64 = 0.35;
+
+/// How much more light the measured sky is given, so that what the dust leaves of it is as bright
+/// as in photographs.
+const MEASURED_LIGHT: f64 = 1.35;
+
+/// The named clouds that shine, without their dust: the measured one has it.
+fn lit_clouds() -> &'static [Nebula] {
+    static LIT: std::sync::OnceLock<Vec<Nebula>> = std::sync::OnceLock::new();
+    LIT.get_or_init(|| {
+        (crate::nebulae::nebulae().iter())
+            .filter(|n| n.glow != Glow::Dark)
+            .map(|n| Nebula {
+                dust: 0.0,
+                ..n.clone()
+            })
+            .collect()
+    })
+}
+
+/// The dust of the galaxy as [`dust`] has it, evened out: neither waves nor clouds.
+fn dust_layer(p: [f64; 3]) -> f64 {
+    let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+    let layer = p[2].abs() / 300.0 + (r - SUN_FROM_CENTRE).max(-15_000.0) / 11_000.0;
+    if layer > 7.0 {
+        return 0.0;
+    }
+    let swept = 1.0 - 0.88 * (-(r / 9_000.0).powi(4)).exp();
+    let arms = 0.4 + 0.6 * arm_strength(p[0], p[1], r) / 3.5;
+    (-layer).exp() * swept * arms * 0.5
+}
+
 /// The light that comes to `start` along `way` (a unit vector), both in a galaxy's own frame (its
 /// middle at the origin, z its axis; light years), from what its stars give out (`emission`: blue,
 /// green, red), through its dust (`opacity` for each light year, down to so many light years) and
@@ -580,6 +677,24 @@ mod tests {
             .sum::<f64>()
             / 48.0;
         assert!(around > total(beside) * 1.5, "{around} {beside:?}");
+    }
+
+    #[test]
+    fn the_measured_dust_dims_and_reddens_but_not_a_cloud_in_front_of_it() {
+        // Halfway up: the more dust, the darker and the redder.
+        let seen = |l: f64, b: f64, through: f64| glow_measured(toward(l, b), FINE, through);
+        let (clear, veiled, dark) = (
+            seen(5.0, 6.0, 0.1),
+            seen(5.0, 6.0, 1.0),
+            seen(5.0, 6.0, 5.0),
+        );
+        assert!(total(clear) > total(veiled) * 1.3 && total(veiled) > total(dark) * 1.5);
+        assert!(veiled[2] / veiled[0] > clear[2] / clear[0]);
+        // Within the plane, the near stars are seen whatever is behind them.
+        assert!(total(seen(20.0, 0.0, 200.0)) > total(seen(20.0, 0.0, 20.0)) * 0.2);
+        // Orion shines in front of its dust.
+        let (thin, thick) = (seen(209.0, -19.4, 0.5), seen(209.0, -19.4, 6.0));
+        assert!(total(thick) > total(thin) * 0.4, "{thin:?} {thick:?}");
     }
 
     #[test]

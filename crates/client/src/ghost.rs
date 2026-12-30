@@ -189,7 +189,6 @@ fn take_keys(
         KeyCode::KeyF,
         KeyCode::KeyG,
         KeyCode::KeyJ,
-        KeyCode::KeyK,
         KeyCode::KeyL,
         KeyCode::KeyN,
         KeyCode::KeyR,
@@ -805,6 +804,7 @@ fn go(
             let (place, _) = world(&cosmos.nav, ghost.host, ghost.at, now);
             let from = seen_from(&cosmos.nav, frame, place, now);
             let back = (from - at.as_dvec3()).normalize_or(DVec3::Z);
+            cosmos.shown = cosmos.nav.system_of(frame);
             ghost.host = frame;
             ghost.at = at.as_dvec3() + back * f64::from(stop.max(4.0));
             let to = -back.as_vec3();

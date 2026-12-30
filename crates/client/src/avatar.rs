@@ -177,6 +177,24 @@ impl Style {
         }))
     }
 
+    /// Their head and shoulders, from the hips, for a portrait.
+    pub fn bust(&self) -> Body {
+        let mut bust = Body::default();
+        let (build, cut, colors) = (self.build, self.cut, self.colors());
+        let torso = Piece::Torso { build, coat: false };
+        // (As finely made as their body, which is made anyway.)
+        bust.part(torso, true, Transform::IDENTITY, &colors);
+        let neck = Transform::from_translation(Vec3::Y * NECK);
+        bust.part(Piece::Head { build, cut }, true, neck, &colors);
+        bust
+    }
+
+    /// The light of their suit, linear, no more than one.
+    pub fn glow(&self) -> Vec3 {
+        let glow = Vec3::from(self.accent);
+        glow / glow.max_element().max(1e-3)
+    }
+
     fn colors(&self) -> Colors {
         colors(
             self.suit,

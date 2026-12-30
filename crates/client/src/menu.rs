@@ -542,6 +542,16 @@ fn receive(
                         .push(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::Known { .. } | ServerMessage::Befriended { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::people::People>()
+                        .news
+                        .push(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Done { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world

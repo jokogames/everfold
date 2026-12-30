@@ -30,6 +30,7 @@ use crate::files;
 use crate::properties::Properties;
 
 mod carving;
+mod friends;
 mod gear;
 mod lives;
 mod mining;
@@ -230,6 +231,9 @@ pub struct PlayerRecord {
     pub goods: BTreeMap<Good, u64>,
     #[serde(default)]
     pub quests_ignored: bool,
+    /// The players they keep as friends, by their names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub friends: Vec<String>,
     /// What they left at the bottom of the worlds.
     #[serde(default)]
     pub caches: Vec<mmo_protocol::perils::Cache>,
@@ -644,6 +648,7 @@ impl Galaxy {
                 photons: first_photons(),
                 goods: BTreeMap::new(),
                 quests_ignored: false,
+                friends: Vec::new(),
                 caches: Vec::new(),
                 gear: Default::default(),
             };
@@ -758,6 +763,8 @@ impl Galaxy {
             mode: self.mode(name),
             purse: self.purse(name),
             quests_ignored: record.quests_ignored,
+            friends: record.friends.clone(),
+            joins: self.properties.joins,
             caches: record.caches.clone(),
             gear: self.gear(name),
         };
