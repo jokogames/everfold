@@ -43,7 +43,7 @@
 //!
 //! `MMO_EVERY=<seconds>` in the environment, with any of them: a picture (`<file>-<n>.png`) every
 //! so often too, and with `MMO_PRESS=<seconds>:<key>,...`, keys pressed at those moments (F9 for a
-//! right click in the middle of the view; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
+//! right click in the middle of the view; `AIM=<yaw>/<pitch>`; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -485,9 +485,10 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
-    (mut buttons, mut mouse): (
+    (mut buttons, mut mouse, mut rig): (
         ResMut<ButtonInput<MouseButton>>,
         ResMut<crate::player::Mouse>,
+        Option<ResMut<CameraRig>>,
     ),
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
@@ -537,6 +538,10 @@ fn series(
                 };
                 keys.release(key);
                 keys.press(key);
+            }
+            "K" => {
+                keys.release(KeyCode::KeyK);
+                keys.press(KeyCode::KeyK);
             }
             "G" => keys.press(KeyCode::KeyG),
             "B" => keys.press(KeyCode::KeyB),
@@ -629,6 +634,15 @@ fn series(
             "BACK" => {
                 keys.release(KeyCode::Backspace);
                 keys.press(KeyCode::Backspace);
+            }
+            // The look, yaw then pitch, radians.
+            look if look.starts_with("AIM=") => {
+                if let Some((yaw, pitch)) = look[4..].split_once('/')
+                    && let (Ok(yaw), Ok(pitch)) = (yaw.parse(), pitch.parse())
+                    && let Some(rig) = &mut rig
+                {
+                    (rig.yaw, rig.pitch) = (yaw, pitch);
+                }
             }
             "GO" => context.pick(false),
             "FOLLOW" => context.pick(true),
@@ -846,7 +860,7 @@ fn open_over(
 /// Seconds after arrival (the loading screen gone) when the picture is taken.
 fn after(scenario: &CaptureScenario) -> f64 {
     match scenario.name.as_deref() {
-        Some("board") => 30.0,
+        Some("board" | "hands") => 30.0,
         Some("launch" | "mine" | "suit") => 120.0,
         Some(
             "warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap" | "return" | "panel"
@@ -1963,7 +1977,9 @@ fn scenario(
             }
             wanted.step = 1;
         }
-        (Some(name @ ("gates" | "gates-or" | "gates-switch" | "worlds")), 0) if elapsed > 1.0 => {
+        (Some(name @ ("gates" | "gates-or" | "gates-switch" | "worlds" | "hands")), 0)
+            if elapsed > 1.0 =>
+        {
             // A board of small gates, line after line: a switch, and what it goes through.
             use mmo_protocol::logic::{Kind, Spot};
             use mmo_protocol::small::{Small, SmallEdit};

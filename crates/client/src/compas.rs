@@ -1101,7 +1101,13 @@ fn show_hud(
     mut sizes: Query<&mut Text, With<SizeWords>>,
 ) {
     for mut text in &mut sizes {
-        let words = brush::words(compas.grain);
+        // (An active block is no larger than a cell: what is set, not what is taken.)
+        let grain = match Kind::of(compas.paint) {
+            Some(kind) if kind.may_be_small() => compas.grain.max(0),
+            Some(_) => 0,
+            None => compas.grain,
+        };
+        let words = brush::words(grain);
         if text.0 != words {
             text.0 = words;
         }

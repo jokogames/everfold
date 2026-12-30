@@ -813,7 +813,7 @@ fn light_pins(
 fn turn(time: Res<Time>, mut turning: Query<&mut Transform, With<Turning>>) {
     for mut at in &mut turning {
         at.rotation =
-            Quat::from_rotation_x(0.35) * Quat::from_rotation_y(time.elapsed_secs() * 0.3);
+            Quat::from_rotation_x(0.95) * Quat::from_rotation_y(time.elapsed_secs() * 0.3);
     }
 }
 
