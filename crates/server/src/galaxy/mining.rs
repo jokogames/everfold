@@ -1,7 +1,7 @@
 //! Digging the ground of the worlds ([`dig`]): each stroke checked (who, from where, how fast, and
 //! whether that ground may be taken at all), kept, and what was in the rock given to who dug it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mmo_protocol::dig::{self, Dug, Plot, Rock, Stroke, Tile, Tool};
 use mmo_protocol::market::Good;
@@ -17,11 +17,15 @@ use super::Galaxy;
 const WARM: usize = 12;
 /// Strokes one may be ahead of their tool's pace: the network's jitter.
 const AHEAD: f64 = 3.0;
+/// A plot dug more than this is not looked through all at once for what nothing holds.
+const SWEPT: usize = 600;
 
 /// What is dug, and by whom lately.
 #[derive(Default)]
 pub struct Mining {
     dug: HashMap<Plot, Vec<Stroke>>,
+    /// The plots looked through for what nothing holds, dug before that was looked for.
+    swept: HashSet<Plot>,
     /// The plots dug last, the latest at the end.
     pub(super) warm: Vec<Dug>,
     /// When each connection's next stroke is due.
@@ -68,6 +72,46 @@ impl Mining {
         true
     }
 
+    /// What nothing holds any more about some strokes of a plot comes down: each of the strokes
+    /// that take it away, and what was in it. (A bite may let go of a little more: looked at again.)
+    pub(super) fn crumble(
+        &mut self,
+        plot: Plot,
+        strokes: &[Stroke],
+        (terrain, makeup): (&Terrain, &Makeup),
+    ) -> Vec<(Plot, Stroke, dig::Taken)> {
+        let mut gone = Vec::new();
+        let mut about = strokes.to_vec();
+        for _ in 0..4 {
+            let k = self.warm(plot, terrain, makeup);
+            let loose = self.warm[k].loose(&about);
+            about.clear();
+            for (of, stroke) in loose {
+                if !of.is_sound(terrain)
+                    || self.dug.get(&of).map_or(0, Vec::len) >= dig::MOST_STROKES
+                {
+                    continue;
+                }
+                let k = self.warm(of, terrain, makeup);
+                if self.warm[k].rock.plot_under(stroke.at()) != of {
+                    continue;
+                }
+                let Some(taken) = self.warm[k].strike(stroke) else {
+                    continue;
+                };
+                self.keep(of, stroke);
+                if of == plot {
+                    about.push(stroke);
+                }
+                gone.push((of, stroke, taken));
+            }
+            if about.is_empty() {
+                break;
+            }
+        }
+        gone
+    }
+
     /// A stroke kept, felt in the plots round its own.
     fn keep(&mut self, plot: Plot, stroke: Stroke) {
         for other in &mut self.warm {
@@ -108,6 +152,17 @@ impl Mining {
         all
     }
 
+    /// What was left in the air in a tile's plots before anything came down by itself.
+    fn sweep(&mut self, tile: Tile, terrain: &Terrain, makeup: &Makeup) -> bool {
+        let mut swept = false;
+        for (plot, strokes) in self.holes(tile) {
+            if self.swept.insert(plot) && strokes.len() <= SWEPT {
+                swept |= !self.crumble(plot, &strokes, (terrain, makeup)).is_empty();
+            }
+        }
+        swept
+    }
+
     /// The strokes of a tile's plots.
     pub fn holes(&self, tile: Tile) -> Vec<(Plot, Vec<Stroke>)> {
         (0..64u32)
@@ -146,6 +201,9 @@ impl Galaxy {
             return None;
         }
         let tool = stroke.3;
+        if tool == Tool::Fallen {
+            return None;
+        }
         let at = stroke.at();
         let flown = self.pilots.iter().find(|(_, p)| *p == name);
         let mut above = 0.0;
@@ -204,15 +262,25 @@ impl Galaxy {
         {
             return None;
         }
-        let taken = warm.strike(stroke)?;
+        let mut taken = warm.strike(stroke)?;
         // (The last one dug, at the end.)
         let warm = mining.warm.remove(k);
         mining.warm.push(warm);
         mining.keep(plot, stroke);
         mining.due.insert(presence, due.max(now) + pace);
+        // What it held up comes down, and is theirs too.
+        let fallen = mining.crumble(plot, &[stroke], (&terrain, &makeup));
         if tester(name).is_some() {
             let theirs = mining.borrowed.entry(name.to_string()).or_default();
             theirs.push((plot, stroke));
+            theirs.extend(fallen.iter().map(|(plot, stroke, _)| (*plot, *stroke)));
+        }
+        for (plot, stroke, more) in fallen {
+            taken.rock += more.rock;
+            for (mineral, points) in more.minerals {
+                *taken.minerals.entry(mineral).or_default() += points;
+            }
+            self.fell(plot, stroke);
         }
         self.dirty = true;
         self.let_loose(plot, stroke, &taken.opened, above, depth);
@@ -256,6 +324,15 @@ impl Galaxy {
 
     pub fn holes(&self, tile: Tile) -> Vec<(Plot, Vec<Stroke>)> {
         self.mining.holes(tile)
+    }
+
+    /// The same for who comes near: nothing is left hanging there.
+    pub fn holes_swept(&mut self, tile: Tile) -> Vec<(Plot, Vec<Stroke>)> {
+        let world = self.nav.body(tile.body).map(|(_, _, terrain)| terrain);
+        if let (Some(terrain), Some(makeup)) = (world, minerals::makeup(&self.nav, tile.body)) {
+            self.dirty |= self.mining.sweep(tile, &terrain, &makeup);
+        }
+        self.holes(tile)
     }
 
     /// What a player kept for trying the game dug is filled again.
@@ -378,6 +455,58 @@ mod tests {
         drop(galaxy);
         let again = Galaxy::load_or_create(&dir, "test", 1).unwrap();
         assert_eq!(again.mining.dug[&plot].len(), strokes);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn what_nothing_holds_comes_down() {
+        let (dir, mut galaxy) = galaxy("loose");
+        let (who, plot, at) = on_a_lode(&mut galaxy, "Miner", "Mars");
+        let body = plot.body;
+        let (_, _, terrain) = galaxy.nav.body(body).unwrap();
+        let makeup = minerals::makeup(&galaxy.nav, body).unwrap();
+        let middle = [at[0], at[1] - 2.5, at[2]];
+        // All round a ball of rock, from the top down.
+        let mut round = Vec::new();
+        for k in 0..260 {
+            let up = 1.0 - (f64::from(k) + 0.5) / 130.0;
+            let turn = f64::from(k) * 2.399_963;
+            let flat = (1.0 - up * up).sqrt();
+            let off = [turn.cos() * flat, up, turn.sin() * flat].map(|v| v * 1.1);
+            round.push(Stroke::new(orbit::add(middle, off), Tool::Laser).unwrap());
+        }
+        let mut fell = Vec::new();
+        let started = std::time::Instant::now();
+        for stroke in &round {
+            galaxy.mining.due.clear();
+            galaxy.take_news();
+            galaxy.dig(who, "Miner", plot, *stroke);
+            let news = galaxy.take_news();
+            fell.push(
+                (news.iter())
+                    .filter(|m| matches!(m, ServerMessage::Dug { by: 0, .. }))
+                    .count(),
+            );
+        }
+        let each = started.elapsed().as_secs_f64() * 1e3 / round.len() as f64;
+        println!("{each:.2} ms a stroke, {fell:?}");
+        assert!(fell.iter().sum::<usize>() > 5);
+        let k = galaxy.mining.warm(plot, &terrain, &makeup);
+        assert!(galaxy.mining.warm[k].density_at(middle) < 0.0);
+        // Nothing more is left hanging, and the ground beside is as it was.
+        assert!(galaxy.mining.warm[k].loose(&round).is_empty());
+        let beside = [middle[0] + 2.0, middle[1], middle[2]];
+        assert!(galaxy.mining.warm[k].density_at(beside) > 0.0);
+        // Nobody brings it down by asking.
+        let asked = Stroke::new(beside, Tool::Fallen).unwrap();
+        galaxy.mining.due.clear();
+        assert_eq!(galaxy.dig(who, "Miner", plot, asked), None);
+
+        // What was left hanging in an older galaxy goes when someone comes near.
+        galaxy.mining = Mining::load(vec![(plot, round.clone())]);
+        let swept = galaxy.holes_swept(plot.tile());
+        assert!(swept[0].1.len() > round.len());
+        assert_eq!(galaxy.holes_swept(plot.tile()), swept);
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -71,7 +71,7 @@ mod tests {
         galaxy.better("Miner", Piece::Pick);
         assert_eq!(galaxy.gear("Miner"), Gear::default());
         // Any of the metals, taken together.
-        let goods = [(Good::Iron, 8), (Good::Nickel, 6), (Good::Gold, 2)];
+        let goods = [(Good::Iron, 20), (Good::Nickel, 12), (Good::Gold, 2)];
         galaxy.players.get_mut("Miner").unwrap().goods = goods.into();
         galaxy.better("Miner", Piece::Pick);
         assert_eq!(galaxy.gear("Miner").pick, 1);

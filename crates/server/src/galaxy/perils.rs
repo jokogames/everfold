@@ -242,6 +242,14 @@ impl Galaxy {
         self.perils.falling.push(Falling { due, plot, at });
     }
 
+    /// Everyone hears of rock that came down for want of anything under it.
+    pub(super) fn fell(&mut self, plot: Plot, stroke: Stroke) {
+        let by = 0;
+        self.perils
+            .news
+            .push(ServerMessage::Dug { plot, stroke, by });
+    }
+
     /// What everyone hears of what was let loose.
     pub fn take_news(&mut self) -> Vec<ServerMessage> {
         std::mem::take(&mut self.perils.news)
@@ -274,6 +282,16 @@ impl Galaxy {
                     stroke,
                     by: 0,
                 });
+                let world = self.nav.body(plot.body).map(|(_, _, terrain)| terrain);
+                if let (Some(terrain), Some(makeup)) =
+                    (world, minerals::makeup(&self.nav, plot.body))
+                {
+                    let fallen = self.mining.crumble(plot, &[stroke], (&terrain, &makeup));
+                    for (plot, stroke, _) in fallen {
+                        let by = 0;
+                        told.push(ServerMessage::Dug { plot, stroke, by });
+                    }
+                }
             }
         }
         told

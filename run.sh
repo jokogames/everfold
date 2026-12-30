@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MMO: builds and runs it, in release unless told otherwise. Windows: run.ps1.
+# Everfold: builds and runs it, in release unless told otherwise. Windows: run.ps1.
 #
 #   ./run.sh                            build, start a local server, play
 #   ./run.sh --skip-build --clients 2   two windows on the same galaxy, already built
@@ -116,7 +116,7 @@ profile=debug
 release_arg=()
 if $release; then profile=release; release_arg=(--release); fi
 exe=target/$profile/mmo-client
-server_exe=target/$profile/mmo-server
+server_exe=target/$profile/everfold-server
 port=7777
 
 if $check || $test; then
@@ -169,7 +169,7 @@ if $web; then
     if $solo; then
         url='http://localhost:8000/'
     elif $online; then
-        url='http://localhost:8000/?server=wss://jokogames.com/mmo/play/ws'
+        url='http://localhost:8000/?server=wss://jokogames.com/everfold/play/ws'
     else
         start_server
     fi
@@ -201,7 +201,7 @@ fi
 [[ -x "$exe" ]] || die "$exe is missing: run without --skip-build"
 
 if $online; then
-    rest=(--server wss://jokogames.com/mmo/play/ws ${rest[@]+"${rest[@]}"})
+    rest=(--server wss://jokogames.com/everfold/play/ws ${rest[@]+"${rest[@]}"})
 elif [[ " ${rest[*]-} " != *" --server "* ]]; then
     start_server
     rest=(--server ws://127.0.0.1:7777/ws ${rest[@]+"${rest[@]}"})

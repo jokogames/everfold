@@ -490,7 +490,7 @@ fn does(
             told.extend(others.into_iter().map(|m| (To::Others, m)));
         }
         ClientMessage::Holes { tile } => {
-            let plots = galaxy.holes(tile);
+            let plots = galaxy.holes_swept(tile);
             told.push((To::Them, ServerMessage::Holes { tile, plots }));
         }
         ClientMessage::Mode { mode } => {

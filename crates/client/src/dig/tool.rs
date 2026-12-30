@@ -10,6 +10,7 @@ use mmo_protocol::market::Good;
 use mmo_protocol::minerals::Mineral;
 
 use super::Digs;
+use crate::avatar::Grip;
 use crate::lang::{french, t};
 use crate::net::Connection;
 use crate::player::{CameraRig, Footing, Mouse, Player};
@@ -74,6 +75,50 @@ struct Aim {
 }
 
 impl Kit {
+    /// Where the tool in hand is, from the eyes.
+    fn in_hand(&self, now: f32) -> Option<(Tool, Transform)> {
+        let tool = self.tool?;
+        let at = match tool {
+            Tool::Pick => swung(self.since),
+            _ => {
+                let shakes = if self.at_it { 0.0025 } else { 0.0 };
+                let s = now * 61.0;
+                Transform::from_translation(
+                    LASER_AT + Vec3::new(s.sin(), (s * 1.3).cos(), 0.0) * shakes,
+                )
+            }
+        };
+        Some((tool, at))
+    }
+
+    /// Where the left hand and the right one hold it.
+    pub fn grips(&self, now: f32) -> Option<[Grip; 2]> {
+        let (tool, held) = self.in_hand(now)?;
+        let grip = |at: Vec3, thumb: Vec3, elbow: Vec3| Grip {
+            at: held.transform_point(at),
+            thumb: held.rotation * thumb,
+            elbow,
+        };
+        Some(match tool {
+            Tool::Pick => [
+                grip(Vec3::Y * 0.25, Vec3::Y, Vec3::new(-0.16, -0.62, -0.28)),
+                grip(Vec3::Y * 0.02, Vec3::Y, Vec3::new(0.44, -0.78, -0.26)),
+            ],
+            _ => [
+                grip(
+                    Vec3::new(-0.02, -0.055, -0.13),
+                    Vec3::NEG_Z,
+                    Vec3::new(-0.2, -0.56, -0.24),
+                ),
+                grip(
+                    Vec3::new(0.0, -0.1, 0.09),
+                    Vec3::Y,
+                    Vec3::new(0.36, -0.46, -0.04),
+                ),
+            ],
+        })
+    }
+
     pub fn hauled(&mut self, got: &[(Good, u64)]) {
         self.fresh.extend_from_slice(got);
     }
@@ -206,6 +251,25 @@ pub(super) fn start(
         },
         children![
             (
+                Up,
+                Pickable::IGNORE,
+                Node {
+                    display: Display::None,
+                    ..ui::panel(UiRect::axes(Val::Px(12.0), Val::Px(5.0)))
+                },
+                ui::veil(BRIGHT),
+                children![ui::label(
+                    if crate::touch::on() {
+                        t("Hold Jump: up and out", "Maintenir Sauter : remonter")
+                    } else {
+                        t("Hold Space  ·  up and out", "Maintenir Espace  ·  remonter")
+                    },
+                    13.0,
+                    600,
+                    BRIGHT,
+                )],
+            ),
+            (
                 Digging,
                 Pickable::IGNORE,
                 Node {
@@ -261,6 +325,9 @@ pub(super) struct Panel;
 pub(super) struct Digging;
 #[derive(Component)]
 struct Says;
+/// How one gets out of the hole one is in.
+#[derive(Component)]
+struct Up;
 #[derive(Component)]
 struct Got;
 #[derive(Component)]
@@ -439,6 +506,7 @@ pub(super) fn dust(
         Tool::Pick => 9,
         Tool::Laser => 2,
         Tool::Ship => 14,
+        Tool::Fallen => 6,
     };
     hands.0.extend_from_slice(&fresh);
     for (at, stroke, _) in fresh.into_iter().take(room / 9) {
@@ -588,16 +656,9 @@ fn hold(
         if !shown {
             continue;
         }
-        *place = match of.0 {
-            Tool::Pick => swung(kit.since),
-            _ => {
-                let shakes = if kit.at_it { 0.0025 } else { 0.0 };
-                let s = time.elapsed_secs() * 61.0;
-                Transform::from_translation(
-                    LASER_AT + Vec3::new(s.sin(), (s * 1.3).cos(), 0.0) * shakes,
-                )
-            }
-        };
+        if let Some((_, at)) = kit.in_hand(time.elapsed_secs()) {
+            *place = at;
+        }
     }
 }
 
@@ -606,16 +667,19 @@ pub fn name(tool: Tool) -> &'static str {
         Tool::Pick => t("Pick", "Pioche"),
         Tool::Laser => t("Hand laser", "Laser à main"),
         Tool::Ship => t("Ship's laser", "Laser du vaisseau"),
+        Tool::Fallen => "",
     }
 }
 
 /// What is in hand, what is before it, and what one got.
+#[allow(clippy::too_many_arguments)]
 fn say(
     time: Res<Time>,
     mouse: Res<Mouse>,
     kit: ResMut<Kit>,
     mut panels: Query<&mut Visibility, With<Panel>>,
-    mut parts: Query<&mut Node, With<Digging>>,
+    mut parts: Query<&mut Node, (With<Digging>, Without<Up>)>,
+    (players, mut ups): (Query<&Player>, Query<&mut Node, With<Up>>),
     mut says: Query<&mut Text, (With<Says>, Without<Got>)>,
     mut gots: Query<&mut Text, (With<Got>, Without<Says>)>,
 ) {
@@ -629,6 +693,13 @@ fn say(
     for mut part in &mut parts {
         if part.display != display {
             part.display = display;
+        }
+    }
+    let sunk = players.iter().any(|p| p.sunk) && kit.down;
+    let display = if sunk { Display::Flex } else { Display::None };
+    for mut up in &mut ups {
+        if up.display != display {
+            up.display = display;
         }
     }
     if !kit.can && kit.got.is_empty() && kit.fresh.is_empty() {

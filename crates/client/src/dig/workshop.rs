@@ -3,7 +3,7 @@
 //! thumbs and to tell the keys.
 
 use bevy::prelude::*;
-use mmo_protocol::gear::{self, Ask, Gear, MOST, PIECES, Piece};
+use mmo_protocol::gear::{self, Ask, Gear, Kind, MOST, PIECES, Piece};
 use mmo_protocol::market::{Good, Purse};
 use mmo_protocol::{ClientMessage, Mode, ServerMessage};
 
@@ -102,9 +102,10 @@ fn start(
                         Tip::new(
                             t("Scanner", "Sonde"),
                             t(
-                                "Hears through the rock: seams, geodes, and pockets of gas nearby.",
-                                "Écoute à travers la roche : les filons, les géodes, et les poches \
-                                 de gaz toutes proches.",
+                                "Lights up through the rock the veins, the geodes and the pockets of gas \
+                                 nearby, and says where the nearest lode is.",
+                                "Éclaire à travers la roche les filons, les géodes et les poches de \
+                                 gaz proches, et dit où est le gisement le plus proche.",
                             ),
                         )
                         .key("C"),
@@ -126,6 +127,10 @@ fn start(
                         .key("L"),
                     ));
                 });
+            panel.spawn((
+                super::scanner::Heard,
+                ui::floating("", 14.0, 600, BRIGHT),
+            ));
         });
     }
 }
@@ -198,43 +203,130 @@ fn name(piece: Piece) -> &'static str {
     }
 }
 
-/// What a piece does now, and what it would once bettered.
-fn effect(piece: Piece, gear: Gear) -> String {
-    let says = |gear: Gear| {
-        use mmo_protocol::dig::Tool;
-        match piece {
-            Piece::Pick => 1.0 / gear.pace(Tool::Pick),
-            Piece::Laser => 1.0 / gear.pace(Tool::Laser),
-            Piece::Suit => gear.deeper(),
-            Piece::Scanner => gear.hears(),
-        }
+/// What a piece is for, and what bettering it changes: now, then.
+fn effect(piece: Piece, gear: Gear) -> (&'static str, String) {
+    use mmo_protocol::dig::Tool;
+    let says = |gear: Gear| match piece {
+        Piece::Pick => 1.0 / gear.pace(Tool::Pick),
+        Piece::Laser => 1.0 / gear.pace(Tool::Laser),
+        Piece::Suit => gear.deeper(),
+        Piece::Scanner => gear.hears(),
     };
     let mut next = gear;
     next.better(piece);
     let (now, then) = (says(gear), says(next));
     let to = |unit: &str, digits: usize| {
+        let number = |v: f64| {
+            let text = format!("{v:.digits$}");
+            if french() {
+                text.replace('.', ",")
+            } else {
+                text
+            }
+        };
         if gear.of(piece) == MOST {
-            format!("{now:.digits$} {unit}")
+            format!("{} {unit}", number(now))
         } else {
-            format!("{now:.digits$} → {then:.digits$} {unit}")
+            format!("{} → {} {unit}", number(now), number(then))
         }
     };
     match piece {
-        Piece::Pick | Piece::Laser => to(t("strokes a second", "coups par seconde"), 1),
-        Piece::Suit => format!(
-            "{} {}",
-            t("Bears", "Tient"),
-            to(t("m deeper", "m plus bas"), 0)
+        Piece::Pick => (
+            t("Wide bites, up close", "Creuse large, de tout près"),
+            to(t("strokes a second", "coups par seconde"), 1),
         ),
-        Piece::Scanner => to(t("m around", "m à la ronde"), 0),
+        Piece::Laser => (
+            t("Thin and precise, from afar", "Creuse fin, et de loin"),
+            to(t("strokes a second", "coups par seconde"), 1),
+        ),
+        Piece::Suit => (
+            t("Goes deeper unharmed", "Descend plus bas sans s'abîmer"),
+            to(t("m deeper", "m de plus"), 0),
+        ),
+        Piece::Scanner => (
+            t(
+                "Lights up what the rock hides",
+                "Éclaire ce que cache la roche",
+            ),
+            to(t("m around", "m à la ronde"), 0),
+        ),
     }
 }
 
-fn asked(ask: &Ask, goods: &[(Good, u64)]) -> (String, bool) {
-    let names: Vec<&str> = ask.any.iter().map(|g| g.name(french())).collect();
+fn kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Metal => t("Metals", "Métaux"),
+        Kind::Crystal => t("Crystals", "Cristaux"),
+        Kind::Powder => t("Soft rocks", "Roches tendres"),
+        Kind::Rare => t("Rare minerals", "Minerais rares"),
+    }
+}
+
+/// The goods an ask may be paid with, and how many of each one has.
+fn choice(ask: &Ask, goods: &[(Good, u64)]) -> String {
+    let names: Vec<String> = (ask.any.iter())
+        .map(|good| {
+            let held = goods.iter().find(|(g, _)| g == good).map_or(0, |(_, n)| *n);
+            match held {
+                0 => good.name(french()).to_lowercase(),
+                n => format!("{} {n}", good.name(french()).to_lowercase()),
+            }
+        })
+        .collect();
+    names.join(", ")
+}
+
+/// How much of an ask one has: its name, a bar, the count, and what will do.
+fn asked(side: &mut ChildSpawnerCommands, ask: &Ask, goods: &[(Good, u64)], small: bool) {
     let held = ask.held(goods);
-    let words = format!("{} / {}  {}", held, ask.count, names.join(", "));
-    (words, held >= ask.count)
+    let enough = held >= ask.count;
+    let color = if enough { GO } else { WARM };
+    side.spawn(Node {
+        align_items: AlignItems::Center,
+        column_gap: Val::Px(8.0),
+        ..default()
+    })
+    .with_children(|line| {
+        line.spawn(Node {
+            width: Val::Px(104.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_child(ui::label(kind(ask.kind), 12.5, 600, BRIGHT));
+        line.spawn((
+            Node {
+                width: Val::Px(90.0),
+                height: Val::Px(7.0),
+                flex_shrink: 0.0,
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(ui::REST),
+        ))
+        .with_child((
+            Node {
+                width: Val::Percent((held as f32 / ask.count as f32).min(1.0) * 100.0),
+                height: Val::Percent(100.0),
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(color),
+        ));
+        line.spawn(Node {
+            width: Val::Px(66.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_child(ui::label(
+            format!("{held} / {}", ask.count),
+            12.5,
+            700,
+            color,
+        ));
+        if !small {
+            line.spawn(ui::label(choice(ask, goods), 11.5, 500, SOFT));
+        }
+    });
 }
 
 fn build(
@@ -287,7 +379,7 @@ fn build(
                 Interaction::default(),
                 ui::paper(WARM),
                 Node {
-                    width: Val::Px(600.0),
+                    width: Val::Px(700.0),
                     max_width: Val::Percent(96.0),
                     max_height: Val::Percent(97.0),
                     flex_direction: FlexDirection::Column,
@@ -300,8 +392,8 @@ fn build(
                     line.spawn(ui::label(t("Workshop", "Atelier"), 20.0, 700, BRIGHT));
                     let words = if *pays {
                         t(
-                            "Any of the minerals named will do",
-                            "Au choix parmi les minerais cités",
+                            "Trade the minerals you dug for better tools",
+                            "Échangez les minerais creusés contre de meilleurs outils",
                         )
                     } else {
                         t(
@@ -358,19 +450,31 @@ fn build(
                                             BackgroundColor(if lit { GO } else { ui::REST }),
                                         ));
                                     }
-                                    head.spawn(ui::label(effect(piece, *gear), 12.5, 500, ACCENT));
+                                    let of = t("level", "niveau");
+                                    let level = format!("{of} {} / {MOST}", gear.of(piece));
+                                    head.spawn(ui::label(level, 12.0, 500, SOFT));
                                 });
+                                let (does, change) = effect(piece, *gear);
+                                side.spawn(row(8.0)).with_children(|line| {
+                                    if !small {
+                                        line.spawn(ui::label(does, 12.5, 500, SOFT));
+                                    }
+                                    line.spawn(ui::label(change, 12.5, 700, ACCENT));
+                                });
+
                                 for ask in price.iter().flatten().filter(|a| a.count > 0) {
-                                    let (words, enough) = asked(ask, &purse.goods);
-                                    let color = if enough { GO } else { SOFT };
-                                    side.spawn(ui::label(words, 12.0, 500, color));
+                                    asked(side, ask, &purse.goods, small);
                                 }
                             });
                             let Some(price) = price else {
                                 line.spawn(ui::label(t("At its best", "Au mieux"), 12.5, 600, GO));
                                 return;
                             };
-                            let can = price.iter().all(|a| asked(a, &purse.goods).1);
+                            let short: u64 = (price.iter())
+                                .map(|a| a.count.saturating_sub(a.held(&purse.goods)))
+                                .sum();
+                            let can = short == 0;
+
                             let tip = Tip::new(
                                 t("Better it", "Améliorer"),
                                 if can {
@@ -385,7 +489,12 @@ fn build(
                                     )
                                 },
                             );
-                            let words = t("Better it", "Améliorer").to_string();
+                            let words = if can {
+                                t("Better it", "Améliorer").to_string()
+                            } else {
+                                format!("{} {short}", t("Missing", "Il manque"))
+                            };
+
                             line.spawn(button(Does::Better(piece), words, GO, can, tip));
                         });
                 }

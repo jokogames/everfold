@@ -769,6 +769,44 @@ impl Swing {
     }
 }
 
+/// What a hand is closed on: where, and which way its thumb points along it, from the eyes; and about
+/// where the elbow is.
+#[derive(Clone, Copy, Debug)]
+pub struct Grip {
+    pub at: Vec3,
+    pub thumb: Vec3,
+    pub elbow: Vec3,
+}
+
+impl Grip {
+    /// Where a joint of the arm that holds it is about the eyes, as [`Swing::place`] gives it.
+    pub fn place(&self, right: bool, upper: bool) -> Transform {
+        /// From the elbow to the palm.
+        const PALM: f32 = 0.3;
+        let side = if right { 1.0 } else { -1.0 };
+        // Down the forearm (-y), the thumb's side (-z): what is held lies across the palm.
+        let along = (self.at - self.elbow).normalize_or(Vec3::NEG_Z);
+        let y = -along;
+        let z = (-self.thumb)
+            .reject_from(y)
+            .normalize_or(y.any_orthonormal_vector());
+        let forearm = Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z));
+        let palm = self.at + forearm * Vec3::X * side * 0.03;
+        let elbow = palm - along * PALM;
+        let shoulder = Vec3::new(side * 0.27, elbow.y.min(-0.4) - 0.05, 0.12);
+        let arm = Quat::from_rotation_arc(Vec3::NEG_Y, (elbow - shoulder).normalize_or(along));
+        if upper {
+            Transform::from_translation(elbow - arm * (Vec3::Y * ELBOW)).with_rotation(arm)
+        } else {
+            Transform::from_xyz(0.0, ELBOW, 0.0).with_rotation(arm.inverse() * forearm)
+        }
+    }
+}
+
+/// On a body whose hands hold a tool before its chest: its arms do not swing.
+#[derive(Component)]
+pub struct Holds;
+
 /// Where a joint sits when the body stands still.
 #[derive(Component)]
 pub struct Rest(Vec3);
@@ -776,12 +814,16 @@ pub struct Rest(Vec3);
 /// Every body's limbs, swung by its gait: a stride's phase runs with the distance covered.
 pub fn animate(
     time: Res<Time>,
-    mut bodies: Query<(Entity, &Gait, &mut Stride)>,
+    mut bodies: Query<(Entity, &Gait, &mut Stride, Has<Holds>)>,
     mut limbs: Query<(&Part, &Limb, &Rest, &mut Transform)>,
 ) {
     let poses: std::collections::HashMap<Entity, Pose> = bodies
         .iter_mut()
-        .map(|(entity, gait, mut stride)| (entity, Pose::of(&time, *gait, &mut stride.0)))
+        .map(|(entity, gait, mut stride, holds)| {
+            let mut pose = Pose::of(&time, *gait, &mut stride.0);
+            pose.holds = holds;
+            (entity, pose)
+        })
         .collect();
     for (part, limb, rest, mut transform) in &mut limbs {
         if let Some(pose) = poses.get(&part.0) {
@@ -802,6 +844,8 @@ struct Pose {
     jumping: bool,
     /// Weightless: since when, for its slow sway.
     floating: Option<f32>,
+    /// A tool, in both hands.
+    holds: bool,
 }
 
 impl Pose {
@@ -827,6 +871,7 @@ impl Pose {
             run,
             jumping: gait == Gait::Jumping,
             floating: (gait == Gait::Floating).then(|| time.elapsed_secs()),
+            holds: false,
         }
     }
 
@@ -860,6 +905,7 @@ impl Pose {
             run,
             jumping,
             floating,
+            holds,
         } = *self;
         if let Some(t) = floating {
             return Self::afloat(t, limb, rest, transform);
@@ -870,6 +916,10 @@ impl Pose {
         let knee = |onward: f32| -(0.1 * wide + onward.max(0.0) * wide * (1.0 + 0.7 * run));
         let elbow = |swing: f32| 0.16 + 0.25 * wide + 1.1 * run + swing.max(0.0) * 0.4;
         let angle = match (limb, jumping) {
+            (Limb::LeftArm, _) if holds => 0.75 - lean,
+            (Limb::RightArm, _) if holds => 0.6 - lean,
+            (Limb::LeftForearm | Limb::RightForearm, _) if holds => 0.95,
+
             (Limb::LeftLeg, false) => swing + 0.12 * run,
             (Limb::RightLeg, false) => -swing + 0.12 * run,
             (Limb::LeftShin, false) => knee(onward),
@@ -889,6 +939,10 @@ impl Pose {
             (Limb::Head, _) => -lean * 0.3 + breath * 0.01,
         };
         let aside = match limb {
+            // (Both hands toward the middle.)
+            Limb::LeftArm if holds => 0.3,
+            Limb::RightArm if holds => -0.12,
+
             Limb::LeftArm => -0.09 - if jumping { 0.5 } else { 0.0 },
             Limb::RightArm => 0.09 + if jumping { 0.5 } else { 0.0 },
             _ => 0.0,
