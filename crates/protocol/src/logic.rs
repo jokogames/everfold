@@ -90,9 +90,11 @@ pub enum Kind {
     Reactor,
     /// Makes its hull hold longer.
     Armour,
+    /// Makes room in the ship's hold ([`crate::balance`]).
+    Crate,
 }
 
-pub const KINDS: [Kind; 30] = [
+pub const KINDS: [Kind; 31] = [
     Kind::And,
     Kind::Or,
     Kind::Not,
@@ -123,6 +125,7 @@ pub const KINDS: [Kind; 30] = [
     Kind::Shield,
     Kind::Reactor,
     Kind::Armour,
+    Kind::Crate,
 ];
 
 /// The paint of the first kind; the others follow. A paint is what voxel edits keep: kinds are
@@ -158,7 +161,7 @@ const fn run(paint: u8, kind: u8, kinds: u8, ways: u8) -> Run {
     }
 }
 
-const RUNS: [Run; 8] = [
+const RUNS: [Run; 9] = [
     run(FIRST, 0, 6, 1),
     run(62, 6, 2, 6),
     run(86, 8, 5, 1),
@@ -167,10 +170,11 @@ const RUNS: [Run; 8] = [
     run(182, 21, 1, 1),
     run(184, 22, 4, 6),
     run(232, 26, 4, 1),
+    run(240, 30, 1, 1),
 ];
 
 /// The last paint of all.
-pub const LAST: u8 = RUNS[7].end() - 1;
+pub const LAST: u8 = RUNS[8].end() - 1;
 
 fn run_of(paint: u8) -> Option<&'static Run> {
     RUNS.iter().find(|r| (r.paint..r.end()).contains(&paint))
@@ -352,7 +356,10 @@ impl Kind {
 
     /// Whether it only has to be there to count: nothing turns it on.
     pub fn is_fitting(self) -> bool {
-        matches!(self, Kind::Shield | Kind::Reactor | Kind::Armour)
+        matches!(
+            self,
+            Kind::Shield | Kind::Reactor | Kind::Armour | Kind::Crate
+        )
     }
 
     /// Whether light goes out of it while it is on: the lasers, the drill, the thrusters.
@@ -452,6 +459,8 @@ impl Kind {
             (Kind::Reactor, true) => "Réacteur",
             (Kind::Armour, false) => "Armour",
             (Kind::Armour, true) => "Blindage",
+            (Kind::Crate, false) => "Cargo hold",
+            (Kind::Crate, true) => "Soute",
         }
     }
 }
@@ -1024,7 +1033,9 @@ impl Circuit {
                     was ^ (coming && !self.settling)
                 }
                 // (Its ports speak for it.)
-                Some(Kind::World | Kind::Shield | Kind::Reactor | Kind::Armour) => false,
+                Some(
+                    Kind::World | Kind::Shield | Kind::Reactor | Kind::Armour | Kind::Crate,
+                ) => false,
                 None => lit > 0,
             };
             if now != was {

@@ -336,7 +336,7 @@ pub enum Icon {
     Gate(Kind),
 }
 
-const ICONS: [Icon; 50] = [
+const ICONS: [Icon; 51] = [
     Icon::Journal,
     Icon::Compass,
     Icon::Ship,
@@ -387,6 +387,7 @@ const ICONS: [Icon; 50] = [
     Icon::Gate(Kind::Shield),
     Icon::Gate(Kind::Reactor),
     Icon::Gate(Kind::Armour),
+    Icon::Gate(Kind::Crate),
 ];
 
 /// The icons, white on nothing, tinted where they are used.
@@ -612,6 +613,12 @@ fn gate(kind: Kind, p: Vec2) -> bool {
                 || line([-0.6, 0.0], [0.6, 0.0])
                 || line([0.0, 0.0], [0.0, 0.6])
                 || both([0.3, -0.6], [0.3, 0.0])
+        }
+        // A box, its lid and its tape.
+        Kind::Crate => {
+            path(&[[0.0, 0.5], [0.62, 0.5], [0.62, -0.6], [0.0, -0.6]])
+                || line([-0.6, 0.18], [0.6, 0.18])
+                || line([0.0, 0.5], [0.0, -0.1])
         }
         // A lens, and arrows to it or from it.
         Kind::Pull | Kind::Push => {

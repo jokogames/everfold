@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use mmo_protocol::balance;
 use mmo_protocol::drive;
 use mmo_protocol::laser::{self, V3};
 use mmo_protocol::logic::{Cell, Kind, RATE, way_of};
@@ -465,7 +466,7 @@ impl Galaxy {
         let place = ship.place;
         let aboard = place.frame == Frame::Station;
         let target = match kind {
-            Kind::Full => return ship.hold >= rules::HOLD as f32,
+            Kind::Full => return ship.hold >= ship.room(),
             Kind::Dock => return aboard && rules::in_hangar(place.position),
             _ if !self.adrift(id) => None,
             Kind::SeekRock if aboard => drive::to_rock(place.position),
@@ -563,9 +564,10 @@ impl Galaxy {
             rules::CRUISE_SPEED / (push.iter().filter(|p| **p != 0).count().max(1) as f32).sqrt();
         let was = turn_back(ship.place.rotation, was);
         let lasers = turn_back(ship.place.rotation, lasers);
+        let mass = balance::mass(ship.voxels.values().copied()) + ship.hold * balance::ORE_WEIGHT;
         let speed = [0, 1, 2].map(|i| {
             let wanted = push[i].signum() as f32 * top + lasers[i];
-            let gather = drive::acceleration(push[i].unsigned_abs() as usize, ship.voxels.len());
+            let gather = drive::acceleration(push[i].unsigned_abs() as usize, mass);
             // Faster already, or going the other way: it brakes.
             let slowing = was[i] * wanted <= 0.0 || was[i].abs() > wanted.abs();
             let rate = if push[i] == 0 || slowing {
@@ -716,11 +718,12 @@ impl Galaxy {
         let Some((place, hold)) = self.ships.get(&id).map(|s| (s.place, s.hold)) else {
             return told;
         };
+        let room = self.ships.get(&id).map_or(0.0, ShipRecord::room);
         if place.frame != Frame::Station {
             return told;
         }
         // (One laser's rate, however many there are: as for a pilot.)
-        let mining = hold < rules::HOLD as f32
+        let mining = hold < room
             && rules::within_mining_range(place.position)
             && drills.into_iter().any(|at| {
                 self.ahead(Some(id), at, drive::DRILL)
@@ -735,7 +738,7 @@ impl Galaxy {
             mining: false,
         };
         if mining {
-            ship.hold = (hold + rules::MINING_RATE * dt).min(rules::HOLD as f32);
+            ship.hold = (hold + rules::MINING_RATE * dt).min(room);
             self.dirty = true;
             if ship.hold as u32 != hold as u32 {
                 told.push(has(ship.hold as u32));

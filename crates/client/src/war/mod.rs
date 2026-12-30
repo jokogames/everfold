@@ -853,7 +853,10 @@ fn stand(
     }
     let known = war.know(&ship, body);
     let of = known.of;
-    known.now.rest(&of, 0.0, dt);
+    let boosting = helm.velocity.length() > rules::CRUISE_SPEED * rules::BOOSTING_ABOVE;
+    known.now.rest(&of, 0.0, boosting, dt);
+    // (Empty, the reserve gathers a little before the boost comes back.)
+    helm.dry = known.now.energy < if helm.dry { of.energy * 0.2 } else { 1.0 };
     let armed = of.is_armed();
     if ship.warp.is_some() || matches!(ship.frame, Frame::Ground { .. }) || helm.launching() > 0 {
         helm.armed = false;

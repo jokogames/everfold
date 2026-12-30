@@ -12,7 +12,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::logic::{Cell, Kind, way_of};
+use crate::balance::{self, worth};
+pub use crate::balance::{MEND, MEND_WAIT, MISSILE_SPEED, MOST_TORN, SHIELD_BACK, SHIELD_WAIT};
+use crate::logic::{Cell, Kind, WAYS, way_of};
 use crate::nav::{Frame, Nav};
 use crate::powers;
 use crate::shipyard::Design;
@@ -60,44 +62,7 @@ impl Arm {
     }
 
     pub fn shot(self) -> Shot {
-        match self {
-            Arm::Cannon => Shot {
-                damage: 14.0,
-                on_shield: 0.9,
-                on_hull: 1.1,
-                reach: 1_300.0,
-                speed: Some(1_000.0),
-                pause: 0.25,
-                energy: 3.0,
-            },
-            Arm::Lance => Shot {
-                damage: 9.0,
-                on_shield: 1.6,
-                on_hull: 0.6,
-                reach: 700.0,
-                speed: None,
-                pause: 0.2,
-                energy: 4.5,
-            },
-            Arm::Missile => Shot {
-                damage: 110.0,
-                on_shield: 0.6,
-                on_hull: 1.3,
-                reach: 3_500.0,
-                speed: Some(MISSILE_SPEED),
-                pause: 4.0,
-                energy: 12.0,
-            },
-            Arm::Turret => Shot {
-                damage: 6.0,
-                on_shield: 1.0,
-                on_hull: 1.0,
-                reach: 900.0,
-                speed: Some(1_000.0),
-                pause: 0.4,
-                energy: 1.5,
-            },
-        }
+        balance::shot(self)
     }
 
     pub fn name(self, french: bool) -> &'static str {
@@ -113,9 +78,7 @@ impl Arm {
     }
 }
 
-/// How fast a missile goes, metres a second (a ship that boosts leaves it behind), how quickly it
-/// turns, radians a second, and how near it bursts.
-pub const MISSILE_SPEED: f32 = 330.0;
+/// How quickly a missile turns, radians a second, and how near it bursts.
 pub const MISSILE_TURN: f32 = 1.6;
 pub const MISSILE_BURST: f32 = 9.0;
 /// A foe within this of the way a ship's nose looks (the cosine) may have a missile sent after it.
@@ -123,30 +86,6 @@ pub const LOCK: f32 = 0.97;
 /// How near a missile turrets shoot at it, metres, and how often one brings it down (each shot).
 pub const FLAK_REACH: f32 = 450.0;
 pub const FLAK_LUCK: f32 = 0.12;
-
-/// How many blocks of a kind count at most, for a ship to stay a ship.
-const MOST: [u32; 4] = [12, 8, 6, 10];
-const MOST_FITTINGS: u32 = 24;
-
-/// What any hull has without a block for it.
-const SHIELD: f32 = 100.0;
-const SHIELD_EACH: f32 = 60.0;
-const ENERGY: f32 = 100.0;
-const ENERGY_EACH: f32 = 45.0;
-const CHARGE: f32 = 16.0;
-const CHARGE_EACH: f32 = 7.0;
-const HULL: f32 = 90.0;
-const HULL_EACH: f32 = 25.0;
-
-/// Seconds without a hit before a shield comes back, and how much of it does each second.
-pub const SHIELD_WAIT: f32 = 6.0;
-pub const SHIELD_BACK: f32 = 0.09;
-/// Seconds without a hit before what is torn begins to be mended by itself, and the share of the
-/// hull mended each second then.
-pub const MEND_WAIT: f32 = 20.0;
-pub const MEND: f32 = 0.05;
-/// The most of its voxels a ship may lose before it is a wreck, whatever its hull.
-pub const MOST_TORN: f32 = 0.45;
 
 /// Seconds between a ship's end and its pilot having it again, and how far off it is then.
 pub const BACK: f64 = 6.0;
@@ -179,7 +118,7 @@ impl Loadout {
     /// From a ship's blocks. (Its hull holds a little longer the larger it is.)
     pub fn of(voxels: impl IntoIterator<Item = (Cell, u8)>) -> Loadout {
         let mut arms = [0; 4];
-        let [mut shields, mut reactors, mut armour] = [0u32; 3];
+        let [mut shields, mut reactors, mut armour, mut engines] = [0u32; 4];
         let mut size = 0u32;
         for (_, paint) in voxels {
             size += 1;
@@ -190,6 +129,7 @@ impl Loadout {
                 Kind::Shield => shields += 1,
                 Kind::Reactor => reactors += 1,
                 Kind::Armour => armour += 1,
+                Kind::Thruster => engines += 1,
                 _ => {}
             }
             if let Some(arm) = Arm::of(kind)
@@ -198,28 +138,32 @@ impl Loadout {
                 arms[arm.index()] += 1;
             }
         }
-        Loadout::with(arms, [shields, reactors, armour], size)
+        Loadout::with(arms, [shields, reactors, armour], engines, size)
     }
 
-    fn with(arms: [u32; 4], fittings: [u32; 3], size: u32) -> Loadout {
-        let [shields, reactors, armour] = fittings.map(|n| n.min(MOST_FITTINGS) as f32);
+    fn with(arms: [u32; 4], fittings: [u32; 3], engines: u32, size: u32) -> Loadout {
+        let [shields, reactors, armour] = fittings.map(worth);
+        let charge = balance::CHARGE + balance::CHARGE_EACH * reactors;
         let mut counted = arms;
-        for (n, most) in counted.iter_mut().zip(MOST) {
+        for (n, most) in counted.iter_mut().zip(balance::MOST) {
             *n = (*n).min(most);
         }
         Loadout {
             arms: counted,
-            shield: SHIELD + SHIELD_EACH * shields,
-            energy: ENERGY + ENERGY_EACH * reactors,
-            charge: CHARGE + CHARGE_EACH * reactors,
-            hull: HULL + HULL_EACH * armour + 2.0 * (size.min(6_000) as f32).sqrt(),
+            shield: balance::SHIELD + balance::SHIELD_EACH * shields,
+            energy: balance::ENERGY + balance::ENERGY_EACH * reactors,
+            charge: (charge - balance::UPKEEP * engines as f32).max(balance::LEAST_CHARGE),
+            hull: balance::HULL
+                + balance::HULL_EACH * armour
+                + 2.0 * (size.min(6_000) as f32).sqrt(),
         }
     }
 
     /// What a ship that is given comes with, by its model: there is no block for it on its hull.
     pub fn given(design: Option<Design>, size: usize) -> Loadout {
         let (arms, fittings) = gifts(design);
-        Loadout::with(arms, fittings, size as u32)
+        let engines = engines(design, size).pushing.iter().sum();
+        Loadout::with(arms, fittings, engines, size as u32)
     }
 
     pub fn has(&self, arm: Arm) -> u32 {
@@ -242,10 +186,7 @@ impl Loadout {
 
     /// How long it can go on shooting everything, seconds; none when it never runs out.
     pub fn lasts(&self) -> Option<f32> {
-        let spent: f32 = ARMS
-            .iter()
-            .map(|arm| self.has(*arm) as f32 * arm.shot().energy / arm.shot().pause)
-            .sum();
+        let spent = balance::thirst(self);
         (spent > self.charge).then(|| self.energy / (spent - self.charge))
     }
 }
@@ -269,8 +210,59 @@ fn gifts(design: Option<Design>) -> ([u32; 4], [u32; 3]) {
     }
 }
 
-/// A ship given, made of blocks one can change: its hull, and in blocks what it fights with. The
-/// guns go by twos before its foremost voxels, the turrets on its back, the rest deep in its hull.
+/// The engines of a model given.
+struct Engines {
+    /// How many thrusters push toward each of [`WAYS`].
+    pushing: [u32; 6],
+    gyros: u32,
+}
+
+/// Enough for a ship of its size to be flown as its model promises.
+fn engines(design: Option<Design>, size: usize) -> Engines {
+    // How hard it is to go ahead, metres a second squared, and how many gyroscopes help it.
+    let (wanted, gyros) = match design.map_or(0, |d| d.model) {
+        1 | 10 => (62.0, 6),
+        4 | 5 | 11 | 13 => (24.0, 3),
+        _ => (45.0, 4),
+    };
+    let push = wanted * size as f32 * 1.15 - balance::CORE_AHEAD;
+    let ahead = (push / balance::THRUST).ceil().max(1.0) as u32;
+    let aside = ahead.div_ceil(4);
+    Engines {
+        pushing: [aside, aside, aside, aside, ahead, ahead.div_ceil(2)],
+        gyros: gyros + size as u32 / 1_000,
+    }
+}
+
+/// Thrusters set on a hull, on its outermost voxels that way, the nearest to its middle first.
+fn mount(hull: &mut std::collections::BTreeMap<Cell, u8>, flame: Cell, count: u32) {
+    use std::collections::BTreeMap;
+    let axis = flame.iter().position(|c| *c != 0).unwrap_or(2);
+    let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+    let lowest = hull.keys().map(|at| at[1]).min().unwrap_or(0);
+    let mut outer: BTreeMap<(i32, i32), Cell> = BTreeMap::new();
+    for at in hull.keys().copied() {
+        let most = outer.entry((at[a], at[b])).or_insert(at);
+        if (at[axis] - most[axis]) * flame[axis] > 0 {
+            *most = at;
+        }
+    }
+    let mut places: Vec<Cell> = outer
+        .into_values()
+        .filter(|at| Kind::of(hull[at]).is_none())
+        // (Never under its feet: it stands on them.)
+        .filter(|at| flame != [0, -1, 0] || at[1] > lowest + 1)
+        .collect();
+    places.sort_by_key(|at| (at[a].abs() + at[b].abs(), *at));
+    for at in places.into_iter().take(count as usize) {
+        let there = [0, 1, 2].map(|i| at[i] + flame[i]);
+        hull.insert(there, Kind::Thruster.facing(flame));
+    }
+}
+
+/// A ship given, made of blocks one can change: its hull, and in blocks what it fights with and
+/// what it flies with. The guns go by twos before its foremost voxels, the turrets on its back, the
+/// thrusters all round, the rest deep in its hull.
 pub fn fitted(design: Option<Design>) -> Vec<(Cell, u8)> {
     use std::cmp::Reverse;
     use std::collections::BTreeMap;
@@ -285,8 +277,11 @@ pub fn fitted(design: Option<Design>) -> Vec<(Cell, u8)> {
         let far: i32 = at.iter().map(|c| c.abs()).sum();
         (Reverse(round.count()), far, *at)
     });
-    let kinds = [Kind::Shield, Kind::Reactor, Kind::Armour];
-    let wanted = (kinds.into_iter().zip(fittings))
+    let engines = engines(design, hull.len());
+    let kinds = [Kind::Shield, Kind::Reactor, Kind::Armour, Kind::Gyro];
+    let [shields, reactors, armour] = fittings;
+    let wanted = (kinds.into_iter())
+        .zip([shields, reactors, armour, engines.gyros])
         .flat_map(|(kind, n)| std::iter::repeat_n(kind, n as usize));
     for (at, kind) in within.into_iter().zip(wanted) {
         hull.insert(at, kind.paint());
@@ -336,6 +331,9 @@ pub fn fitted(design: Option<Design>) -> Vec<(Cell, u8)> {
             hull.insert([x, y + 1, z], Kind::Turret.facing(AHEAD));
         }
     }
+    for (way, count) in WAYS.into_iter().zip(engines.pushing) {
+        mount(&mut hull, way.map(|c| -c), count);
+    }
     hull.into_iter().collect()
 }
 
@@ -356,11 +354,18 @@ impl Vitals {
         }
     }
 
-    /// A while goes by, the last hit `since` seconds ago.
-    pub fn rest(&mut self, of: &Loadout, since: f32, dt: f32) {
-        self.energy = (self.energy + of.charge * dt).min(of.energy);
+    /// A while goes by, the last hit `since` seconds ago, the ship boosting or not: all draw on the
+    /// same energy.
+    pub fn rest(&mut self, of: &Loadout, since: f32, boosting: bool, dt: f32) {
+        let draw = if boosting { balance::BOOST_DRAW } else { 0.0 };
+        self.energy = (self.energy + (of.charge - draw) * dt).clamp(0.0, of.energy);
         if since >= SHIELD_WAIT {
-            self.shield = (self.shield + of.shield * SHIELD_BACK * dt).min(of.shield);
+            let back = (of.shield * SHIELD_BACK * dt)
+                .min(of.shield - self.shield)
+                .min(self.energy / balance::SHIELD_DRAW)
+                .max(0.0);
+            self.shield += back;
+            self.energy -= back * balance::SHIELD_DRAW;
         }
         if since >= MEND_WAIT {
             self.hull = (self.hull + of.hull * MEND * dt).min(of.hull);
@@ -573,12 +578,12 @@ mod tests {
         assert!(hurt(Arm::Missile, 0.0).1 > Arm::Missile.shot().damage);
         // It comes back after a while, not before.
         let low = now.shield;
-        now.rest(&of, 1.0, 1.0);
+        now.rest(&of, 1.0, false, 1.0);
         assert_eq!(now.shield, low);
-        now.rest(&of, SHIELD_WAIT, 60.0);
+        now.rest(&of, SHIELD_WAIT, false, 60.0);
         assert_eq!(now.shield, of.shield);
         assert!(now.hull < of.hull);
-        now.rest(&of, MEND_WAIT, 60.0);
+        now.rest(&of, MEND_WAIT, false, 60.0);
         assert_eq!(now, Vitals::full(&of));
     }
 

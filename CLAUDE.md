@@ -601,4 +601,14 @@ ships: X both sides at once, G volumes, N on one's own ship a copy in blocks (`a
 `galaxy/shipwright.rs`), T a sentry (`drone::sentry`), afloat too, beside one's own ship; `workshop.rs`
 says what a ship is worth in a fight. A ship's weapons always look ahead.
 
+Then (2026-12-30): the build makes the ship, no class is imposed (the user's choice).
+`mmo_protocol::balance` holds every number that balances ships and what follows from them: what blocks
+and the cargo weigh, thrusters that push one way each, turning by how the weight is spread, one energy for
+weapons, shield and boost, what modules cost in minerals (`goods`), and its tests are the typical cases
+(fighter, freighter empty and full, three fighters against a cruiser). Change them there and nowhere
+else. The pilot's game flies by `balance::Build` (`Helm::thrust`; Y turns the flight assistance off and
+the ship keeps its speed), the autopilot counts on the same brakes (`travel::Handles`), and so do the
+ships of the war. Any ship keeps a least push and turn (`FLOOR`, `FLOOR_TURN`). A ship given has the
+engines of its model (`arms::fitted`). The server checks speeds and energy, not how hard a ship is pushed.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

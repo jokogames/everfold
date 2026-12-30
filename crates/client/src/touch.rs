@@ -526,6 +526,8 @@ enum Does {
     Weapons,
     Shoot,
     Missile,
+    /// The flight assistance, on or off.
+    Drift,
     /// Building: both sides of a ship at once, whole volumes, a new ship or a copy. Afloat: build.
     Mirror,
     Volume,
@@ -546,6 +548,7 @@ impl Does {
             }
             Does::Place | Does::Missile => return Press::Mouse(MouseButton::Right),
             Does::Weapons => crate::war::KEY,
+            Does::Drift => crate::ship::ASSIST,
             Does::Mirror => crate::compas::MIRROR,
             Does::Volume => crate::compas::VOLUME,
             Does::Ship => KeyCode::KeyN,
@@ -594,6 +597,7 @@ impl Does {
             Does::Weapons => t("Arms", "Armes"),
             Does::Shoot => t("Fire", "Tirer"),
             Does::Missile => "Missile",
+            Does::Drift => t("Drift", "Dérive"),
             Does::Mirror => t("Mirror", "Miroir"),
             Does::Volume => "Volume",
             Does::Ship => t("Ship", "Coque"),
@@ -613,6 +617,7 @@ impl Does {
             Does::Laser | Does::Return | Does::Shoot => (68.0, 60.0, 144.0),
             Does::Missile => (56.0, 132.0, 190.0),
             Does::Weapons => (52.0, 206.0, 172.0),
+            Does::Drift => (50.0, 268.0, 140.0),
             Does::Mirror => (50.0, 270.0, 134.0),
             Does::Volume => (50.0, 122.0, 250.0),
             Does::Ship => (50.0, 196.0, 226.0),
@@ -647,7 +652,8 @@ impl Does {
     }
 }
 
-const ALL: [Does; 32] = [
+const ALL: [Does; 33] = [
+    Does::Drift,
     Does::Sentry,
     Does::Mirror,
     Does::Volume,
@@ -752,6 +758,7 @@ fn offered(does: Does, now: Now) -> bool {
         Does::Laser => free && now.mines && !now.armed,
         Does::Weapons => free && (now.arms || now.armed),
         Does::Shoot | Does::Missile => free && now.armed,
+        Does::Drift => free && !now.steered,
         Does::Stop => !now.building && (now.warping || now.steered),
         Does::Pilot => !now.building && !now.warping && !now.steered,
         Does::Leave => now.flying && !now.warping,

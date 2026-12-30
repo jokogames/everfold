@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 use mmo_protocol::logic::{Circuit, Kind};
 use mmo_protocol::modes::{self, Mode};
 use mmo_protocol::nav::{self, Frame};
-use mmo_protocol::{ShipPlace, arms, rules};
+use mmo_protocol::{ShipPlace, arms, balance, rules};
 
+use super::gear::spent;
 use super::{Galaxy, MAX_SHIPS, MAX_SHIPS_EACH, ShipRecord};
 use crate::galaxy::distance;
 
@@ -98,16 +99,17 @@ impl Galaxy {
         }
         // What it costs.
         let free = self.mode(name) != Mode::Survival;
-        let (photons, ore) = match (free, from.starter) {
-            (true, _) => (0, 0),
-            (_, true) => (modes::HULL_PRICE, 0),
-            _ => (0, voxels.values().map(|v| modes::cost(*v)).sum()),
+        let (photons, (ore, asks)) = match (free, from.starter) {
+            (true, _) => (0, (0, Vec::new())),
+            (_, true) => (modes::HULL_PRICE, (0, Vec::new())),
+            _ => (0, balance::price(voxels.values().copied())),
         };
         let has = self.players.get(name).map_or(0, |r| r.photons);
-        if has < photons || !self.may_pay(name, ore) {
+        let goods = (self.players.get(name)).and_then(|r| spent(&r.goods, &asks));
+        let Some(goods) = goods.filter(|_| has >= photons && self.may_pay(name, ore)) else {
             self.tell_purse(name);
             return None;
-        }
+        };
         let circuit = if from.starter {
             Circuit::new(voxels.iter().map(|(at, v)| (*at, *v)), [], [])
         } else {
@@ -138,6 +140,7 @@ impl Galaxy {
         }
         if let Some(record) = self.players.get_mut(name) {
             record.photons -= photons;
+            record.goods = goods;
         }
         self.pay(name, ore);
         self.tell_purse(name);

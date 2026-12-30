@@ -1412,7 +1412,7 @@ fn own_hold(ships: &Query<&Ship>, name: &str) -> f32 {
     ships
         .iter()
         .find(|s| s.starter && s.owner == name)
-        .map_or(0.0, |s| s.hold as f32 / rules::HOLD as f32)
+        .map_or(0.0, |s| s.hold as f32 / s.room as f32)
 }
 
 /// What is followed: what to do next for it, how far, and the hold filling.
@@ -1529,7 +1529,7 @@ fn flight_target(ship: &Ship) -> Option<(Vec3, &'static str)> {
     if ship.frame != Frame::Station || ship.warp.is_some() {
         return None;
     }
-    Some(if ship.hold >= rules::HOLD {
+    Some(if ship.hold >= ship.room {
         (
             Vec3::new(
                 0.0,
@@ -1784,6 +1784,7 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 t("Autopilot: go, stop", "Pilote auto : partir, couper"),
             ),
             (vec!["X"], t("Stop", "Arrêt")),
+            (vec!["Y"], t("Flight assistance", "Assistance de vol")),
             (
                 vec!["Alt"],
                 t("Hold: free the mouse", "Maintenir : libérer la souris"),

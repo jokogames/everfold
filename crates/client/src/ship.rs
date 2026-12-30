@@ -37,6 +37,7 @@ use crate::lang::t;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::math::DVec3;
 use bevy::prelude::*;
+use mmo_protocol::balance::{self, Build};
 use mmo_protocol::market::Good;
 use mmo_protocol::nav::{self, Anchor, Frame, Site, Warp};
 use mmo_protocol::rules::{self, ASTEROID_CENTER, ASTEROID_RADIUS, ASTEROID_RELIEF};
@@ -76,11 +77,14 @@ const ROLL: f32 = 1.4;
 pub const MOUSE: f32 = 0.0025;
 /// How often the pilot says where the ship is.
 const REPORT_EVERY: f32 = 0.1;
-/// How a ship's push follows what is asked of it (see `Helm::gather`), its turning the mouse, and
-/// its nose the way of a trip: shares a second.
+/// How a ship's push follows what is asked of it (see `Helm::gather`), and its nose the way of a
+/// trip: shares a second.
 const PUSH_GAIN: f32 = 1.4;
 const PUSH_LAG: f32 = 4.5;
-const SPIN_LAG: f32 = 4.5;
+/// The most a ship owes of the turn the hand asked for, radians.
+const MOST_OWED: f32 = 0.9;
+/// The flight assistance, on or off.
+pub const ASSIST: KeyCode = KeyCode::KeyY;
 const NOSE_LAG: f32 = 2.2;
 /// How quickly a ship flown by someone else catches up with where they said it was.
 const GLIDE: f32 = 10.0;
@@ -157,8 +161,9 @@ pub struct Ship {
     pub base: Option<Frame>,
     /// How high it stands over the ground of that frame: far under it when begun in a hole.
     pub foot: f32,
-    /// Ore in its hold.
+    /// Ore in its hold, and how much it takes.
     pub hold: u32,
+    pub room: u32,
     /// Until when (game clock) its laser is drawn on the asteroid.
     pub laser_until: f64,
     /// The frame its place is in.
@@ -318,6 +323,15 @@ pub struct Helm {
     pub easing: bool,
     /// Its weapons are out: the buttons shoot, and mine no more (`war.rs`).
     pub armed: bool,
+    /// What it is built like ([`balance`]), and of what shape of which ship that was worked out.
+    pub build: Build,
+    built: Option<(Entity, u32)>,
+    /// How far the pilot's hand asked it to turn, and it has not yet: pitch and yaw, radians.
+    owed: Vec2,
+    /// No assistance: it keeps its speed when nothing pushes it (Y).
+    pub free: bool,
+    /// Its reserve of energy is empty: no boost (`war/mod.rs`).
+    pub dry: bool,
     /// How much a blow shakes the view now, 0 to 1.
     pub shake: f32,
     /// Destroyed: when (game clock) its pilot has it again.
@@ -327,6 +341,20 @@ pub struct Helm {
 }
 
 impl Helm {
+    /// What the ship flown is built like, worked out again when its shape changed.
+    fn weigh(&mut self, entity: Entity, ship: &Ship, body: &VoxelBody) {
+        // (One given has no engines on its hull: its model says.)
+        let shape = match ship.design.filter(|_| ship.starter) {
+            Some(d) => d.seed.rotate_left(8) ^ u32::from(d.model),
+            None => body.shape(),
+        };
+        if self.built == Some((entity, shape)) {
+            return;
+        }
+        self.built = Some((entity, shape));
+        self.build = build_of(ship, body);
+    }
+
     /// The controls of a ship asked for (as E does).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn ask(&mut self, connection: &Connection, ship: u64) {
@@ -339,6 +367,27 @@ impl Helm {
     fn gather(&mut self, wanted: Vec3, rate: f32, dt: f32) {
         let push = ((wanted - self.velocity) * PUSH_GAIN).clamp_length_max(rate);
         self.push = self.push.lerp(push, 1.0 - (-PUSH_LAG * dt).exp());
+        let top = wanted.length().max(self.velocity.length());
+        self.velocity = (self.velocity + self.push * dt).clamp_length_max(top);
+    }
+
+    /// The same by its thrusters, each way as hard as its build allows: harder to brake, or while
+    /// it boosts straight ahead. Eased, it brakes no harder than that.
+    fn thrust(&mut self, wanted: Vec3, turned: Quat, load: f32, boost: f32, eased: f32, dt: f32) {
+        let back = turned.inverse();
+        let speed = back * self.velocity;
+        let gap = (back * wanted - speed) * PUSH_GAIN;
+        let mut push = Vec3::ZERO;
+        for i in 0..3 {
+            let way = 2 * i + usize::from(gap[i] > 0.0);
+            let rate = if speed[i] * gap[i] < 0.0 {
+                self.build.brakes(way, load).min(eased)
+            } else {
+                self.build.gathers(way, load) * if way == 4 { boost } else { 1.0 }
+            };
+            push[i] = gap[i].clamp(-rate, rate);
+        }
+        self.push = (self.push).lerp(turned * push, 1.0 - (-PUSH_LAG * dt).exp());
         let top = wanted.length().max(self.velocity.length());
         self.velocity = (self.velocity + self.push * dt).clamp_length_max(top);
     }
@@ -361,6 +410,15 @@ impl Helm {
     pub fn stop_berthing(&mut self) {
         self.berth.clear();
         self.easing = true;
+    }
+}
+
+/// What a ship is built like.
+pub fn build_of(ship: &Ship, body: &VoxelBody) -> Build {
+    if ship.starter {
+        Build::of(mmo_protocol::arms::fitted(ship.design))
+    } else {
+        Build::of(body.grid.voxels().map(|(at, v)| (at.to_array(), v)))
     }
 }
 
@@ -548,6 +606,7 @@ fn spawn_ship(
             base: ship.base.then_some(ship.place.frame),
             foot: ship.place.position[1],
             hold: ship.hold,
+            room: rules::HOLD,
             laser_until: 0.0,
             frame: ship.place.frame,
             warp: None,
@@ -895,6 +954,8 @@ fn measure(
         let cells: Vec<IVec3> = grid.voxels().map(|(p, _)| p).collect();
         let stride = cells.len().div_ceil(PROBES).max(1);
         ship.count = cells.len();
+        let crates = mmo_protocol::logic::Kind::Crate.paint();
+        ship.room = balance::room(grid.voxels().filter(|(_, v)| *v == crates).count());
         ship.extent = cells
             .iter()
             .map(|c| grid.center(*c).length() + grid.scale)
@@ -1271,7 +1332,7 @@ pub fn fly(
     mut helm: ResMut<Helm>,
     mut autopilot: ResMut<Autopilot>,
     mut passage: ResMut<Passage>,
-    mut ships: Query<(&Ship, &mut Transform, Option<&ChildOf>), With<Helmed>>,
+    mut ships: Query<(&Ship, &mut Transform, Option<&ChildOf>, &VoxelBody), With<Helmed>>,
     others: Query<OtherShip, Without<Helmed>>,
     (insides, solids, stations, fired, graphics): (
         Query<&VoxelBody, With<Insides>>,
@@ -1300,10 +1361,16 @@ pub fn fly(
         return;
     };
     // (Marked as the ship flown a frame after the controls are taken.)
-    let (Ok((ship, mut at, parent)), Ok(insides)) = (ships.get_mut(entity), insides.single())
+    let (Ok((ship, mut at, parent, body)), Ok(insides)) = (ships.get_mut(entity), insides.single())
     else {
         return;
     };
+    helm.weigh(entity, ship, body);
+    let load = ship.hold as f32;
+    autopilot.handles = Some(crate::travel::Handles {
+        brakes: helm.build.stops(load),
+        turns: helm.build.turns(load)[1],
+    });
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs_f64();
     let universe = session.universe_time(&time);
@@ -1480,6 +1547,24 @@ pub fn fly(
     let pulled = frame != Frame::Station
         && matches!(frame, Frame::Beacon(id) if cosmos.nav.beacon(id).is_some_and(|b| matches!(b.anchor, Anchor::Portal(_))))
         && at.translation.length() < nav::PORTAL_ZONE;
+    let turns = Vec3::from_array(helm.build.turns(load));
+    // How eagerly it follows the hand: a heavy ship comes into its turn, and out of it, slowly.
+    let agile = (turns.x.min(turns.y) * 2.0).clamp(1.2, 4.5);
+    if keys.just_pressed(ASSIST) && !autopilot.engaged() {
+        helm.free = !helm.free;
+        let said = if helm.free {
+            t(
+                "Flight assistance off: the ship keeps its speed",
+                "Assistance de vol coupée : le vaisseau garde son élan",
+            )
+        } else {
+            t(
+                "Flight assistance on: the ship brakes by itself",
+                "Assistance de vol active : le vaisseau freine seul",
+            )
+        };
+        helm.said = Some((said.into(), now + 3.0));
+    }
     let (mut wish, mut turn, mut full) = match input.0 {
         Some(sticks) => sticks,
         None => {
@@ -1506,11 +1591,13 @@ pub fn fly(
                 &[KeyCode::KeyC, KeyCode::ControlLeft, KeyCode::ControlRight],
             );
             let mut turn = Vec3::ZERO;
+            // (Turned as fast as the ship can, until it is where the hand asked.)
             if held && dt > 0.0 {
                 let moved = motion.delta * graphics.mouse() * MOUSE;
-                turn.x = -moved.y / dt;
-                turn.y = -moved.x / dt;
+                helm.owed = (helm.owed - Vec2::new(moved.y, moved.x)).clamp_length_max(MOST_OWED);
             }
+            turn.x = helm.owed.x * agile;
+            turn.y = helm.owed.y * agile;
             // A and E on AZERTY (Q and E on QWERTY).
             turn.z = axis(&[KeyCode::KeyQ], &[KeyCode::KeyE]) * ROLL;
             let full = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
@@ -1593,6 +1680,7 @@ pub fn fly(
         ) {
             wish = w;
             turn = Vec3::ZERO;
+            helm.owed = Vec2::ZERO;
             rotation = r;
             full = f;
         }
@@ -1607,8 +1695,12 @@ pub fn fly(
         passage.begin(now);
     }
     // It comes into a turn, and out of it.
-    let spin = helm.spin.lerp(turn, 1.0 - (-SPIN_LAG * dt).exp());
+    let turn = turn.clamp(-turns, turns);
+    let spin = helm.spin.lerp(turn, 1.0 - (-3.5 * agile * dt).exp());
     helm.spin = spin;
+    if helm.owed != Vec2::ZERO {
+        helm.owed -= spin.xy() * dt;
+    }
     let rotation = (rotation
         * Quat::from_rotation_y(spin.y * dt)
         * Quat::from_rotation_x(spin.x * dt)
@@ -1616,32 +1708,46 @@ pub fn fly(
     .normalize();
 
     // Cruising, or boosting while the boost lasts; in a portal's pull, faster still.
-    let boosting = full && helm.boost.left > 0.0 && !pulled;
-    let (top, gather) = if pulled && full {
-        (nav::PORTAL_SPEED, PULLED_ACCELERATION)
+    let boosting = full && helm.boost.left > 0.0 && !pulled && !helm.dry;
+    let top = if pulled && full {
+        nav::PORTAL_SPEED
     } else if boosting {
-        (FULL, rules::BOOST_ACCELERATION)
+        FULL
     } else {
-        (CRUISE, rules::CRUISE_ACCELERATION)
+        CRUISE
     };
     // (Low over an asteroid, no faster than its ground allows.)
     let top = slow.map_or(top, |slow| top.min(slow));
     let wanted = rotation * wish.clamp(Vec3::splat(-1.0), Vec3::ONE) * top;
     // Stopped by X, it slows down gently, until its pilot flies it again.
     helm.easing = (helm.easing || stop) && wish == Vec3::ZERO && helm.velocity.length() > 0.5;
-    let braking = if helm.easing {
-        EASING.max(helm.velocity.length() * 0.3)
-    } else if pulled {
-        PULLED_ACCELERATION
+    let speed = helm.velocity.length();
+    if pulled {
+        // (The portal draws everything alike.)
+        let gathers = full || wanted.length() + 0.5 < speed;
+        let rate = if gathers {
+            PULLED_ACCELERATION
+        } else {
+            rules::CRUISE_ACCELERATION
+        };
+        helm.gather(wanted, rate, dt);
     } else {
-        rules::BRAKING
-    };
-    let rate = if wanted.length() + 0.5 < helm.velocity.length() {
-        braking
-    } else {
-        gather
-    };
-    helm.gather(wanted, rate, dt);
+        // Not assisted, only what is asked of it changes its speed; but it slows down to what it may.
+        let wanted = if !helm.free || helm.easing || autopilot.engaged() {
+            wanted
+        } else if speed > top + 1.0 {
+            helm.velocity.clamp_length_max(top)
+        } else {
+            adrift(rotation.inverse() * helm.velocity, wish, top, rotation)
+        };
+        let eased = if helm.easing {
+            EASING.max(speed * 0.3)
+        } else {
+            f32::INFINITY
+        };
+        let boost = if boosting { balance::BOOST_HELP } else { 1.0 };
+        helm.thrust(wanted, rotation, load, boost, eased, dt);
+    }
     let speed = helm.velocity.length();
     helm.boost.step(
         !pulled && speed > CRUISE * rules::BOOSTING_ABOVE.min(1.05),
@@ -1677,7 +1783,7 @@ pub fn fly(
     helm.gas = mmo_protocol::gas::banks(&cosmos.nav, frame)
         .filter(|_| !rock)
         .and_then(|banks| banks.taken(position.to_array()));
-    if held && (rock || helm.gas.is_some()) && ship.hold < rules::HOLD {
+    if held && (rock || helm.gas.is_some()) && ship.hold < ship.room {
         helm.mining = rock;
         helm.scooping = helm.gas;
         helm.since_mine += dt;
@@ -1770,6 +1876,17 @@ pub fn fly(
     at.translation = translation;
     at.rotation = rotation;
     report(&mut helm, &connection, ship.id, &at, frame, dt);
+}
+
+/// The speed wanted of a ship that keeps its own (in its axes) where nothing is asked of it.
+fn adrift(speed: Vec3, wish: Vec3, top: f32, turned: Quat) -> Vec3 {
+    let mut wanted = speed;
+    for i in 0..3 {
+        if wish[i].abs() > 0.05 {
+            wanted[i] = wish[i].clamp(-1.0, 1.0) * top;
+        }
+    }
+    turned * wanted.clamp_length_max(top)
 }
 
 /// Where the ship is, told to the server a few times a second while it moves.

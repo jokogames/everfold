@@ -23,7 +23,7 @@ use crate::worlds::Worlds;
 use crate::{InGame, Screen};
 
 /// Each kind's colour, off then lit.
-pub const COLORS: [[f32; 3]; 30] = [
+pub const COLORS: [[f32; 3]; 31] = [
     [0.15, 0.45, 1.6], // AND, blue
     [0.2, 1.5, 0.45],  // OR, green
     [1.7, 0.18, 0.12], // NOT, red
@@ -54,6 +54,7 @@ pub const COLORS: [[f32; 3]; 30] = [
     [0.45, 0.7, 1.9],  // shield, blue
     [1.8, 1.6, 0.4],   // reactor, straw
     [0.9, 1.0, 1.2],   // armour, steel
+    [1.6, 1.05, 0.5],  // cargo hold, cardboard
 ];
 
 /// Links on one grid that make those far off not worth drawing.
@@ -795,6 +796,10 @@ fn about(kind: Kind) -> Option<&'static str> {
         Kind::Armour => t(
             "a hull that holds longer: nothing to link",
             "une coque qui tient plus longtemps : rien à relier",
+        ),
+        Kind::Crate => t(
+            "60 more in the hold, which weighs once full: nothing to link",
+            "60 de plus dans la soute, qui pèse une fois pleine : rien à relier",
         ),
         _ => return None,
     })

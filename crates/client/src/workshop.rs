@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
 use mmo_protocol::arms::{AHEAD, ARMS, Arm, Loadout};
+use mmo_protocol::balance::{self, Build, Profile};
 use mmo_protocol::logic::{Kind, way_of};
 use mmo_protocol::modes::{self, Mode};
 
@@ -44,6 +45,9 @@ struct Bench {
     ship: Option<Entity>,
     shape: u32,
     of: Option<Loadout>,
+    build: Build,
+    /// What it costs in survival, said.
+    cost: String,
     /// Weapons that do not look ahead: they never shoot.
     aside: u32,
     /// When a copy was last asked for.
@@ -123,6 +127,13 @@ fn weigh(compas: Res<Compas>, mut bench: ResMut<Bench>, ships: Query<(&Ship, &Vo
     } else {
         Loadout::of(voxels())
     });
+    bench.build = crate::ship::build_of(ship, body);
+    bench.cost = if ship.starter {
+        String::new()
+    } else {
+        let core = body.grid.voxels().filter(|(at, _)| *at != IVec3::ZERO);
+        said_cost(core.map(|(_, v)| v))
+    };
     bench.aside = voxels()
         .filter(|(_, v)| {
             Kind::of(*v).is_some_and(|k| Arm::of(k).is_some())
@@ -132,6 +143,17 @@ fn weigh(compas: Res<Compas>, mut bench: ResMut<Bench>, ships: Query<(&Ship, &Vo
     bench.ship = Some(entity);
     bench.shape = body.shape();
     bench.changed = true;
+}
+
+/// A price in a line: the raw ore, then the minerals, by the commonest that would do.
+fn said_cost(paints: impl Iterator<Item = u8>) -> String {
+    let (raw, asks) = balance::price(paints);
+    let mut said = format!("{raw} {}", t("raw ore", "minerais bruts"));
+    for ask in asks {
+        let any: Vec<&str> = ask.any.iter().take(2).map(|g| g.name(french())).collect();
+        said += &format!("\n{} {}…", ask.count, any.join(t(" or ", " ou ")));
+    }
+    said
 }
 
 #[derive(Component)]
@@ -151,6 +173,11 @@ enum Says {
     Power,
     Shield,
     Hull,
+    /// How it goes ahead, empty and full; how it turns; its energy; what it costs.
+    Goes,
+    Turns,
+    Energy,
+    Cost,
     Advice,
     Copy,
 }
@@ -203,17 +230,46 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                     row.spawn((says, label("", 12.0, 600, BRIGHT)));
                 });
             }
+            for says in [Says::Goes, Says::Turns, Says::Energy, Says::Cost] {
+                card.spawn((says, label("", 12.0, 500, SOFT)));
+            }
             card.spawn((Says::Advice, label("", 12.0, 500, WARM)));
             card.spawn((Says::Copy, label("", 12.0, 500, SOFT)));
         });
 }
 
 /// What it lacks most.
-fn advice(of: &Loadout, aside: u32) -> &'static str {
+fn advice(of: &Loadout, build: &Build, aside: u32) -> &'static str {
     if aside > 0 {
         return t(
             "Some weapons do not look ahead: they will not shoot",
             "Des armes ne regardent pas devant : elles ne tireront pas",
+        );
+    }
+    let full = build.room as f32;
+    if build.stops(full) < 16.0 {
+        return t(
+            "Full, it hardly brakes: thrusters that look ahead would help",
+            "Plein, il freine à peine : des propulseurs tournés vers l'avant aideraient",
+        );
+    }
+    if build.ahead(full) < 11.0 {
+        return t(
+            "Full, it hardly moves: thrusters that look behind would help",
+            "Plein, il se traîne : des propulseurs tournés vers l'arrière aideraient",
+        );
+    }
+    if build.turns(0.0)[1] < 0.6 {
+        return t(
+            "It turns badly: gyroscopes, or a shorter hull",
+            "Il tourne mal : des gyroscopes, ou une coque plus courte",
+        );
+    }
+    // (A freighter needs no weapon: it needs an escort.)
+    if !of.is_armed() && Profile::of(build, of) == Profile::Freighter {
+        return t(
+            "Ready to carry: an escort would not hurt",
+            "Prêt à transporter : une escorte ne serait pas de trop",
         );
     }
     if !of.is_armed() {
@@ -274,20 +330,45 @@ fn show(
         None => format!("{:.0} /s", of.strength()),
     };
     let own = ship.owner == session.name;
+    let build = &bench.build;
+    let full = build.room as f32;
+    let profile = Profile::of(build, of).name(french());
     for (says, mut text) in &mut texts {
         let said = match says {
             Says::Name => format!(
-                "{}  ·  {} {}",
-                ship.name,
+                "{profile}  ·  {} {}",
                 ship.count,
                 t("blocks", "blocs")
             ),
+            Says::Goes => format!(
+                "{} {:.0} m/s²  ·  {} {:.0}  ·  {} {:.0}",
+                t("Ahead", "Poussée"),
+                build.ahead(0.0),
+                t("full", "plein"),
+                build.ahead(full),
+                t("brakes", "freins"),
+                build.stops(full),
+            ),
+            Says::Turns => format!(
+                "{} {:.0}°/s  ·  {} {}",
+                t("Turns", "Rotation"),
+                build.turns(0.0)[1].to_degrees(),
+                t("hold", "soute"),
+                build.room,
+            ),
+            Says::Energy => format!(
+                "{} {:.0}  ·  +{:.0} /s",
+                t("Energy", "Énergie"),
+                of.energy,
+                of.charge
+            ),
+            Says::Cost => bench.cost.clone(),
             Says::Arms if arms.is_empty() => t("No weapon", "Aucune arme").to_string(),
             Says::Arms => arms.join("  ·  "),
             Says::Power => lasts.clone(),
             Says::Shield => format!("{:.0}", of.shield),
             Says::Hull => format!("{:.0}", of.hull),
-            Says::Advice => advice(of, bench.aside).to_string(),
+            Says::Advice => advice(of, build, bench.aside).to_string(),
             Says::Copy if own => t("N: a copy of it to change", "N : une copie à modifier").into(),
             Says::Copy => String::new(),
         };

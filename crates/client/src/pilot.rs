@@ -198,7 +198,7 @@ fn toggle(
         return;
     }
     let frame = flown.map_or(feet, |(ship, _)| ship.frame);
-    let full = flown.is_some_and(|(ship, _)| ship.hold >= rules::HOLD);
+    let full = flown.is_some_and(|(ship, _)| ship.hold >= ship.room);
     let quest = journal
         .as_ref()
         .and_then(|j| j.heads_for(&cosmos.nav, frame, full));
@@ -259,7 +259,7 @@ fn show(
         // (Looked for now and then: it goes through many places.)
         let now = time.elapsed_secs_f64();
         if (now - quest.0).abs() > 0.4 {
-            let full = ship.is_some_and(|s| s.hold >= rules::HOLD);
+            let full = ship.is_some_and(|s| s.hold >= s.room);
             *quest = (
                 now,
                 journal.and_then(|j| j.heads_for(&cosmos.nav, frame, full)),

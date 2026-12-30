@@ -90,7 +90,7 @@ impl Galaxy {
         } else {
             0
         };
-        if !self.may_pay(name, ore) {
+        if !self.may_set(name, edit.voxel, ore) {
             self.tell_purse(name);
             return Carving::Refused(self.still(&edit));
         }
@@ -98,7 +98,7 @@ impl Galaxy {
         if !self.may_carve(&edit) || !self.may_rebuild(name, edit.ship) {
             return Carving::Refused(self.still(&edit));
         }
-        self.pay(name, ore);
+        self.pay_for(name, edit.voxel, ore);
         if let Some(was) = was {
             self.borrow(name, edit.at, was);
         }

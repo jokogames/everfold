@@ -253,14 +253,17 @@ fn does(kind: Kind) -> &'static str {
             "Vide la soute dans le hangar, tant qu'il reçoit un signal.",
         ),
         Kind::Thruster => t(
-            "Pushes a ship nobody pilots, away from where it looks, while it gets a signal.",
-            "Pousse un vaisseau sans pilote, à l'opposé de là où il regarde, tant qu'il reçoit un \
-             signal.",
+            "Pushes the ship away from where it looks, and only that way: some behind to go, some \
+             ahead to brake. With nobody aboard, it works while it gets a signal.",
+            "Pousse le vaisseau à l'opposé de là où il regarde, et seulement dans ce sens : à \
+             l'arrière pour avancer, à l'avant pour freiner. Sans pilote, il marche tant qu'il \
+             reçoit un signal.",
         ),
         Kind::Gyro => t(
-            "Turns the nose of a ship nobody pilots to where it looks, while it gets a signal.",
-            "Tourne le nez d'un vaisseau sans pilote vers là où il regarde, tant qu'il reçoit un \
-             signal.",
+            "Helps the ship turn, all ways. With nobody aboard, it turns its nose to where it looks, \
+             while it gets a signal.",
+            "Aide le vaisseau à tourner, dans tous les sens. Sans pilote, il tourne son nez vers là \
+             où il regarde, tant qu'il reçoit un signal.",
         ),
         Kind::Drill => t(
             "Mines the asteroid it looks at, while it gets a signal.",
@@ -323,12 +326,19 @@ fn does(kind: Kind) -> &'static str {
             "Renforce le bouclier, qui revient après un moment sans être touché.",
         ),
         Kind::Reactor => t(
-            "Gives the weapons more energy, and more each second.",
-            "Donne plus d'énergie aux armes, et plus chaque seconde.",
+            "More energy for the weapons, the shield and the boost. It bursts when torn off: hide it \
+             well.",
+            "Plus d'énergie pour les armes, le bouclier et le boost. Il explose s'il est arraché : \
+             cachez-le bien.",
         ),
         Kind::Armour => t(
-            "Makes the whole hull hold longer.",
-            "Fait tenir plus longtemps toute la coque.",
+            "Makes the whole hull hold longer. It weighs as much as forty blocks.",
+            "Fait tenir plus longtemps toute la coque. Il pèse autant que quarante blocs.",
+        ),
+        Kind::Crate => t(
+            "Room for 60 more in the hold. What it carries weighs: engines and brakes are needed.",
+            "De la place pour 60 de plus dans la soute. Ce qu'elle porte pèse : il faut des moteurs, \
+             et de quoi freiner.",
         ),
     }
 }
@@ -340,8 +350,21 @@ fn tip_of(voxel: Voxel) -> Tip {
     }
     let (name, group) = name_of(voxel);
     let cost = mmo_protocol::modes::cost(voxel);
-    let text = match Kind::of(voxel) {
-        Some(kind) => format!(
+    let kind = Kind::of(voxel);
+    let asks = kind.and_then(mmo_protocol::balance::goods);
+    let text = match (kind, asks) {
+        (Some(kind), Some(ask)) => {
+            let any: Vec<&str> = ask.any.iter().map(|g| g.name(french())).collect();
+            format!(
+                "{} {} {cost} {} {} ({}).",
+                does(kind),
+                t("In survival, it takes", "En survie, il faut"),
+                t("raw ore and", "minerais bruts et"),
+                ask.count,
+                any.join(", "),
+            )
+        }
+        (Some(kind), None) => format!(
             "{} {} {cost} {}",
             does(kind),
             t(
@@ -350,7 +373,7 @@ fn tip_of(voxel: Voxel) -> Tip {
             ),
             t("raw ore.", "minerais bruts pour le poser."),
         ),
-        None => format!(
+        (None, _) => format!(
             "{} {cost} {}",
             match (group, french()) {
                 (Group::Light, false) => "To build with; it shines in the dark. In survival:",
@@ -418,6 +441,7 @@ fn code(kind: Kind) -> &'static str {
         Kind::Shield => t("SHIELD", "BOUCLIER"),
         Kind::Reactor => t("REACTOR", "RÉACTEUR"),
         Kind::Armour => t("ARMOUR", "BLINDAGE"),
+        Kind::Crate => t("CARGO", "SOUTE"),
     }
 }
 

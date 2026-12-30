@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use mmo_protocol::balance;
 use mmo_protocol::caves::{self, Ore};
 use mmo_protocol::gas;
 use mmo_protocol::logic::{self, Circuit, Spot};
@@ -102,9 +103,18 @@ struct ShipRecord {
 }
 
 impl ShipRecord {
+    /// What its hold takes: more with cargo blocks ([`mmo_protocol::balance`]).
+    fn room(&self) -> f32 {
+        if self.starter {
+            return rules::HOLD as f32;
+        }
+        let crates = logic::Kind::Crate.paint();
+        balance::room(self.voxels.values().filter(|v| **v == crates).count()) as f32
+    }
+
     /// So much of a gas taken in, as far as there is room.
     fn take_in(&mut self, good: Good, much: f32) {
-        let much = much.min(rules::HOLD as f32 - self.hold).max(0.0);
+        let much = much.min(self.room() - self.hold).max(0.0);
         self.hold += much;
         *self.gas.entry(good).or_default() += much;
     }
@@ -2006,7 +2016,8 @@ impl Galaxy {
             .map_or(rules::MINING_TICK as f64, |t| now - t)
             .clamp(0.0, rules::MINING_GAP as f64) as f32;
         flight.mined = Some(now);
-        let full = ship.hold >= rules::HOLD as f32;
+        let room = ship.room();
+        let full = ship.hold >= room;
         let at = ship.place.position;
         let gas = gas::banks(&self.nav, ship.place.frame).and_then(|b| b.taken(at));
         let in_range = match ship.place.frame {
@@ -2026,7 +2037,7 @@ impl Galaxy {
         if full || !in_range {
             return Some((ship.hold as u32, false));
         }
-        ship.hold = (ship.hold + gap * rules::MINING_RATE).min(rules::HOLD as f32);
+        ship.hold = (ship.hold + gap * rules::MINING_RATE).min(room);
         self.dirty = true;
         Some((ship.hold as u32, true))
     }

@@ -1773,7 +1773,7 @@ fn a_ship(open: &mut Open, entity: Entity, ship: &Ship, at: Vec3, here: &Here) {
     ));
     open.lines.push((
         t("Hold", "Soute"),
-        format!("{} / {}", ship.hold, rules::HOLD),
+        format!("{} / {}", ship.hold, ship.room),
     ));
     open.go = if here.flying.is_some_and(|(flown, _)| flown == entity) {
         Err(t("You are flying it", "Vous le pilotez"))

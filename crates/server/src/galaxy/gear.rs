@@ -1,10 +1,28 @@
 //! What a player digs with, bettered ([`gear`]): paid for in what they dug, wherever they are.
 
-use mmo_protocol::gear::{self, Gear, Piece};
+use std::collections::BTreeMap;
+
+use mmo_protocol::gear::{self, Ask, Gear, Piece};
 use mmo_protocol::market::Good;
 use mmo_protocol::{Mode, ServerMessage};
 
 use super::Galaxy;
+
+/// What is left of goods once what is asked for is taken, whatever one has the most of first; none
+/// when there is not enough.
+pub(super) fn spent(goods: &BTreeMap<Good, u64>, asks: &[Ask]) -> Option<BTreeMap<Good, u64>> {
+    let mut goods = goods.clone();
+    for ask in asks {
+        for _ in 0..ask.count {
+            let most = (goods.iter_mut())
+                .filter(|(good, n)| ask.any.contains(good) && **n > 0)
+                .max_by_key(|(_, n)| **n);
+            *most?.1 -= 1;
+        }
+    }
+    goods.retain(|_, n| *n > 0);
+    Some(goods)
+}
 
 impl Galaxy {
     /// What a player digs with; who does not play survival has the best.
@@ -23,27 +41,12 @@ impl Galaxy {
 
     /// A piece bettered by one, when they have what it asks for.
     pub fn better(&mut self, name: &str, piece: Piece) {
-        let goods = self.purse(name).goods;
         let survival = self.mode(name) == Mode::Survival;
         if let Some(record) = self.players.get_mut(name).filter(|_| survival)
             && let Some(asks) = gear::price(piece, record.gear.of(piece))
-            && asks.iter().all(|ask| ask.held(&goods) >= ask.count)
+            && let Some(goods) = spent(&record.goods, &asks)
         {
-            for ask in asks {
-                let mut left = ask.count;
-                while left > 0 {
-                    // (What they have the most of goes first.)
-                    let most: Option<(&Good, &mut u64)> = (record.goods.iter_mut())
-                        .filter(|(good, _)| ask.any.contains(good))
-                        .max_by_key(|(_, n)| **n);
-                    let Some((_, held)) = most.filter(|(_, n)| **n > 0) else {
-                        break;
-                    };
-                    *held -= 1;
-                    left -= 1;
-                }
-            }
-            record.goods.retain(|_, n| *n > 0);
+            record.goods = goods;
             record.gear.better(piece);
             self.dirty = true;
             self.tell_purse(name);

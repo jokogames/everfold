@@ -7,6 +7,7 @@
 pub mod afar;
 pub mod andromeda;
 pub mod arms;
+pub mod balance;
 pub mod caves;
 pub mod city;
 pub mod computer;

@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use mmo_protocol::arms::{self, Arm, Loadout, SIDES, Side, Vitals, Zone};
+use mmo_protocol::balance::{self, Build};
 use mmo_protocol::fronts::{self, FRONTS, Line};
 use mmo_protocol::logic::{Cell, Kind, RATE, Spot, way_of};
 use mmo_protocol::nav::{Frame, look_rotation};
@@ -40,11 +41,12 @@ const LATE: f64 = 1.2;
 /// Who struck someone may be shot back at by what aims by itself for this long, seconds.
 const GRUDGE: f64 = 60.0;
 
-/// How the ships of the war fly: their speed, how quickly they gather it, how fast they turn
-/// (radians a second), and how near they come before they break away.
+/// How the ships of the war fly: their speed, and how near they come before they break away. How
+/// quickly they gather it and how fast they turn is their build's, as for anyone.
 const SPEED: f32 = 115.0;
-const GATHER: f32 = 45.0;
-const TURN: f32 = 0.9;
+/// The share of what their ships can turn ([`balance`]) they dare to, and the most.
+const DARE: f32 = 0.55;
+const MOST_TURN: f32 = 1.2;
 const TOO_NEAR: f32 = 140.0;
 /// Seconds between two of their volleys, and how well they aim.
 const VOLLEY: f64 = 0.7;
@@ -78,6 +80,9 @@ struct Npc {
     side: Side,
     front: usize,
     speed: V3,
+    /// How quickly it gathers speed, metres a second squared, and turns, radians a second.
+    gathers: f32,
+    turns: f32,
     target: Option<u64>,
     /// Breaking away toward there, until then.
     away: Option<(V3, f64)>,
@@ -507,9 +512,15 @@ impl Galaxy {
             return Vec::new();
         };
         let size = ship.voxels.len() as f32;
+        // (A reactor torn off bursts.)
+        let burst = (torn.iter())
+            .filter(|at| ship.voxels.get(*at).copied().and_then(Kind::of) == Some(Kind::Reactor))
+            .count() as f32
+            * balance::REACTOR_BURST;
         let Some(fight) = self.war.fights.get_mut(&target) else {
             return Vec::new();
         };
+        fight.now.hull = (fight.now.hull - burst).max(0.0);
         if !torn.is_empty() {
             // (Its weapons may be among them.)
             fight.counted = f64::NEG_INFINITY;
@@ -768,7 +779,9 @@ impl Galaxy {
                 }
                 continue;
             }
-            fight.now.rest(&fight.of, (now - fight.hit) as f32, dt);
+            let speed = self.flights.get(id).map_or(0.0, |f| f.speed);
+            let boosting = speed > rules::CRUISE_SPEED * rules::BOOSTING_ABOVE;
+            fight.now.rest(&fight.of, (now - fight.hit) as f32, boosting, dt);
             let (is, was) = (&fight.now, &fight.told);
             let far = |a: f32, b: f32| (a - b).abs() > 1.0;
             let full = *is == Vitals::full(&fight.of);
@@ -998,6 +1011,7 @@ impl Galaxy {
         self.war.next += 1;
         let rng = &mut self.war.rng;
         let design = side.design(rng.next_u64());
+        let build = Build::of(arms::fitted(Some(design)));
         let mut near = |wide: f32| rng.range(-wide, wide);
         let to = if side == FRONTS[front].sides[0] {
             1.0
@@ -1038,6 +1052,8 @@ impl Galaxy {
                 side,
                 front,
                 speed: ahead.map(|c| c * SPEED),
+                gathers: build.ahead(0.0),
+                turns: (build.turns(0.0)[1] * DARE).min(MOST_TURN),
                 target: None,
                 away: None,
                 shoots: now + 2.0,
@@ -1119,8 +1135,8 @@ impl Galaxy {
                 (None, None) => wander,
             };
             let to = way(sub(goal, here));
-            let ahead = turned_to(way(npc.speed), to, TURN * dt);
-            let speed = (length(npc.speed) + GATHER * dt).min(SPEED);
+            let ahead = turned_to(way(npc.speed), to, npc.turns * dt);
+            let speed = (length(npc.speed) + npc.gathers * dt).min(SPEED);
             let speed = ahead.map(|c| c * speed);
             let shoots = target.filter(|(_, there)| {
                 now >= npc.shoots
@@ -1334,14 +1350,14 @@ impl Galaxy {
                     && self.ships.get(id).is_some_and(|s| {
                         s.place.frame == wreck.frame
                             && distance(s.place.position, wreck.at) <= arms::SALVAGE
-                            && s.hold < rules::HOLD as f32
+                            && s.hold < s.room()
                     })
             });
             let Some(ship) = taker.and_then(|id| self.ships.get_mut(&id)) else {
                 self.war.wrecks.push((wreck, until));
                 continue;
             };
-            ship.hold = (ship.hold + wreck.ore as f32).min(rules::HOLD as f32);
+            ship.hold = (ship.hold + wreck.ore as f32).min(ship.room());
             let ore = ship.hold as u32;
             self.dirty = true;
             told.push(ServerMessage::WreckGone {
