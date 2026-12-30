@@ -124,6 +124,8 @@ impl Palette {
         // Now and then, a species like no other.
         let odd = rng.unit() < 0.12;
         let h = if odd { self.bloom } else { h };
+        // (Of the flowers' colour from foot to top, it would be loud.)
+        let strong = self.strong * if odd { 0.62 } else { 1.0 };
         let l = self.light * rng.range(0.75, 1.3);
         let lit = if rng.unit() < self.lit[0] {
             self.lit[1] * rng.range(0.6, 1.0)
@@ -135,8 +137,8 @@ impl Palette {
         let own = rng.range(0.7, 1.35);
         Dress {
             bark: self.bark.map(|c| c * own),
-            leaf: hue(h, self.strong, l * 0.72),
-            tip: hue(h - 14.0, self.strong * 0.85, (l * 1.32).min(0.85)),
+            leaf: hue(h, strong, l * 0.72),
+            tip: hue(h - 14.0, strong * 0.85, (l * 1.32).min(0.85)),
             bloom: hue(bloom, 0.62, rng.range(0.4, 0.58)),
             glow: hue(glow, 1.0, rng.range(0.58, 0.72)),
             lit,
