@@ -187,13 +187,15 @@ fn look(
     pause: Res<crate::pause::Pause>,
     places: Res<crate::travel::NavPanel>,
     journal: Option<Res<crate::journal::Journal>>,
-    suit: Res<crate::suit::Suit>,
+    (suit, descent): (Res<crate::suit::Suit>, Res<crate::dig::descent::Descent>),
     players: Query<(&Transform, &Footing), With<Player>>,
     ships: Query<(&Ship, &Transform)>,
     mut yard: ResMut<Yard>,
 ) {
     let busy = helm.is_none_or(|h| h.ship.is_some())
         || compas.is_some_and(|c| c.active)
+        // (No ship is made at the bottom of a hole.)
+        || descent.depth > 2.0
         || pause.open
         || places.open
         || journal.is_some_and(|j| j.open);

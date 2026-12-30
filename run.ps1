@@ -21,6 +21,7 @@
 #   -Web           the browser version, served on http://localhost:8000/
 #   -Solo          with -Web: the game played alone, without a server, as on itch.io
 #   -NoOpen        with -Web: do not open the browser
+#   -Data DIR      the galaxy of the local server is the one in DIR (data by default)
 #   -Jobs N        build and test with N jobs at most, to spare the machine
 #   -Help          this text
 #
@@ -44,6 +45,7 @@ $web = $false
 $solo = $false
 $open = $true
 $jobs = 0
+$data = ''
 $rest = @()
 
 function Read-Number($name, $value) {
@@ -68,6 +70,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         'web'        { $web = $true }
         'solo'       { $web = $true; $solo = $true }
         'noopen'     { $open = $false }
+        'data'       { $i++; $data = "$($args[$i])"; if (-not $data) { throw "$arg needs a folder" } }
         'jobs'       { $i++; $jobs = Read-Number $arg $args[$i] }
         { $_ -in 'help', 'h' } {
             foreach ($line in Get-Content $PSCommandPath) {
@@ -124,7 +127,7 @@ function Start-Server {
     }
     if (-not (Test-Path $serverExe)) { throw "$serverExe is missing: run without -SkipBuild" }
     Say 'starting the server, logging to target/server.log'
-    $server = Start-Background $serverExe @() @{
+    $server = Start-Background $serverExe @(if ($data) { '--data', $data }) @{
         NoNewWindow            = $true
         RedirectStandardOutput = 'target/server.log'
         RedirectStandardError  = 'target/server.err.log'
@@ -214,6 +217,7 @@ try {
     if ($serverOnly) {
         if (-not (Test-Path $serverExe)) { throw "$serverExe is missing: run without -SkipBuild" }
         Say 'running the server (Ctrl+C to stop)'
+        if ($data) { $rest = @('--data', $data) + $rest }
         & $serverExe @rest
         exit $LASTEXITCODE
     }

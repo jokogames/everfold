@@ -1,11 +1,16 @@
-//! `mmo-starmap view <photo> <out.png> [map.jpg]`: the game's sky as `sky.rs` and its shaders draw
+//! `mmo-starmap view <photo> <out.png> [map.jpg or dust folder]`: the game's sky as `sky.rs` and its shaders draw
 //! it, seen from the Earth with the lens and the frame of the photograph the user gave as the
 //! goal (the Milky Way over the VLT), side by side with it, with the means of a few zones of both.
-//! Without a map, the sky is worked out anew for each pixel: to try a change of the model quickly.
+//! Without a map, the sky is worked out anew for each pixel (through the measured dust, given its
+//! folder): to try a change quickly.
+
+use std::path::Path;
 
 use anyhow::Result;
 use image::{Rgb, RgbImage, imageops};
 use mmo_protocol::{milkyway as mw, stars};
+
+use crate::dust::Dust;
 
 /// The photograph is 1180 by 784 once reduced: its focal length in those pixels, where the
 /// galaxy's middle is in it, and how its plane leans there (degrees), measured on Antares and
@@ -82,11 +87,21 @@ pub fn view(photo: &str, out: &str, map: Option<&str>) -> Result<()> {
     let photo = image::open(photo)?.to_rgb8();
     let photo = imageops::resize(&photo, w, h, imageops::FilterType::Triangle);
     let [right, up, forward] = camera();
-    let map = map.map(image::open).transpose()?.map(|m| m.to_rgb8());
+    let dust = map.map(Path::new).filter(|m| m.is_dir());
+    let dust = &dust.map(Dust::read).transpose()?;
+    let map = map.filter(|_| dust.is_none()).map(image::open);
+    let map = map.transpose()?.map(|m| m.to_rgb8());
     let map = &map;
     let light_at = |d: [f64; 3], fine: f64| -> [f32; 3] {
         let Some(map) = map else {
-            let [b, g, r] = mw::glow([0.0; 3], mw::galactic_direction_to_game(d), fine);
+            let to = mw::galactic_direction_to_game(d);
+            let [b, g, r] = match dust {
+                Some(dust) => {
+                    let through = dust.through(d[1].atan2(d[0]), d[2].asin());
+                    mw::glow_measured(to, fine, through)
+                }
+                None => mw::glow([0.0; 3], to, fine),
+            };
             return [r, g, b].map(|x| (x / mw::BRIGHTEST) as f32);
         };
         let u = d[1].atan2(d[0]) / std::f64::consts::TAU + 0.5;

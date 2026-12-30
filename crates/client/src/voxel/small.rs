@@ -324,10 +324,7 @@ fn enters(from: Vec3, dir: Vec3, corner: Vec3, side: f32) -> Option<(f32, IVec3)
 impl VoxelBody {
     /// Part of a cell changed.
     pub fn carve(&mut self, cell: IVec3, small: Small, voxel: Voxel) {
-        let spot = Spot {
-            cell: cell.to_array(),
-            small,
-        };
+        let spot = Spot::new(cell.to_array(), small);
         let was = self.grid.at_spot(spot);
         self.grid.carve(cell, small, voxel);
         // (Only turned on or off: its look alone.)
@@ -401,19 +398,13 @@ mod tests {
             }
         }
         // Eight alike are eight still.
-        let spot = |at| Spot {
-            cell: [0; 3],
-            small: small(at),
-        };
+        let spot = |at| Spot::new([0; 3], small(at));
         assert_eq!(grid.at_spot(spot([1, 1, 1])), gate);
         let coarse = Small {
             grain: 1,
             at: [0; 3],
         };
-        let one = Spot {
-            cell: [0; 3],
-            small: coarse,
-        };
+        let one = Spot::new([0; 3], coarse);
         assert_eq!(grid.at_spot(one), AIR);
         assert_eq!(
             grid.leaf(IVec3::ZERO, Vec3::splat(0.3)),

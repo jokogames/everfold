@@ -341,9 +341,10 @@ fn settle(
             .with_children(|inside| {
                 for light in lights {
                     inside.spawn((
+                        crate::lamps::Lamp::lit(60_000.0),
                         PointLight {
                             color: glow,
-                            intensity: 60_000.0,
+                            intensity: 0.0,
                             range: 22.0,
                             shadow_maps_enabled: false,
                             ..default()

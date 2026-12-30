@@ -1,5 +1,7 @@
 //! The others aboard: everyone else connected to the galaxy, drawn as the player is (the same
-//! figure, its limbs swung as it walks and runs), their name floating over their head.
+//! figure, its limbs swung as it walks and runs), their name floating over their head, with their
+//! portrait when they are a player ([`crate::people`]); over their ship while they fly it. Players
+//! are seen from farther than bots, and friends from anywhere about, through walls too.
 //!
 //! Bots (players that play by themselves) carry a small cyan « bot » after their name. Whoever is
 //! at a ship's controls is in its seat: their body is not drawn.
@@ -74,6 +76,17 @@ pub struct Other {
     speed: f32,
 }
 
+impl Other {
+    /// Out in space, in their suit.
+    pub fn afloat(&self) -> bool {
+        self.drift.is_some()
+    }
+
+    pub fn presence(&self) -> u64 {
+        self.presence
+    }
+}
+
 /// The turned part of another's body (its limbs hang from it).
 #[derive(Component)]
 struct OtherModel;
@@ -81,6 +94,19 @@ struct OtherModel;
 /// The name over another's head, on the screen.
 #[derive(Component)]
 struct NameTag(Entity);
+/// On it: the name itself, and how far they are.
+#[derive(Component)]
+struct TagName(Entity);
+#[derive(Component)]
+struct TagFar(Entity);
+
+/// From how far a player's name is seen, on foot and in their ship, metres.
+const PLAYERS_SEEN: f32 = 400.0;
+const PILOTS_SEEN: f32 = 6_000.0;
+/// Farther than this, how far they are is written under the name.
+const TOLD_FAR: f32 = 25.0;
+/// Beside someone, their plate stays this low at least: under the bar at the top of the screen.
+const TOP: f32 = 58.0;
 
 fn forget(mut news: ResMut<OthersNews>) {
     news.0.clear();
@@ -174,25 +200,54 @@ fn hear(
                         NameTag(body),
                         Node {
                             position_type: PositionType::Absolute,
+                            align_items: AlignItems::Center,
+                            column_gap: Val::Px(6.0),
                             ..default()
                         },
-                        Text::new(name),
-                        TextFont::from_font_size(14.0).with_font_weight(FontWeight(600)),
-                        TextColor(Color::srgba(0.88, 0.93, 1.0, 0.95)),
-                        TextShadow {
-                            offset: Vec2::splat(1.5),
-                            color: Color::srgba(0.0, 0.0, 0.0, 0.8),
-                        },
+                        Pickable::IGNORE,
                         Visibility::Hidden,
                     ))
                     .with_children(|tag| {
-                        if bot {
-                            tag.spawn((
-                                TextSpan::new("  BOT"),
-                                TextFont::from_font_size(10.0).with_font_weight(FontWeight(800)),
-                                TextColor(crate::ui::ACCENT),
-                            ));
+                        let shadow = TextShadow {
+                            offset: Vec2::splat(1.5),
+                            color: Color::srgba(0.0, 0.0, 0.0, 0.8),
+                        };
+                        if !bot {
+                            let edge = crate::ui::GO.with_alpha(0.8);
+                            tag.spawn(crate::people::portrait(&name, 34.0, edge));
                         }
+                        tag.spawn((
+                            Pickable::IGNORE,
+                            Node {
+                                flex_direction: FlexDirection::Column,
+                                ..default()
+                            },
+                        ))
+                        .with_children(|lines| {
+                            let mut line = lines.spawn((
+                                TagName(body),
+                                Pickable::IGNORE,
+                                Text::new(name),
+                                TextFont::from_font_size(14.0).with_font_weight(FontWeight(600)),
+                                TextColor(NAMED),
+                                TextLayout::no_wrap(),
+                                shadow,
+                            ));
+                            if bot {
+                                line.with_child((
+                                    TextSpan::new("  BOT"),
+                                    TextFont::from_font_size(10.0)
+                                        .with_font_weight(FontWeight(800)),
+                                    TextColor(crate::ui::ACCENT),
+                                ));
+                            }
+                            lines.spawn((
+                                TagFar(body),
+                                Pickable::IGNORE,
+                                crate::ui::label("", 11.0, 700, NAMED),
+                                shadow,
+                            ));
+                        });
                     });
                 known.insert(presence, body);
             }
@@ -304,52 +359,131 @@ fn turn_toward(current: f32, wanted: f32, share: f32) -> f32 {
     current + turn * share
 }
 
-/// The names over the heads, near enough, in front of the view and not behind a wall.
-#[allow(clippy::type_complexity)]
+/// A name's colour, and a friend's.
+const NAMED: Color = Color::srgba(0.88, 0.93, 1.0, 0.95);
+
+/// The names over the heads, or over the ship of who flies one: near enough, in front of the view
+/// and not behind a wall; but a friend's, always there.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn place_names(
     deck: Res<Deck>,
     graphics: Res<crate::graphics::Graphics>,
+    people: Res<crate::people::People>,
     stations: Query<&GlobalTransform, With<Station>>,
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
-    bodies: Query<(&GlobalTransform, &Transform, &Visibility, &Other)>,
-    mut tags: Query<(&NameTag, &mut Node, &mut Visibility, &ComputedNode), Without<Other>>,
+    bodies: Query<(&GlobalTransform, &Transform, &Visibility, &Other, &Footing)>,
+    ships: Query<(&crate::ship::Ship, &GlobalTransform, &Visibility)>,
+    mut tags: Query<
+        (&NameTag, &mut Node, &mut Visibility, &ComputedNode),
+        (
+            Without<Other>,
+            Without<crate::ship::Ship>,
+            Without<TagFar>,
+            Without<TagName>,
+        ),
+    >,
+    mut names: Query<(&TagName, &mut TextColor)>,
+    mut fars: Query<(&TagFar, &mut Text, &mut Node), Without<NameTag>>,
 ) {
     let (Ok((camera, eye)), Ok(station)) = (camera.single(), stations.single()) else {
         return;
     };
-    let from = station
-        .affine()
-        .inverse()
-        .transform_point3(eye.translation());
+    let into = station.affine().inverse();
+    let from = into.transform_point3(eye.translation());
+    let nearby = graphics.names();
     let aboard = deck
         .room_at(from.x, from.z)
         .is_some_and(|r| from.y < r.ceiling);
+    let mut told: HashMap<Entity, (bool, f32)> = HashMap::new();
     for (tag, mut node, mut visibility, computed) in &mut tags {
-        let Ok((body, at, seen, other)) = bodies.get(tag.0) else {
-            *visibility = Visibility::Hidden;
+        let Ok((body, at, seen, other, footing)) = bodies.get(tag.0) else {
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let hidden = aboard && !deck.sees([from.x, from.z], [at.translation.x, at.translation.z]);
-        if hidden || *seen == Visibility::Hidden {
-            *visibility = Visibility::Hidden;
+        let friend = people.is_friend(&other.name);
+        let ship = if *seen == Visibility::Hidden && (friend || !other.bot) {
+            ships
+                .iter()
+                .find(|(s, ..)| s.pilot.as_deref() == Some(other.name.as_str()))
+        } else {
+            None
+        };
+        let (head, there, place) = match (ship, other.drift) {
+            (Some((ship, at, seen)), _) => (
+                at.translation() + eye.up() * (ship.extent * 0.6 + 1.5),
+                *seen != Visibility::Hidden,
+                into.transform_point3(at.translation()),
+            ),
+            // (However they lie, over them on the screen.)
+            (None, Some(_)) => (
+                body.translation() + eye.up() * 1.25,
+                *seen != Visibility::Hidden,
+                at.translation,
+            ),
+            (None, None) => (
+                body.transform_point(Vec3::Y * NAME_HEIGHT),
+                *seen != Visibility::Hidden,
+                at.translation,
+            ),
+        };
+        // (Only the deck's own walls: a wall says nothing of who is on a world's ground.)
+        let walled = aboard
+            && !friend
+            && (footing.frame != Frame::Station
+                || !deck.sees([from.x, from.z], [place.x, place.z]));
+        if walled || !there {
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let head = match other.drift {
-            // (However they lie, over them on the screen.)
-            Some(_) => body.translation() + eye.up() * 1.25,
-            None => body.transform_point(Vec3::Y * NAME_HEIGHT),
-        };
         let ahead = eye.forward().dot(head - eye.translation()) > 0.0;
-        let near = head.distance(eye.translation()) < graphics.names();
+        let far = head.distance(eye.translation());
+        let most = match (friend, other.bot) {
+            _ if nearby <= 0.0 => 0.0,
+            (true, _) => f32::INFINITY,
+            (false, true) => nearby,
+            (false, false) if ship.is_some() => PILOTS_SEEN,
+            (false, false) => PLAYERS_SEEN,
+        };
+        let near = far < most;
         match camera.world_to_viewport(eye, head) {
             Ok(at) if ahead && near => {
                 // Centred over the head (the node's size is in physical pixels).
                 let size = computed.size() * computed.inverse_scale_factor();
                 node.left = Val::Px(at.x - size.x / 2.0);
-                node.top = Val::Px(at.y - size.y);
-                *visibility = Visibility::Inherited;
+                // (Beside someone, not off the top of the screen.)
+                node.top = Val::Px(if at.y > -40.0 {
+                    (at.y - size.y).max(TOP)
+                } else {
+                    at.y - size.y
+                });
+                visibility.set_if_neq(Visibility::Inherited);
+                told.insert(tag.0, (friend, far));
             }
-            _ => *visibility = Visibility::Hidden,
+            _ => {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+    for (name, mut color) in &mut names {
+        if let Some((friend, _)) = told.get(&name.0) {
+            color.set_if_neq(TextColor(if *friend { crate::ui::WARM } else { NAMED }));
+        }
+    }
+    for (of, mut text, mut node) in &mut fars {
+        let Some((_, far)) = told.get(&of.0) else {
+            continue;
+        };
+        let written = *far > TOLD_FAR;
+        let display = if written {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        if written {
+            crate::ui::set_text(&mut text, crate::space::distance_text(f64::from(*far)));
         }
     }
 }

@@ -6,6 +6,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use mmo_protocol::small::{self, FINEST, GRAIN};
+use mmo_protocol::terrain;
 
 use crate::files;
 
@@ -15,25 +16,37 @@ pub const FILE: &str = "server.properties";
 pub struct Properties {
     /// How many times a cell of a quarter of a metre may be halved.
     pub grain: u8,
+    /// How many times a block of ground of half a metre is halved.
+    pub ground: u8,
     /// Whole voxels a ship or a base may have.
     pub ship_voxels: usize,
     /// Whole voxels of the station that may be changed.
     pub station_voxels: usize,
     /// Voxels, air too, in all the divided cells of a ship, a base or the station.
     pub small_voxels: usize,
+    /// Gates of all the circuits together, those in blocks counted at each block.
+    pub gates: usize,
+    /// Worlds in blocks that may be made, all players together.
+    pub worlds: usize,
     pub port: u16,
     pub bots: usize,
+    /// Whether the autopilot may take a player to another.
+    pub joins: bool,
 }
 
 impl Default for Properties {
     fn default() -> Self {
         Self {
             grain: GRAIN,
+            ground: terrain::FINE,
             ship_voxels: 1_000_000,
             station_voxels: 1_000_000,
             small_voxels: 1_000_000,
+            gates: 100_000,
+            worlds: 10_000,
             port: mmo_protocol::DEFAULT_PORT,
             bots: 72,
+            joins: true,
         }
     }
 }
@@ -44,7 +57,7 @@ const HEAD: &str = "\
 ";
 
 /// The keys, in their order, each with its lines of explanation.
-const KEYS: [(&str, &str); 6] = [
+const KEYS: [(&str, &str); 10] = [
     (
         "min-voxel-cm",
         "\
@@ -55,6 +68,18 @@ const KEYS: [(&str, &str); 6] = [
 # Le côté du plus petit voxel que les joueurs peuvent poser, en centimètres : 25 divisé par deux
 # jusqu'à 8 fois. Plus fin : rien de construit ne change. Plus gros : ce qui est plus fin reste,
 # et s'enlève. Chaque cran peut demander jusqu'à 8 fois plus de mémoire là où on construit si fin.",
+    ),
+    (
+        "ground-block-cm",
+        "\
+# The side of the blocks the ground of the worlds is made of, in centimetres: 50 halved up to 5
+# times (50, 25, 12.5, 6.25, 3.125, 1.5625). Nothing of the ground is stored: finer only asks a
+# little more of the players' machines, near them. What is built stays as it is. The holes players
+# dig are drawn at 12.5 whatever is finer.
+# Le côté des blocs dont le sol des mondes est fait, en centimètres : 50 divisé par deux jusqu'à 5
+# fois. Rien du sol n'est enregistré : plus fin demande seulement un peu plus aux machines des
+# joueurs, près d'eux. Ce qui est construit reste tel quel. Les trous que les joueurs creusent sont
+# dessinés à 12,5 même si le sol est plus fin.",
     ),
     (
         "max-ship-voxels",
@@ -76,6 +101,20 @@ const KEYS: [(&str, &str); 6] = [
 # mémoire chacun).",
     ),
     (
+        "max-gates",
+        "\
+# Logic blocks at work before no more blocks holding a circuit may be set. Those inside such a
+# block count each time it is set: each works by itself.
+# Blocs logiques au travail avant qu'on ne puisse plus poser de blocs contenant un circuit. Ceux
+# de l'intérieur comptent à chaque pose : chaque bloc travaille pour lui-même.",
+    ),
+    (
+        "max-worlds",
+        "\
+# Regions put in a block that are kept, all players together (setting one again costs nothing).
+# Régions mises dans un bloc qui sont gardées, tous joueurs compris (en reposer une ne coûte rien).",
+    ),
+    (
         "server-port",
         "\
 # The port it listens on (--port goes before).
@@ -86,6 +125,12 @@ const KEYS: [(&str, &str); 6] = [
         "\
 # Players that play by themselves (--bots goes before).
 # Joueurs qui jouent tout seuls (--bots passe avant).",
+    ),
+    (
+        "join-players",
+        "\
+# Whether the autopilot may take a player to another one (true or false).
+# Si le pilote auto peut emmener un joueur jusqu'à un autre (true ou false).",
     ),
 ];
 
@@ -100,14 +145,26 @@ fn grain_of(cm: f64) -> Option<u8> {
     (cm > 0.0 && halved.is_finite()).then(|| halved.clamp(0.0, f64::from(FINEST)) as u8)
 }
 
+/// The same for the ground, from its blocks of half a metre.
+fn ground_of(cm: f64) -> Option<u8> {
+    let halved = (terrain::BLOCK * 100.0 / cm).log2().round();
+    (cm > 0.0 && halved.is_finite()).then(|| halved.clamp(0.0, f64::from(terrain::FINEST)) as u8)
+}
+
 impl Properties {
     fn said(&self, key: &str) -> String {
         match key {
             "min-voxel-cm" => centimetres(self.grain),
+            "ground-block-cm" => {
+                format!("{}", terrain::BLOCK * 100.0 / f64::from(1 << self.ground))
+            }
             "max-ship-voxels" => self.ship_voxels.to_string(),
             "max-station-voxels" => self.station_voxels.to_string(),
             "max-small-voxels" => self.small_voxels.to_string(),
+            "max-gates" => self.gates.to_string(),
+            "max-worlds" => self.worlds.to_string(),
             "server-port" => self.port.to_string(),
+            "join-players" => self.joins.to_string(),
             _ => self.bots.to_string(),
         }
     }
@@ -125,11 +182,21 @@ impl Properties {
                 .and_then(grain_of)
                 .map(|g| self.grain = g)
                 .is_some(),
+            "ground-block-cm" => value
+                .replace(',', ".")
+                .parse()
+                .ok()
+                .and_then(ground_of)
+                .map(|g| self.ground = g)
+                .is_some(),
             "max-ship-voxels" => into(value, &mut self.ship_voxels),
             "max-station-voxels" => into(value, &mut self.station_voxels),
             "max-small-voxels" => into(value, &mut self.small_voxels),
+            "max-gates" => into(value, &mut self.gates),
+            "max-worlds" => into(value, &mut self.worlds),
             "server-port" => into(value, &mut self.port),
             "bots" => into(value, &mut self.bots),
+            "join-players" => into(value, &mut self.joins),
             _ => false,
         }
     }
@@ -155,7 +222,7 @@ impl Properties {
                 said.push(format!(
                     "{FILE}: {key}={value} is no such thing, {usual} it is"
                 ));
-            } else if key == "min-voxel-cm" && value.replace(',', ".") != found.said(key) {
+            } else if key.ends_with("-cm") && value.replace(',', ".") != found.said(key) {
                 said.push(format!("{FILE}: {key} taken to {}", found.said(key)));
             }
         }
@@ -211,7 +278,13 @@ mod tests {
     fn nonsense_leaves_the_usual_and_what_is_missing_is_added() {
         let (found, missing, said) = Properties::read("bots=3\nmin-voxel-cm=tiny\nwhat=1");
         assert_eq!((found.bots, found.grain, said.len()), (3, GRAIN, 2));
+        assert!(missing.contains("join-players=true"));
+        assert!(!Properties::read("join-players=false").0.joins);
         assert!(missing.contains("server-port=7777") && !missing.contains("bots=3"));
+        for (cm, ground) in [(50.0, 0), (12.5, 2), (13.0, 2), (0.1, terrain::FINEST)] {
+            assert_eq!(ground_of(cm), Some(ground), "{cm}");
+        }
+        assert_eq!(ground_of(0.0), None);
         for (cm, grain) in [(25.0, 0), (400.0, 0), (6.25, 2), (6.0, 2), (0.0001, FINEST)] {
             assert_eq!(grain_of(cm), Some(grain), "{cm}");
         }

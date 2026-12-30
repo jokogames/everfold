@@ -170,6 +170,14 @@ settings! {
         ("Frames a second while another window has the focus.", "Images par seconde quand une autre fenêtre est devant."),
         [("No limit", "Sans limite"), ("60", "60"), ("30", "30"), ("10", "10")];
 
+    Style Image true 0 None, ("Style", "Style"),
+        ("Drawn: light in steps, pastel colours. The sky stays as it is.",
+         "Dessiné : lumière en paliers, couleurs pastel. Le ciel reste tel quel."),
+        [("Realistic", "Réaliste"), ("Pastel", "Pastel"), ("Pastel and ink", "Pastel et encre")];
+    Ink Image true 2 None, ("Ink's thickness", "Épaisseur du trait"),
+        ("Of the outlines, in the style with ink. Finer on what is far.",
+         "Celle des contours, dans le style avec encre. Plus fin au loin."),
+        [("Fine", "Fin"), ("Medium", "Moyen"), ("Thick", "Épais"), ("Very thick", "Très épais")];
     Smoothing Image true 0 Some([0, 1, 1, 3]), ("Antialiasing", "Anticrénelage"),
         ("Smooths the steps along edges. FXAA costs little; MSAA is cleaner and costs more.",
          "Lisse les marches des contours. FXAA coûte peu ; MSAA est plus net et coûte plus."),
@@ -370,6 +378,11 @@ impl Graphics {
     /// How many times its width away a chunk of ground splits.
     pub fn ground_split(&self) -> f64 {
         self.pick(Param::Ground, &[1.1, 1.45, 1.8, 2.3, 2.9])
+    }
+
+    /// The same for the small chunks round one's feet, whose blocks are under a metre.
+    pub fn ground_near(&self) -> f64 {
+        self.pick(Param::Ground, &[1.1, 1.6, 2.2, 3.0, 4.0])
     }
 
     /// Chunks of ground built at once, and shown for the first time in a frame, at most.
@@ -610,7 +623,12 @@ fn view(
             view.fov = degrees.to_radians();
         }
         bloom.intensity = graphics.pick(Param::Bloom, &[0.0, 0.05, 0.1, 0.2]);
-        let smoothing = graphics.get(Param::Smoothing);
+        // The drawn style reads the depth, one to a pixel: no MSAA with it. (Nor FXAA unasked: it
+        // would wipe the faintest stars out.)
+        let smoothing = match graphics.get(Param::Style) {
+            0 => graphics.get(Param::Smoothing),
+            _ => graphics.get(Param::Smoothing) % 2,
+        };
         msaa.set_if_neq(if smoothing >= 2 {
             Msaa::Sample4
         } else {
@@ -683,23 +701,32 @@ fn ambient(
     loading: Option<Res<crate::loading::Loading>>,
     flown: Query<&crate::ship::Ship, With<crate::ship::Helmed>>,
     feet: Query<&Footing, With<Player>>,
+    descent: Res<crate::dig::descent::Descent>,
     mut ambient: ResMut<GlobalAmbientLight>,
-    mut open: Local<f32>,
+    (mut open, mut under): (Local<f32>, Local<f32>),
     mut budget: ResMut<crate::voxel::MeshBudget>,
 ) {
     if loading.is_none() {
         budget.0 = graphics.triangles();
     }
-    let usual: f32 = graphics.pick(Param::Ambient, &[60.0, 110.0, 160.0, 230.0, 320.0]);
-    // On a world, the sky and the ground around light what the star does not.
+    let usual: f32 = graphics.pick(Param::Ambient, &[90.0, 150.0, 215.0, 290.0, 380.0]);
+    // On a world, the sky and the ground around light what the star does not. (Less than they truly
+    // would, and no place without any: from one to the next the light is not to jump.)
     let frame = match flown.single() {
         Ok(ship) => Some(ship.frame),
         Err(_) => feet.single().ok().map(|f| f.frame),
     };
     let outdoors = matches!(frame, Some(mmo_protocol::nav::Frame::Ground { .. }));
     let wanted = if outdoors { 1.0 } else { 0.0 };
-    *open += (wanted - *open) * (1.0 - (-time.delta_secs() * 0.8).exp());
-    ambient.brightness = usual * (1.0 + 3.2 * *open);
+    *open += (wanted - *open) * (1.0 - (-time.delta_secs() * 0.4).exp());
+    // Down in the rock, hardly any of it comes.
+    let deep = if outdoors {
+        ((descent.depth - 1.5) / 7.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    *under += (deep - *under) * (1.0 - (-time.delta_secs() * 1.5).exp());
+    ambient.brightness = usual * (1.0 + 1.5 * *open) * (1.0 - 0.88 * *under);
     let (cold, plain) = (Vec3::new(0.6, 0.7, 1.0), Vec3::new(1.0, 0.95, 0.92));
     ambient.color = Color::srgb_from_array(cold.lerp(plain, *open).to_array());
 }
@@ -707,11 +734,12 @@ fn ambient(
 /// How strongly the star lights. Without its shadows it would light the station's inside through
 /// its hull: not aboard, then.
 fn sunlight(
+    time: Res<Time>,
     graphics: Res<Graphics>,
     helm: Option<Res<Helm>>,
     suit: Res<crate::suit::Suit>,
     feet: Query<&Footing, With<Player>>,
-    mut suns: Query<&mut DirectionalLight>,
+    mut suns: Query<(Ref<crate::system::Starlight>, &mut DirectionalLight)>,
 ) {
     let full = graphics.pick(
         Param::Sunlight,
@@ -727,10 +755,15 @@ fn sunlight(
     } else {
         full
     };
-    for mut sun in &mut suns {
-        if sun.illuminance != wanted {
-            sun.illuminance = wanted;
+    // Slowly from one to the other, as one steps in or out.
+    let k = 1.0 - (-1.8 * time.delta_secs()).exp();
+    for (star, mut sun) in &mut suns {
+        let left = wanted - sun.illuminance;
+        if left == 0.0 {
+            continue;
         }
+        let there = star.is_added() || left.abs() < full * 0.005;
+        sun.illuminance += if there { left } else { left * k };
     }
 }
 
@@ -885,6 +918,7 @@ mod tests {
                 let mut g = Graphics::default();
                 g.set(spec.param, value);
                 g.ground_split();
+                g.ground_near();
                 g.ground_speed();
                 g.ground_shadows();
                 g.lamps();

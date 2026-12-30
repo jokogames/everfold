@@ -69,7 +69,11 @@ fn escape(
     context: Res<crate::context::Context>,
     belt: Res<crate::inventory::Belt>,
     lift: Res<crate::station::lift::Lift>,
-    (counter, talk): (Res<crate::market::Counter>, Res<crate::givers::Talk>),
+    (counter, talk, tools): (
+        Res<crate::market::Counter>,
+        Res<crate::givers::Talk>,
+        Res<crate::dig::workshop::Tools>,
+    ),
 ) {
     // (Not while it is held: the keys forgotten below would seem pressed anew.)
     let pressed = typed
@@ -83,6 +87,7 @@ fn escape(
         || lift.open
         || counter.open
         || talk.open
+        || tools.open
         || typing.0.is_some();
     let was = pause.open;
     if pressed && !other {

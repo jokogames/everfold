@@ -375,7 +375,14 @@ fn despawn_menu(
 #[derive(Resource)]
 pub struct LastName(pub String);
 
-fn connect(commands: &mut Commands, status: &mut MenuStatus, server: &ServerAddress, name: &str) {
+/// `keep`: the name is the player's own, proposed again the next time.
+fn connect(
+    commands: &mut Commands,
+    status: &mut MenuStatus,
+    server: &ServerAddress,
+    name: &str,
+    keep: bool,
+) {
     if status.connecting {
         return;
     }
@@ -392,7 +399,9 @@ fn connect(commands: &mut Commands, status: &mut MenuStatus, server: &ServerAddr
     status.text = format!("{} {name}...", t("Boarding", "Embarquement de"));
     status.error = false;
     status.connecting = true;
-    crate::memory::keep_name(&name);
+    if keep {
+        crate::memory::keep_name(&name);
+    }
     commands.insert_resource(LastName(name.clone()));
     commands.insert_resource(Connection::open(server.0.clone(), name));
 }
@@ -433,7 +442,7 @@ fn buttons(
             field.queue_edit(bevy::text::TextEdit::Insert(random_name().into()));
         } else if connect_button {
             let name = field.value().to_string();
-            connect(&mut commands, &mut status, &server, &name);
+            connect(&mut commands, &mut status, &server, &name, true);
         }
     }
 }
@@ -455,7 +464,7 @@ fn enter_key(
         && let Ok(field) = fields.single()
     {
         let name = field.value().to_string();
-        connect(&mut commands, &mut status, &server, &name);
+        connect(&mut commands, &mut status, &server, &name, !auto);
     }
 }
 
@@ -484,9 +493,15 @@ fn receive(
     let Some(connection) = connection else {
         return;
     };
+    // While the station is built, what the server says waits: nothing is there yet to hear it.
+    if *screen.get() == Screen::Loading {
+        return;
+    }
     for event in connection.drain() {
         match event {
             NetEvent::Message(ServerMessage::Welcome(welcome)) => {
+                mmo_protocol::terrain::set_fine(welcome.ground);
+                mmo_protocol::terrain::settle(welcome.settled.clone());
                 status.text.clear();
                 commands.insert_resource(Session {
                     name: last_name.as_ref().map(|n| n.0.clone()).unwrap_or_default(),
@@ -540,6 +555,16 @@ fn receive(
                         .push(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::Known { .. } | ServerMessage::Befriended { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::people::People>()
+                        .news
+                        .push(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Done { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world
@@ -581,10 +606,40 @@ fn receive(
                     world.resource_mut::<crate::dig::DigNews>().0.push(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::Suit { .. }
+                | ServerMessage::Burst { .. }
+                | ServerMessage::Cracks { .. }
+                | ServerMessage::Fainted { .. }
+                | ServerMessage::Caches { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    let mut news = world.resource_mut::<crate::dig::descent::PerilNews>();
+                    news.0.push(message);
+                });
+            }
+            NetEvent::Message(message @ ServerMessage::Gear { .. }) => {
+                commands.queue(move |world: &mut World| {
+                    let mut tools = world.resource_mut::<crate::dig::workshop::Tools>();
+                    tools.said(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Gathered { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world
                         .resource_mut::<crate::caves::CaveNews>()
+                        .0
+                        .push(message);
+                });
+            }
+            NetEvent::Message(
+                message @ (ServerMessage::WorldPut { .. }
+                | ServerMessage::World { .. }
+                | ServerMessage::Made { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world
+                        .resource_mut::<crate::worlds::WorldNews>()
                         .0
                         .push(message);
                 });
@@ -619,6 +674,8 @@ fn receive(
                 ) {
                     let copy = message.clone();
                     commands.queue(move |world: &mut World| {
+                        let news = &mut world.resource_mut::<crate::worlds::WorldNews>().0;
+                        news.push(copy.clone());
                         world.resource_mut::<crate::logic::LogicNews>().0.push(copy);
                     });
                 }

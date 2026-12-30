@@ -19,10 +19,11 @@ use crate::lang::t;
 use crate::net::Connection;
 use crate::player::{CameraRig, Footing, Player};
 use crate::voxel::{AIR, Faces, Finish, Grid, Voxel};
+use crate::worlds::Worlds;
 use crate::{InGame, Screen};
 
 /// Each kind's colour, off then lit.
-pub const COLORS: [[f32; 3]; 21] = [
+pub const COLORS: [[f32; 3]; 22] = [
     [0.15, 0.45, 1.6], // AND, blue
     [0.2, 1.5, 0.45],  // OR, green
     [1.7, 0.18, 0.12], // NOT, red
@@ -44,6 +45,7 @@ pub const COLORS: [[f32; 3]; 21] = [
     [0.3, 1.1, 1.9],   // way to a beacon, as the beacon
     [1.8, 0.3, 0.2],   // obstacle, red
     [0.8, 1.2, 1.8],   // shutter, pale blue
+    [1.8, 1.4, 0.7],   // a world in a block, gold
 ];
 
 /// Links on one grid that make those far off not worth drawing.
@@ -88,6 +90,8 @@ pub struct Wiring {
     open: HashMap<(Option<u64>, Cell), Voxel>,
     /// The gate picked as a parent in build mode.
     parent: Option<(Option<u64>, Spot)>,
+    /// The ports of blocks that say they are on ([`crate::worlds`]).
+    pub ports: BTreeSet<(Option<u64>, Spot)>,
     /// The lasers on, as last told ([`crate::laser`]).
     pub firing: BTreeSet<(Option<u64>, Cell)>,
 }
@@ -258,6 +262,7 @@ fn receive(time: Res<Time>, mut news: ResMut<LogicNews>, mut wiring: ResMut<Wiri
                 wiring.links.remove(&Some(ship));
                 wiring.open.retain(|(s, _), _| *s != Some(ship));
                 wiring.firing.retain(|(s, _)| *s != Some(ship));
+                wiring.ports.retain(|(s, _)| *s != Some(ship));
             }
             _ => {}
         }
@@ -272,6 +277,14 @@ fn apply(time: Res<Time>, mut wiring: ResMut<Wiring>, mut bodies: Bodies) {
     let now = time.elapsed_secs_f64();
     let pending = std::mem::take(&mut wiring.pending);
     for (ship, spot, on, until) in pending {
+        if spot.port > 0 {
+            if on {
+                wiring.ports.insert((ship, spot));
+            } else {
+                wiring.ports.remove(&(ship, spot));
+            }
+            continue;
+        }
         let Some((_, mut body, _, _)) = bodies
             .iter_mut()
             .find(|(_, _, _, s)| s.map(|s| s.id) == ship)
@@ -313,6 +326,22 @@ fn apply(time: Res<Time>, mut wiring: ResMut<Wiring>, mut bodies: Bodies) {
     }
 }
 
+/// What V is for, of what is aimed at: the block, or of one that holds a world, the port nearest
+/// that may be linked. (The parent itself is let go.)
+fn linked_at(worlds: &Worlds, wiring: &Wiring, grid: &Grid, aim: &Aim) -> Spot {
+    let nearest = worlds.port(grid, aim, |_, _| true);
+    let parent = wiring.parent.filter(|(ship, _)| *ship == aim.ship);
+    if let Some((_, parent)) = parent
+        && nearest == Some(parent)
+    {
+        return parent;
+    }
+    let out = parent.is_none();
+    worlds
+        .port(grid, aim, |world, i| world.ports[i].out == out)
+        .unwrap_or(aim.spot(grid))
+}
+
 /// V in build mode: the gate aimed at becomes the parent; V on another voxel links it to it (or
 /// unlinks it); V on the parent again lets it go.
 fn link(
@@ -320,6 +349,7 @@ fn link(
     compas: Option<Res<Compas>>,
     connection: Option<Res<Connection>>,
     mut wiring: ResMut<Wiring>,
+    worlds: Res<Worlds>,
     bodies: Bodies,
 ) {
     let Some(compas) = compas else {
@@ -334,19 +364,21 @@ fn link(
     }
     let aimed = compas.aimed().and_then(|aim| {
         let (_, body, _, _) = bodies.get(aim.body).ok()?;
-        Some((&body.grid, aim.ship, aim.spot(&body.grid)))
+        let spot = linked_at(&worlds, &wiring, &body.grid, &aim);
+        Some((&body.grid, aim.ship, spot))
     });
     let Some((grid, ship, spot)) = aimed else {
         wiring.parent = None;
         return;
     };
-    let speaks = Kind::of(grid.at_spot(spot)).is_some_and(Kind::speaks);
+    let speaks = worlds.links(grid, ship, spot, true);
     match wiring.parent {
         Some(parent) if parent == (ship, spot) => wiring.parent = None,
         Some((of, from)) if of == ship => {
             // (Refused, the hint says why.)
             let there = wiring.is_linked(ship, from, spot);
-            if (there || logic::may_link(grid.at_spot(from), grid.at_spot(spot)))
+            let may = worlds.links(grid, ship, from, true) && worlds.links(grid, ship, spot, false);
+            if (there || may)
                 && let Some(connection) = &connection
             {
                 connection.send(ClientMessage::Link {
@@ -370,7 +402,7 @@ fn press(
     helm: Res<crate::ship::Helm>,
     connection: Option<Res<Connection>>,
     players: Query<(&Transform, &Footing), With<Player>>,
-    bodies: Bodies,
+    (bodies, worlds): (Bodies, Res<Worlds>),
     mut hints: Query<&mut Visibility, With<PressHint>>,
     mut at_one: ResMut<Aimed>,
 ) {
@@ -378,10 +410,24 @@ fn press(
     // The activator aimed at, and its middle.
     let switch = |aim: Aim| {
         let (_, body, at, _) = bodies.get(aim.body).ok()?;
-        let spot = aim.spot(&body.grid);
-        let is = Kind::of(body.grid.at_spot(spot)) == Some(Kind::Activator);
+        // (Or one behind a port of a block.)
+        let within = worlds.port(&body.grid, &aim, |world, i| {
+            let at = world.ports[i].at;
+            let mut paint = AIR;
+            if at.is_whole() {
+                let there = world.voxels.iter().find(|(cell, _)| *cell == at.cell);
+                paint = there.map_or(AIR, |(_, v)| *v);
+            } else if let Some((_, text)) = world.small.iter().find(|(cell, _)| *cell == at.cell)
+                && let Some(node) = mmo_protocol::small::Node::unpack(text)
+            {
+                paint = node.voxel(at.small).map_or(AIR, |(_, v)| v);
+            }
+            Kind::of(paint) == Some(Kind::Activator)
+        });
+        let spot = within.unwrap_or(aim.spot(&body.grid));
+        let is = within.is_some() || Kind::of(body.grid.at_spot(spot)) == Some(Kind::Activator);
         is.then(|| {
-            let middle = at.transform_point(body.grid.spot_box(spot).0);
+            let middle = at.transform_point(worlds.place(&body.grid, aim.ship, spot).0);
             (aim.ship, spot, middle)
         })
     };
@@ -491,7 +537,7 @@ fn draw(
     compas: Option<Res<Compas>>,
     wiring: Res<Wiring>,
     beams: Option<Res<Beams>>,
-    bodies: Bodies,
+    (bodies, worlds): (Bodies, Res<Worlds>),
     drawn: Query<Entity, With<LinkBeam>>,
     mut hints: Query<&mut Visibility, With<ParentHint>>,
     mut texts: Query<&mut Text, With<ParentText>>,
@@ -528,15 +574,21 @@ fn draw(
             };
             if let Some(links) = wiring.links.get(&grid) {
                 for (from, to) in links {
-                    let ((a, _), (b, side)) = (body.grid.spot_box(*from), body.grid.spot_box(*to));
+                    let (a, _) = worlds.place(&body.grid, grid, *from);
+                    let (b, side) = worlds.place(&body.grid, grid, *to);
                     if !(near(a) || near(b)) {
                         continue;
                     }
-                    let lit = body.grid.at_spot(*from);
-                    let Some(kind) = Kind::of(lit) else {
+                    let paint = body.grid.at_spot(from.block());
+                    let Some(kind) = Kind::of(paint) else {
                         continue;
                     };
-                    let mesh = &beams.links[kind.index()][logic::is_lit(lit) as usize];
+                    let lit = if from.port > 0 {
+                        wiring.ports.contains(&(grid, *from))
+                    } else {
+                        logic::is_lit(paint)
+                    };
+                    let mesh = &beams.links[kind.index()][usize::from(lit)];
                     // The line, and a thicker end where it comes to the child.
                     let way = (b - a).normalize_or_zero() * side;
                     // (As thin as the child is small.)
@@ -559,7 +611,7 @@ fn draw(
             if let Some((g, spot)) = wiring.parent
                 && g == grid
             {
-                let (c, side) = body.grid.spot_box(spot);
+                let (c, side) = worlds.place(&body.grid, grid, spot);
                 // A frame of light round it, its edges.
                 let r = side * 0.58;
                 for axis in 0..3 {
@@ -590,8 +642,9 @@ fn draw(
     // With a parent picked, what V would do of the voxel aimed at.
     let pair = wiring.parent.zip(compas.aimed()).and_then(|(parent, aim)| {
         let (_, body, _, _) = bodies.get(aim.body).ok()?;
-        let spot = aim.spot(&body.grid);
-        let paint = body.grid.at_spot(spot);
+        let spot = linked_at(&worlds, &wiring, &body.grid, &aim);
+        let may = worlds.links(&body.grid, parent.0, parent.1, true)
+            && worlds.links(&body.grid, aim.ship, spot, false);
         Some(if parent == (aim.ship, spot) {
             t("V: let this block go", "V : lâcher ce bloc")
         } else if parent.0 != aim.ship {
@@ -601,7 +654,7 @@ fn draw(
             )
         } else if wiring.is_linked(aim.ship, parent.1, spot) {
             t("V: unlink", "V : délier")
-        } else if logic::may_link(body.grid.at_spot(parent.1), paint) {
+        } else if may {
             t("V: link", "V : relier")
         } else {
             t(
@@ -611,6 +664,10 @@ fn draw(
         })
     });
     let line = match (wiring.parent.is_some(), name) {
+        _ if worlds.hint.is_some() => worlds.hint.clone().unwrap_or_default(),
+        (false, Some(name)) if compas.paint() == Some(Kind::World.paint()) => {
+            format!("{name}  ·  {}", worlds.in_hand())
+        }
         (true, _) => pair
             .unwrap_or(t(
                 "V on an active block: link it to the one picked",

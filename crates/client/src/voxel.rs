@@ -14,6 +14,7 @@ use bevy::platform::collections::{HashMap, HashSet};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 
 use mmo_protocol::small::{Node, SPLIT};
@@ -229,13 +230,33 @@ impl Grid {
     pub fn shape(&mut self, min: Vec3, max: Vec3, mut what: impl FnMut(Vec3) -> Option<Voxel>) {
         let lo = ((min - self.origin) / self.scale - 0.5).ceil().as_ivec3();
         let hi = ((max - self.origin) / self.scale - 0.5).floor().as_ivec3();
+        let (origin, scale) = (self.origin, self.scale);
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
-                for x in lo.x..=hi.x {
-                    let p = IVec3::new(x, y, z);
-                    if let Some(v) = what(self.center(p)) {
-                        self.set(p, v);
+                let mut from = lo.x;
+                // A chunk is looked for once for each row of it, not for each voxel.
+                while from <= hi.x {
+                    let (key, first) = split(IVec3::new(from, y, z));
+                    let to = hi.x.min((key.x + 1) * CHUNK - 1);
+                    let mut chunk = self.chunks.get_mut(&key);
+                    for x in from..=to {
+                        let p = IVec3::new(x, y, z);
+                        let Some(v) = what(origin + (p.as_vec3() + 0.5) * scale) else {
+                            continue;
+                        };
+                        if !self.small.is_empty() {
+                            self.small.remove(&p);
+                        }
+                        // (Air makes no chunk.)
+                        if chunk.is_none() && v != AIR {
+                            let empty = || Box::new([AIR; CHUNK_VOLUME]);
+                            chunk = Some(self.chunks.entry(key).or_insert_with(empty));
+                        }
+                        if let Some(chunk) = &mut chunk {
+                            chunk[first + (x - from) as usize] = v;
+                        }
                     }
+                    from = to + 1;
                 }
             }
         }
@@ -784,7 +805,7 @@ pub struct VoxelMaterials {
 
 impl VoxelMaterials {
     /// Gives a mesh its finish's material.
-    fn put_on(&self, part: &mut EntityCommands, finish: Finish) {
+    pub fn put_on(&self, part: &mut EntityCommands, finish: Finish) {
         match self.plain.get(&finish) {
             Some(plain) => part.insert(MeshMaterial3d(plain.clone())),
             None => part.insert(MeshMaterial3d(self.screen.clone())),
@@ -1005,15 +1026,17 @@ fn release_meshes(
 }
 
 /// Draws again the regions of voxel bodies that changed (all of a body's on its first frames),
-/// a frame's worth of triangles at a time.
+/// a frame's worth of triangles, and of time, at once.
 pub fn redraw_bodies(
     mut commands: Commands,
     mut bodies: Query<(Entity, &mut VoxelBody)>,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<VoxelMaterials>,
     most: Res<MeshBudget>,
+    loading: Option<Res<crate::loading::Loading>>,
 ) {
     let mut budget = most.0;
+    let (since, long) = (Instant::now(), crate::loading::a_piece(loading.is_some()));
     for (entity, mut body) in &mut bodies {
         // (Left untouched, so that what follows its changes does not run every frame.)
         if budget == 0 || (body.dirty.is_empty() && body.screens.is_empty()) {
@@ -1064,6 +1087,9 @@ pub fn redraw_bodies(
             if !parts.is_empty() {
                 body.drawn.insert(region, parts);
             }
+            if since.elapsed() > long {
+                budget = 0;
+            }
         }
     }
 }
@@ -1071,16 +1097,17 @@ pub fn redraw_bodies(
 /// A grid's meshes, shown under an entity spawned under `parent`, a few each frame; casting
 /// shadows or not (shadows are drawn again for every cascade: only what must hide the Sun casts
 /// them).
-pub fn spawn_grid(
+pub fn show_grid(
     parent: &mut ChildSpawnerCommands,
     grid: Grid,
+    meshes: Vec<(Finish, Mesh)>,
     queue: &mut MeshQueue,
     shadows: bool,
 ) {
     let holder = parent
         .spawn((Transform::default(), Visibility::default()))
         .id();
-    for (finish, mesh) in grid.meshes() {
+    for (finish, mesh) in meshes {
         queue.0.push_back((holder, finish, mesh, shadows));
     }
     // Kept, for what flies into it.

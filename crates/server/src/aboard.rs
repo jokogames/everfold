@@ -2,7 +2,8 @@
 //! told of it. The same for everyone, whether they are heard over the network or play alone.
 
 use mmo_protocol::{
-    ClientMessage, PROTOCOL_VERSION, ServerMessage, Welcome, is_valid_name, sol::STATION_NAME,
+    ClientMessage, PROTOCOL_VERSION, ServerMessage, VoxelEdit, Welcome, is_valid_name, logic::Kind,
+    small::SmallEdit, sol::STATION_NAME,
 };
 
 use crate::galaxy::{Carving, Galaxy, ShipEdit};
@@ -125,8 +126,11 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
             | ServerMessage::ShipMoved { .. }
             | ServerMessage::Edited { .. }
             | ServerMessage::Carved { .. }
+            | ServerMessage::WorldPut { .. }
             | ServerMessage::Dug { .. }
             | ServerMessage::Holes { .. }
+            | ServerMessage::Burst { .. }
+            | ServerMessage::Cracks { .. }
     )
 }
 
@@ -142,6 +146,7 @@ pub fn tick(galaxy: &mut Galaxy) -> Vec<ServerMessage> {
             .map(|(ship, place)| ServerMessage::ShipPlaced { ship, place }),
     );
     told.extend(galaxy.tick_moves());
+    told.extend(galaxy.tick_perils());
     told
 }
 
@@ -203,6 +208,45 @@ fn does(
             println!("{from}: {name} completed quest {quest}");
             galaxy.quest_done(name, &quest);
         }
+        // (One that holds a world says which: `PutWorld`.)
+        ClientMessage::Edit {
+            edit: VoxelEdit { voxel, .. },
+        }
+        | ClientMessage::Carve {
+            edit: SmallEdit { voxel, .. },
+        } if Kind::of(voxel) == Some(Kind::World) => {}
+        ClientMessage::Found { voxel, .. } if Kind::of(voxel) == Some(Kind::World) => {}
+        ClientMessage::MakeWorld {
+            ship,
+            from: a,
+            to: b,
+            name: called,
+        } => {
+            if let Some(world) = galaxy.make_world(presence, name, ship, (a, b), &called) {
+                println!("{from}: {name} puts {:?} cells in a block", world.size);
+                let world = Box::new(world);
+                told.push((To::Them, ServerMessage::Made { world }));
+            }
+        }
+        ClientMessage::MakeGalaxy { galaxy: which } => {
+            if let Some(world) = galaxy.make_galaxy(name, which) {
+                let world = Box::new(world);
+                told.push((To::Them, ServerMessage::Made { world }));
+            }
+        }
+        ClientMessage::PutWorld { ship, at, world } => {
+            let put = galaxy.put_world(presence, name, ship, at, world);
+            match put {
+                Ok(()) => told.push((To::Everyone, ServerMessage::WorldPut { ship, at, world })),
+                Err(still) => told.extend(still.into_iter().map(|message| (To::Them, message))),
+            }
+        }
+        ClientMessage::AskWorld { world } => {
+            if let Some(world) = galaxy.world(world) {
+                let world = Box::new(world.clone());
+                told.push((To::Them, ServerMessage::World { world }));
+            }
+        }
         ClientMessage::Edit { edit } if edit.ship.is_none() => {
             match galaxy.edit_as(name, edit) {
                 Ok(()) => told.push((To::Others, ServerMessage::Edited { edit })),
@@ -257,8 +301,12 @@ fn does(
                 told.push((To::Everyone, ServerMessage::Redrawn { ship }));
             }
         }
-        ClientMessage::Found { frame, voxel } => {
-            let id = galaxy.found_as(presence, name, frame, voxel);
+        ClientMessage::Found {
+            frame,
+            voxel,
+            height,
+        } => {
+            let id = galaxy.found_as(presence, name, frame, voxel, height);
             if let Some(base) = ship_of(galaxy, id) {
                 println!("{from}: {name} starts {} ({:?})", base.name, frame);
                 let ship = Box::new(base);
@@ -341,6 +389,11 @@ fn does(
             }
         }
         ClientMessage::Bookmark { beacon, kept } => galaxy.bookmark(name, beacon, kept),
+        ClientMessage::Friend { name: friend, kept } => galaxy.befriend(name, &friend, kept),
+        ClientMessage::Find { text } => {
+            let found = galaxy.find(name, &text);
+            told.push((To::Them, ServerMessage::Known { text, found }));
+        }
         ClientMessage::Link { ship, from, to } => {
             if let Some(made) = galaxy.link(presence, ship, from, to) {
                 let linked = ServerMessage::Linked {
@@ -363,12 +416,30 @@ fn does(
             }
         }
         ClientMessage::Dig { plot, stroke } => {
+            if galaxy.holds_breath(name) {
+                let others = galaxy.breathe(presence, name);
+                told.extend(others.into_iter().map(|m| (To::Others, m)));
+            }
             if let Some(got) = galaxy.dig(presence, name, plot, stroke) {
-                told.push((To::Everyone, ServerMessage::Dug { plot, stroke }));
+                told.push((
+                    To::Everyone,
+                    ServerMessage::Dug {
+                        plot,
+                        stroke,
+                        by: presence,
+                    },
+                ));
                 if !got.is_empty() {
                     told.push((To::Them, ServerMessage::Haul { got }));
                 }
             }
+            let loose = galaxy.take_news();
+            told.extend(loose.into_iter().map(|m| (To::Everyone, m)));
+        }
+        ClientMessage::Better { piece } => galaxy.better(name, piece),
+        ClientMessage::Breathe => {
+            let others = galaxy.breathe(presence, name);
+            told.extend(others.into_iter().map(|m| (To::Others, m)));
         }
         ClientMessage::Holes { tile } => {
             let plots = galaxy.holes(tile);
@@ -381,6 +452,8 @@ fn does(
             let mode = galaxy.mode(name);
             println!("{from}: {name} plays in {}", mode.name(false));
             told.push((To::Them, ServerMessage::Mode { mode }));
+            let gear = galaxy.gear(name);
+            told.push((To::Them, ServerMessage::Gear { gear }));
         }
         ClientMessage::IgnoreQuests { ignored } => galaxy.ignore_quests(name, ignored),
         ClientMessage::Deal { deal } => {

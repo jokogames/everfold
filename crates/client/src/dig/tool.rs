@@ -47,6 +47,8 @@ pub struct Kit {
     pub tool: Option<Tool>,
     /// The ground here may be dug, and one is on foot.
     pub can: bool,
+    /// The same, or one builds: the depths wear a suit all the same.
+    pub down: bool,
     aim: Option<Aim>,
     /// Digging now.
     pub at_it: bool,
@@ -77,7 +79,7 @@ impl Kit {
     }
 }
 
-fn start(
+pub(super) fn start(
     mut commands: Commands,
     mut kit: ResMut<Kit>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -99,16 +101,38 @@ fn start(
     let white = paint([0.2, 0.215, 0.24], 0.1, 0.5, 0.0);
     let dark = paint([0.04, 0.045, 0.06], 0.3, 0.5, 0.0);
     let hot = paint([1.0, 0.42, 0.12], 0.0, 0.5, 6.0);
+    let case = paint([0.62, 0.3, 0.07], 0.1, 0.6, 0.0);
+    let lamp = paint([1.0, 0.72, 0.3], 0.0, 0.5, 8.0);
+    let band = dark.clone();
     let mut cube = |x: f32, y: f32, z: f32| meshes.add(Cuboid::new(x, y, z));
-    let part = |mesh: Handle<Mesh>, paint: &Handle<StandardMaterial>, at: Transform| {
-        (
-            Mesh3d(mesh),
-            MeshMaterial3d(paint.clone()),
-            at,
-            NotShadowCaster,
-        )
-    };
     let at = Transform::from_xyz;
+    let mut parts = Vec::new();
+    let mut part = |tool, mesh: Handle<Mesh>, paint: &Handle<StandardMaterial>, at: Transform| {
+        parts.push((tool, mesh, paint.clone(), at));
+    };
+    // The pick: its handle, its foot in the hand; the head across its top.
+    let pick = Tool::Pick;
+    part(pick, cube(0.034, 0.62, 0.042), &grip, at(0.0, 0.25, 0.0));
+    part(pick, cube(0.056, 0.075, 0.1), &steel, at(0.0, 0.55, 0.0));
+    for (side, long) in [(-1.0f32, 0.2f32), (1.0, 0.17)] {
+        let turned = |turn: f32| Quat::from_rotation_x(side * turn);
+        let head = at(0.0, 0.545, side * 0.13).with_rotation(turned(0.2));
+        part(pick, cube(0.036, 0.046, long), &steel, head);
+        let point = at(0.0, 0.5, side * 0.265).with_rotation(turned(0.42));
+        part(pick, cube(0.024, 0.028, 0.13), &edge, point);
+    }
+    let laser = Tool::Laser;
+    part(laser, cube(0.085, 0.095, 0.3), &white, at(0.0, 0.0, 0.0));
+    part(laser, cube(0.05, 0.14, 0.055), &dark, at(0.0, -0.1, 0.09));
+    part(
+        laser,
+        cube(0.056, 0.056, 0.16),
+        &dark,
+        at(0.0, 0.005, -0.21),
+    );
+    part(laser, cube(0.07, 0.07, 0.03), &steel, at(0.0, 0.005, -0.28));
+    part(laser, cube(0.03, 0.03, 0.012), &hot, at(0.0, 0.005, -0.297));
+    part(laser, cube(0.09, 0.018, 0.16), &hot, at(0.0, 0.03, 0.01));
     commands
         .spawn((InGame, Held, Transform::default(), Visibility::Hidden))
         .with_children(|held| {
@@ -126,37 +150,25 @@ fn start(
                 // (Aside, for the tool in hand to be out of its light.)
                 at(-0.34, 0.16, -0.18),
             ));
-            held.spawn((Of(Tool::Pick), Transform::default(), Visibility::Hidden))
-                .with_children(|pick| {
-                    // The handle, its foot in the hand; the head across its top.
-                    pick.spawn(part(cube(0.034, 0.62, 0.042), &grip, at(0.0, 0.25, 0.0)));
-                    pick.spawn(part(cube(0.056, 0.075, 0.1), &steel, at(0.0, 0.55, 0.0)));
-                    for (side, long) in [(-1.0f32, 0.2f32), (1.0, 0.17)] {
-                        pick.spawn(part(
-                            cube(0.036, 0.046, long),
-                            &steel,
-                            at(0.0, 0.545, side * 0.13)
-                                .with_rotation(Quat::from_rotation_x(side * 0.2)),
-                        ));
-                        pick.spawn(part(
-                            cube(0.024, 0.028, 0.13),
-                            &edge,
-                            at(0.0, 0.5, side * 0.265)
-                                .with_rotation(Quat::from_rotation_x(side * 0.42)),
-                        ));
-                    }
-                });
-            held.spawn((Of(Tool::Laser), Transform::default(), Visibility::Hidden))
-                .with_children(|laser| {
-                    laser.spawn(part(cube(0.085, 0.095, 0.3), &white, at(0.0, 0.0, 0.0)));
-                    laser.spawn(part(cube(0.05, 0.14, 0.055), &dark, at(0.0, -0.1, 0.09)));
-                    laser.spawn(part(cube(0.056, 0.056, 0.16), &dark, at(0.0, 0.005, -0.21)));
-                    laser.spawn(part(cube(0.07, 0.07, 0.03), &steel, at(0.0, 0.005, -0.28)));
-                    laser.spawn(part(cube(0.03, 0.03, 0.012), &hot, at(0.0, 0.005, -0.297)));
-                    laser.spawn(part(cube(0.09, 0.018, 0.16), &hot, at(0.0, 0.03, 0.01)));
-                });
+            for tool in [Tool::Pick, Tool::Laser] {
+                held.spawn((Of(tool), Transform::default(), Visibility::Hidden))
+                    .with_children(|hand| {
+                        for (_, mesh, paint, at) in parts.iter().filter(|p| p.0 == tool) {
+                            hand.spawn((
+                                Mesh3d(mesh.clone()),
+                                MeshMaterial3d(paint.clone()),
+                                *at,
+                                NotShadowCaster,
+                            ));
+                        }
+                    });
+            }
         });
     commands.insert_resource(Bits {
+        case,
+        band,
+        lamp,
+        parts,
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
         beam: meshes.add(Cylinder::new(1.0, 1.0).mesh().resolution(10)),
         dust: MINERALS_AND_ROCK.map(|m| {
@@ -194,6 +206,7 @@ fn start(
         },
         children![
             (
+                Digging,
                 Pickable::IGNORE,
                 Node {
                     ..ui::panel(UiRect::axes(Val::Px(12.0), Val::Px(5.0)))
@@ -219,11 +232,17 @@ const MINERALS_AND_ROCK: [Option<Mineral>; 21] = {
 
 /// What is thrown about when one digs.
 #[derive(Resource)]
-struct Bits {
-    cube: Handle<Mesh>,
-    beam: Handle<Mesh>,
-    dust: [Handle<StandardMaterial>; 21],
-    light: Handle<StandardMaterial>,
+pub(super) struct Bits {
+    pub cube: Handle<Mesh>,
+    pub beam: Handle<Mesh>,
+    pub dust: [Handle<StandardMaterial>; 21],
+    /// Of the case with what one left at the bottom.
+    pub case: Handle<StandardMaterial>,
+    pub band: Handle<StandardMaterial>,
+    pub lamp: Handle<StandardMaterial>,
+    pub light: Handle<StandardMaterial>,
+    /// What the tools in hand are made of.
+    pub parts: Vec<(Tool, Handle<Mesh>, Handle<StandardMaterial>, Transform)>,
 }
 
 /// The tools before the view.
@@ -236,20 +255,23 @@ const LAMP: f32 = 260_000.0;
 #[derive(Component)]
 struct Of(Tool);
 #[derive(Component)]
-struct Panel;
+pub(super) struct Panel;
+/// What of the panel is not for one who builds.
+#[derive(Component)]
+pub(super) struct Digging;
 #[derive(Component)]
 struct Says;
 #[derive(Component)]
 struct Got;
 #[derive(Component)]
-struct Beam;
+pub(super) struct Beam;
 
 /// A bit of rock flying, and until when.
 #[derive(Component)]
-struct Bit {
-    speed: Vec3,
-    left: f32,
-    big: f32,
+pub(super) struct Bit {
+    pub speed: Vec3,
+    pub left: f32,
+    pub big: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -264,11 +286,12 @@ fn choose(
     walkers: Query<&Footing, With<Player>>,
     mut kit: ResMut<Kit>,
 ) {
-    let on_foot = helm.ship.is_none() && !ghost.on && !compas.is_some_and(|c| c.active);
+    let on_foot = helm.ship.is_none() && !ghost.on;
     let here = walkers.single().ok().map(|f| f.frame);
-    let can = on_foot && digs.site().is_some_and(|s| Some(s.frame) == here);
-    if kit.can != can {
-        kit.can = can;
+    let down = on_foot && digs.site().is_some_and(|s| Some(s.frame) == here);
+    let can = down && !compas.is_some_and(|c| c.active);
+    if (kit.can, kit.down) != (can, down) {
+        (kit.can, kit.down) = (can, down);
     }
     if !can {
         if kit.tool.is_some() {
@@ -350,6 +373,7 @@ fn strike(
     mouse: Res<Mouse>,
     digs: Res<Digs>,
     connection: Option<Res<Connection>>,
+    tools: Res<super::workshop::Tools>,
     mut kit: ResMut<Kit>,
     mut was_held: Local<bool>,
 ) {
@@ -369,7 +393,7 @@ fn strike(
     let Some(tool) = kit.tool.filter(|_| pressed && now >= kit.next) else {
         return;
     };
-    kit.next = now + tool.pace();
+    kit.next = now + tools.gear.pace(tool);
     kit.since = 0.0;
     let (Some(aim), Some(connection)) = (kit.aim, connection) else {
         return;
@@ -389,9 +413,9 @@ fn strike(
 
 /// Bits of rock where someone's stroke fell, and the laser's beam.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn dust(
+pub(super) fn dust(
     mut commands: Commands,
-    bits: Res<Bits>,
+    (bits, mut hands): (Res<Bits>, ResMut<super::hands::Given>),
     digs: ResMut<Digs>,
     kit: Res<Kit>,
     rig: Res<CameraRig>,
@@ -416,7 +440,8 @@ fn dust(
         Tool::Laser => 2,
         Tool::Ship => 14,
     };
-    for (at, stroke) in fresh.into_iter().take(room / 9) {
+    hands.0.extend_from_slice(&fresh);
+    for (at, stroke, _) in fresh.into_iter().take(room / 9) {
         let mineral = digs.at(at).and_then(|(_, _, m)| m);
         for k in 0..each(stroke.3) {
             // (Some of plain rock, whatever is there.)
@@ -513,8 +538,19 @@ fn fly(
     }
 }
 
+/// The pick so long after a blow: down at once, and slowly up again. From the eyes.
+pub(super) fn swung(since: f32) -> Transform {
+    let back = (since / 0.4).min(1.0);
+    let down = (1.0 - back) * (1.0 - back);
+    Transform::from_xyz(0.36 - 0.12 * down, -0.56 + 0.12 * down, -0.62 - 0.1 * down).with_rotation(
+        Quat::from_rotation_y(0.22 + 0.15 * down)
+            * Quat::from_rotation_x(0.12 - 1.05 * down)
+            * Quat::from_rotation_z(0.16),
+    )
+}
+
 /// Where the laser is held, from the eyes.
-const LASER_AT: Vec3 = Vec3::new(0.24, -0.2, -0.42);
+pub(super) const LASER_AT: Vec3 = Vec3::new(0.24, -0.2, -0.42);
 
 /// The tool in hand, before the view.
 #[allow(clippy::type_complexity)]
@@ -553,17 +589,7 @@ fn hold(
             continue;
         }
         *place = match of.0 {
-            Tool::Pick => {
-                // Down at once, and slowly up again.
-                let back = (kit.since / 0.4).min(1.0);
-                let down = (1.0 - back) * (1.0 - back);
-                Transform::from_xyz(0.36 - 0.12 * down, -0.56 + 0.12 * down, -0.62 - 0.1 * down)
-                    .with_rotation(
-                        Quat::from_rotation_y(0.22 + 0.15 * down)
-                            * Quat::from_rotation_x(0.12 - 1.05 * down)
-                            * Quat::from_rotation_z(0.16),
-                    )
-            }
+            Tool::Pick => swung(kit.since),
             _ => {
                 let shakes = if kit.at_it { 0.0025 } else { 0.0 };
                 let s = time.elapsed_secs() * 61.0;
@@ -589,13 +615,21 @@ fn say(
     mouse: Res<Mouse>,
     kit: ResMut<Kit>,
     mut panels: Query<&mut Visibility, With<Panel>>,
+    mut parts: Query<&mut Node, With<Digging>>,
     mut says: Query<&mut Text, (With<Says>, Without<Got>)>,
     mut gots: Query<&mut Text, (With<Got>, Without<Says>)>,
 ) {
     for mut panel in &mut panels {
         // (At a ship's controls, only what its laser got.)
-        let shown = kit.can || !kit.got.is_empty() || !kit.fresh.is_empty();
+        let shown = kit.down || !kit.got.is_empty() || !kit.fresh.is_empty();
         panel.set_if_neq(ui::shown(shown && !mouse.open));
+    }
+    let builds = kit.down && !kit.can;
+    let display = if builds { Display::None } else { Display::Flex };
+    for mut part in &mut parts {
+        if part.display != display {
+            part.display = display;
+        }
     }
     if !kit.can && kit.got.is_empty() && kit.fresh.is_empty() {
         return;

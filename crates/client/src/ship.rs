@@ -155,6 +155,8 @@ pub struct Ship {
     /// voxel. `frame` is then the one of who looks at it when they are on the same world, for it to
     /// be as solid to them as a ship is.
     pub base: Option<Frame>,
+    /// How high it stands over the ground of that frame: far under it when begun in a hole.
+    pub foot: f32,
     /// Ore in its hold.
     pub hold: u32,
     /// Until when (game clock) its laser is drawn on the asteroid.
@@ -287,6 +289,9 @@ pub struct Helm {
     pub said: Option<(String, f64)>,
     /// The launch under way: the waypoints left.
     launch: Vec<Vec3>,
+    /// The way into the hangar under way, the ship flying itself as at the launch: the points
+    /// left, and how fast it goes by each at most.
+    berth: Vec<(Vec3, f32)>,
     /// The laser held on the asteroid now, and when mining was last told to the server.
     pub mining: bool,
     /// What its scoop takes in now, of a nebula's gas, and how much a second.
@@ -333,6 +338,79 @@ impl Helm {
     pub fn launching(&self) -> usize {
         self.launch.len()
     }
+
+    /// Into the hangar by itself, along these points, from where it is.
+    pub fn berth(&mut self, from: Vec3, way: &[Vec3]) {
+        self.berth = berth_path(from, way);
+    }
+
+    pub fn berthing(&self) -> bool {
+        !self.berth.is_empty()
+    }
+
+    /// Not into the hangar after all: at rest where it is.
+    pub fn stop_berthing(&mut self) {
+        self.berth.clear();
+        self.easing = true;
+    }
+}
+
+/// How fast a ship comes to the hangar by itself: in the open, round the corners, inside; and how
+/// it gathers speed and brakes (m/s²).
+const COMING_HOME: f32 = 110.0;
+const ROUND_CORNERS: f32 = 38.0;
+const COMING_IN: f32 = 26.0;
+const GATHER: f32 = 32.0;
+
+/// A way with its corners rounded, wide in the open and close in the hangar.
+fn berth_path(from: Vec3, way: &[Vec3]) -> Vec<(Vec3, f32)> {
+    let mut path = Vec::new();
+    for (k, &corner) in way.iter().enumerate() {
+        let before = if k == 0 { from } else { way[k - 1] };
+        // Slow already as it comes by the mouth.
+        if before.z < rules::MOUTH_Z && corner.z > rules::MOUTH_Z {
+            let t = (rules::MOUTH_Z - before.z) / (corner.z - before.z);
+            path.push((before.lerp(corner, t), COMING_IN));
+        }
+        let Some(&after) = way.get(k + 1) else {
+            path.push((corner, 0.0));
+            break;
+        };
+        let (back, on) = (before - corner, after - corner);
+        let inside = rules::in_hangar(corner.to_array());
+        let (wide, pace) = if inside {
+            (12.0, 9.0)
+        } else {
+            (70.0, ROUND_CORNERS)
+        };
+        let wide = (back.length().min(on.length()) * 0.45).min(wide);
+        let (enter, leave) = (
+            corner + back.normalize_or_zero() * wide,
+            corner + on.normalize_or_zero() * wide,
+        );
+        for step in 0..=10 {
+            let t = step as f32 / 10.0;
+            let at = enter.lerp(corner, t).lerp(corner.lerp(leave, t), t);
+            path.push((at, pace));
+        }
+    }
+    path
+}
+
+/// How fast it may go along such a path from `at`: slow enough for each point ahead.
+fn berth_pace(at: Vec3, path: &[(Vec3, f32)]) -> f32 {
+    let mut pace = if rules::in_hangar(at.to_array()) {
+        COMING_IN
+    } else {
+        COMING_HOME
+    };
+    let (mut last, mut far) = (at, 0.0);
+    for &(point, slow) in path {
+        far += last.distance(point);
+        last = point;
+        pace = pace.min((slow * slow + 1.6 * GATHER * far).sqrt());
+    }
+    pace.max(1.0)
 }
 
 /// Whether the player is at a ship's controls.
@@ -455,6 +533,7 @@ fn spawn_ship(
             design: ship.design,
             fresh: ship.fresh,
             base: ship.base.then_some(ship.place.frame),
+            foot: ship.place.position[1],
             hold: ship.hold,
             laser_until: 0.0,
             frame: ship.place.frame,
@@ -682,6 +761,7 @@ fn news(
                         autopilot.cancel();
                     }
                     // In the hangar: out by itself, over the others, through the mouth.
+                    helm.berth.clear();
                     helm.launch = match at {
                         Some(p) if rules::in_hangar(p.to_array()) => launch_path(p),
                         _ => Vec::new(),
@@ -841,9 +921,16 @@ fn take_or_leave(
         .ship
         .and_then(|e| ships.get(e).ok())
         .is_some_and(|(_, s, ..)| matches!(s.frame, Frame::Ground { .. }) && s.warp.is_none());
+    // (In the hangar too, when the autopilot brought one to someone aboard: `join.rs`.)
+    let berthed = helm
+        .ship
+        .and_then(|e| ships.get(e).ok())
+        .is_some_and(|(_, s, at, _)| {
+            s.frame == Frame::Station && rules::in_hangar(at.translation.to_array())
+        });
     let pressed = keys.just_pressed(KeyCode::KeyF)
         || ((helm.ship.is_none() && !activator.0 || landed) && keys.just_pressed(KeyCode::KeyE))
-        || (landed && autopilot.phase == Phase::StepOut);
+        || ((landed || berthed) && autopilot.phase == Phase::StepOut);
     // (Out in their suit, they get back aboard by its thrusters: `suit.rs`.)
     if !pressed || compas.is_some_and(|c| c.active) || suit.on {
         return;
@@ -929,6 +1016,9 @@ fn take_or_leave(
                     place: place_in(at, ship.frame),
                 });
                 *footing = Footing::new(ship.frame);
+                if autopilot.phase == Phase::StepOut {
+                    autopilot.cancel();
+                }
                 send(ClientMessage::Pilot { ship: None });
                 helm.ship = None;
                 body.translation = p;
@@ -1284,6 +1374,44 @@ pub fn fly(
         at.rotation = at.rotation.slerp(Quat::IDENTITY, k.min(1.0));
         report(&mut helm, &connection, ship.id, &at, frame, dt);
         return;
+    }
+
+    // Coming into the hangar by itself (`join.rs`), as it left it: no push, only the way.
+    if frame != Frame::Station || autopilot.engaged() {
+        helm.berth.clear();
+    }
+    if helm.berthing() {
+        if stop {
+            helm.stop_berthing();
+        } else {
+            let pace = berth_pace(at.translation, &helm.berth)
+                .min(helm.velocity.length().max(4.0) + GATHER * dt);
+            let mut left = pace * dt;
+            let mut way = Vec3::ZERO;
+            while let Some(&(next, _)) = helm.berth.first() {
+                let to = next - at.translation;
+                way = to.normalize_or(way);
+                if to.length() > left {
+                    at.translation += way * left;
+                    break;
+                }
+                left -= to.length();
+                at.translation = next;
+                helm.berth.remove(0);
+            }
+            helm.velocity = if helm.berth.is_empty() {
+                Vec3::ZERO
+            } else {
+                way * pace
+            };
+            // Its nose along the way, level when it goes straight up or down.
+            if way.xz().length() > 0.25 {
+                let along = Transform::IDENTITY.looking_to(way, Vec3::Y).rotation;
+                at.rotation = at.rotation.slerp(along, (2.5 * dt).min(1.0));
+            }
+            report(&mut helm, &connection, ship.id, &at, frame, dt);
+            return;
+        }
     }
 
     // Out of the hangar (or not in it): the trip begun on foot goes on.
@@ -1781,18 +1909,7 @@ fn place_in_frames(
     });
     for (entity, mut ship, mut at, parent, mut seen, helmed) in &mut ships {
         if let Some(own) = ship.base {
-            let foot = Vec3::Y * mmo_protocol::BASE_FOOT;
-            let (frame, place) = match site.as_ref().and_then(|s| {
-                let (foot_of, turn) = s.seen_from_here(own)?;
-                Some((s.frame, Vec3::from_array(foot_of), Quat::from_array(turn)))
-            }) {
-                Some((frame, origin, turn)) => (
-                    frame,
-                    Transform::from_translation(origin + turn * foot)
-                        .with_rotation(turn.normalize()),
-                ),
-                None => (own, Transform::from_translation(foot)),
-            };
+            let (frame, place) = base_seen(site.as_ref(), own, ship.foot);
             if ship.frame != frame {
                 ship.frame = frame;
                 *at = place;
@@ -1990,9 +2107,76 @@ pub fn in_reach<'a>(
         .map(|(s, _)| s)
 }
 
+/// Where a base is drawn: in the frame of who looks, on the same world, or in its own.
+fn base_seen(site: Option<&Site>, own: Frame, foot: f32) -> (Frame, Transform) {
+    let foot = Vec3::Y * foot;
+    let seen = site.and_then(|s| Some((s.frame, s.seen_from_here(own)?)));
+    match seen {
+        Some((frame, (origin, turn))) => {
+            let turn = Quat::from_array(turn).normalize();
+            let at = Vec3::from_array(origin) + turn * foot;
+            (frame, Transform::from_translation(at).with_rotation(turn))
+        }
+        None => (own, Transform::from_translation(foot)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ship_comes_into_the_hangar_by_the_mouth_and_slows_down() {
+        let from = Vec3::new(95.0, 170.0, -1_588.0);
+        let mut way = Vec::new();
+        while let Some(next) =
+            mmo_protocol::drive::to_hangar(way.last().copied().unwrap_or(from).to_array())
+        {
+            way.push(Vec3::from(next));
+        }
+        let path = berth_path(from, &way);
+        assert_eq!(path.last(), Some(&(way[way.len() - 1], 0.0)));
+        let (mut last, mut k) = (from, 0);
+        for &(point, _) in &path {
+            let steps = (last.distance(point) / 2.0).ceil() as usize;
+            for step in 1..=steps {
+                let at = last.lerp(point, step as f32 / steps as f32);
+                // In by the mouth, clear of the floor, the ceiling and its sides.
+                if (at.z - rules::MOUTH_Z).abs() < 3.0 {
+                    assert!((20.0..32.0).contains(&at.y), "{at:?}");
+                    assert!(berth_pace(at, &path[k..]) < 40.0, "{at:?}");
+                }
+            }
+            last = point;
+            k += 1;
+        }
+        assert!(rules::in_hangar(last.to_array()));
+        assert!(berth_pace(last, &path[path.len() - 1..]) <= 1.0);
+    }
+
+    #[test]
+    fn a_base_begun_in_a_hole_is_seen_down_there_from_any_frame() {
+        let nav = nav::Nav::new();
+        let own = Frame::Ground {
+            body: 5,
+            face: 2,
+            cell: [6_108_526, 1_716_433],
+        };
+        let terrain = nav.body(5).unwrap().2;
+        let there = Site::new(terrain, own);
+        for foot in [mmo_protocol::BASE_FOOT, -43.0] {
+            // From elsewhere on that world, where the server has it.
+            let here = Site::new(terrain, there.frame_under(9.0, -14.0));
+            assert_ne!(here.frame, own);
+            let (frame, at) = base_seen(Some(&here), own, foot);
+            assert_eq!(frame, here.frame);
+            let (wanted, _) = here.point_of(own, [0.0, foot, 0.0]).unwrap();
+            assert!(at.translation.distance(Vec3::from_array(wanted)) < 0.01);
+            // And in its own frame, from anywhere else.
+            let (frame, at) = base_seen(None, own, foot);
+            assert_eq!((frame, at.translation), (own, Vec3::Y * foot));
+        }
+    }
 
     #[test]
     fn a_place_goes_and_comes_back() {

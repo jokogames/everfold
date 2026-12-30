@@ -44,7 +44,7 @@
 //!
 //! `MMO_EVERY=<seconds>` in the environment, with any of them: a picture (`<file>-<n>.png`) every
 //! so often too, and with `MMO_PRESS=<seconds>:<key>,...`, keys pressed at those moments (F9 for a
-//! right click in the middle of the view; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
+//! right click in the middle of the view; `AIM=<yaw>/<pitch>`; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -101,9 +101,10 @@ fn destination(scenario: &str) -> &str {
 
 /// What to open over the picture (`--show`): `settings:<page>`, `materials:<family>` (build mode,
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
-/// stars; the beacon picked, else the first bookmark), `menu:x,y` or
+/// stars, 3 the players; the beacon picked, else the first bookmark; `MMO_WHO` a player's card), `menu:x,y` or
 /// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
-/// trading post within reach; 1 the auctions).
+/// trading post within reach; 1 the auctions), `workshop` (where tools are bettered), `scan` (a pulse of
+/// the scanner).
 #[derive(Resource)]
 pub struct Show(pub Option<String>);
 
@@ -207,7 +208,7 @@ impl Plugin for CapturePlugin {
             Update,
             (
                 scenario,
-                trip,
+                (trip, join),
                 spacewalk,
                 drone,
                 (platform, views).before(crate::space::Step::Physics),
@@ -243,7 +244,7 @@ impl Plugin for CapturePlugin {
     }
 }
 
-/// `dig:<pick|laser|look|tunnel|down>[:<seconds>]`: by the nearest lode (a named player already on its world),
+/// `dig:<pick|laser|look|tunnel|down|here|beam|watch>[:<seconds>]`: by the nearest lode (a named player already on its world),
 /// digging into it for so long, the hole then looked at; or its mound only seen. `tunnel` walks on
 /// into what it digs, `down` digs at its own feet: where one stands is printed.
 #[allow(clippy::too_many_arguments)]
@@ -255,6 +256,8 @@ fn dig(
     mut kit: ResMut<crate::dig::tool::Kit>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut players: Query<(&mut Player, &mut Transform)>,
+    others: Query<&GlobalTransform, With<crate::others::Other>>,
+    places: Query<&GlobalTransform, Without<crate::others::Other>>,
     mut began: Local<f64>,
 ) {
     use mmo_protocol::dig::Tool;
@@ -281,6 +284,21 @@ fn dig(
             else {
                 return;
             };
+            if what == "watch" {
+                (*began, wanted.step) = (now + 3.0, 1);
+                return;
+            }
+            if matches!(what, "here" | "beam") {
+                let tool = if what == "here" {
+                    Tool::Pick
+                } else {
+                    Tool::Laser
+                };
+                kit.tool = Some(tool);
+                *began = now + 3.0;
+                wanted.step = 1;
+                return;
+            }
             let off = if what == "look" { 6.5 } else { 1.2 };
             let stand = middle + Vec3::Z * (lode.wide as f32 + off);
             at.translation = stand.with_y(site.height(stand.x, stand.z));
@@ -309,8 +327,29 @@ fn dig(
                 println!("dig: done, at {here:?}");
                 return;
             }
+            if what == "watch" {
+                // At whoever is nearest, if anyone.
+                let Some(Ok(root)) = digs.root().map(|e| places.get(e)) else {
+                    return;
+                };
+                let back = root.affine().inverse();
+                let off = (others.iter())
+                    .map(|o| back.transform_point3(o.translation()) - here)
+                    .min_by(|a, b| a.length().total_cmp(&b.length()));
+                if let Some(off) = off {
+                    rig.yaw = (-off.x).atan2(-off.z);
+                    rig.pitch = (off.y - 0.4).atan2(off.xz().length());
+                }
+                return;
+            }
             kit.alone = what != "look";
             let round = t * 2.3;
+            if matches!(what, "here" | "beam") {
+                // Straight on, then overhead.
+                rig.pitch = if t < 14.0 { -0.05 } else { 0.95 };
+                rig.pitch += (round * 0.73).cos() * 0.12;
+                return;
+            }
             rig.yaw = round.sin() * 0.3;
             rig.pitch = -0.3 + (round * 0.73).cos() * 0.32;
             match what {
@@ -447,10 +486,18 @@ fn series(
     whales: Query<(&crate::sights::Relic, &GlobalTransform)>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::sky::MainCamera>>,
     mut wheel: MessageWriter<bevy::input::mouse::MouseWheel>,
-    mut buttons: ResMut<ButtonInput<MouseButton>>,
+    (mut buttons, mut mouse, mut rig): (
+        ResMut<ButtonInput<MouseButton>>,
+        ResMut<crate::player::Mouse>,
+        Option<ResMut<CameraRig>>,
+    ),
     (mut since, mut taken, mut pressed): (Local<Option<f64>>, Local<u32>, Local<usize>),
 ) {
     let now = time.elapsed_secs_f64();
+    // (As if the window had the mouse: PUT and TAKE do nothing without it.)
+    if std::env::var_os("MMO_HOLD").is_some() && !mouse.kept {
+        (mouse.taken, mouse.kept) = (true, true);
+    }
     let t = now - *since.get_or_insert(now);
     if let Some(every) = std::env::var("MMO_EVERY")
         .ok()
@@ -493,7 +540,15 @@ fn series(
                 keys.release(key);
                 keys.press(key);
             }
+            "K" => {
+                keys.release(KeyCode::KeyK);
+                keys.press(KeyCode::KeyK);
+            }
             "G" => keys.press(KeyCode::KeyG),
+            "B" => keys.press(KeyCode::KeyB),
+            "C" => keys.press(KeyCode::KeyC),
+            "L" => keys.press(KeyCode::KeyL),
+            "U" => keys.press(KeyCode::KeyU),
             // Three notches of the wheel.
             "IN" | "OUT" => {
                 let Ok((window, _)) = windows_of.single() else {
@@ -580,6 +635,15 @@ fn series(
             "BACK" => {
                 keys.release(KeyCode::Backspace);
                 keys.press(KeyCode::Backspace);
+            }
+            // The look, yaw then pitch, radians.
+            look if look.starts_with("AIM=") => {
+                if let Some((yaw, pitch)) = look[4..].split_once('/')
+                    && let (Ok(yaw), Ok(pitch)) = (yaw.parse(), pitch.parse())
+                    && let Some(rig) = &mut rig
+                {
+                    (rig.yaw, rig.pitch) = (yaw, pitch);
+                }
             }
             "GO" => context.pick(false),
             "FOLLOW" => context.pick(true),
@@ -720,6 +784,10 @@ fn open_over(
     mut context: ResMut<crate::context::Context>,
     mut pause: ResMut<crate::pause::Pause>,
     mut counter: ResMut<crate::market::Counter>,
+    (mut tools, mut scanner): (
+        ResMut<crate::dig::workshop::Tools>,
+        ResMut<crate::dig::scanner::Scanner>,
+    ),
     (compas, mut belt, players, mut places): (
         Option<ResMut<crate::compas::Compas>>,
         ResMut<crate::inventory::Belt>,
@@ -743,6 +811,8 @@ fn open_over(
             settings.open = true;
         }
         ("pause", _) => pause.open = true,
+        ("workshop", _) => tools.open = true,
+        ("scan", _) => scanner.asked = true,
         ("market", tab) => {
             if !counter.show(tab.first() == Some(&1.0)) {
                 return;
@@ -767,6 +837,7 @@ fn open_over(
             places.view = match view.first().map_or(0, |v| *v as usize) {
                 1 => View::Kept,
                 2 => View::Stars,
+                3 => View::People,
                 _ => View::Here,
             };
             places.open = true;
@@ -774,6 +845,7 @@ fn open_over(
                 .get(1)
                 .map(|b| *b as u32)
                 .or(places.bookmarks.first().copied());
+            places.person = std::env::var("MMO_WHO").ok();
         }
         ("menu" | "infos", [x, y]) => {
             context.asked = Some(Vec2::new(*x, *y));
@@ -789,13 +861,15 @@ fn open_over(
 /// Seconds after arrival (the loading screen gone) when the picture is taken.
 fn after(scenario: &CaptureScenario) -> f64 {
     match scenario.name.as_deref() {
-        Some("board") => 30.0,
+        Some("board" | "hands") => 30.0,
         Some("launch" | "mine" | "suit") => 120.0,
         Some(
             "warp" | "portal" | "saturn" | "proxima" | "proxima-end" | "leap" | "return" | "panel"
             | "tunnel" | "stop" | "stopped" | "suit-saturn",
         ) => 600.0,
-        Some(s) if s.starts_with("trip") || s.starts_with("found") => 900.0,
+        Some(s) if s.starts_with("trip") || s.starts_with("found") || s.starts_with("join:") => {
+            900.0
+        }
         Some("ground") => 14.0,
         Some(s) if s.starts_with("dig:") => {
             let long = s.split(':').nth(2).and_then(|v| v.parse::<f64>().ok());
@@ -1086,6 +1160,88 @@ fn trip(
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path));
         taken.push(step);
+    }
+}
+
+/// `join:<name>`: to another player (an example of the bots, `someone`, has some stand there), a
+/// picture of the way every 15 seconds and one beside them. `MMO_STOP=<seconds>` stops it by X.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn join(
+    mut commands: Commands,
+    time: Res<Time>,
+    arrived: Res<crate::loading::Arrived>,
+    people: Res<crate::people::People>,
+    wanted: Res<Capture>,
+    mut join: ResMut<crate::join::Join>,
+    mut scenario: ResMut<CaptureScenario>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    travel: Res<crate::travel::Autopilot>,
+    players: Query<(&crate::player::Footing, &Transform), With<Player>>,
+    flown: Query<(&crate::ship::Ship, &Transform), With<crate::ship::Helmed>>,
+    (mut told, mut taken, mut over): (Local<f64>, Local<u32>, Local<Option<f64>>),
+) {
+    let Some(name) = scenario
+        .name
+        .as_deref()
+        .and_then(|s| s.strip_prefix("join:"))
+    else {
+        return;
+    };
+    let t = time.elapsed_secs_f64() - arrived.0;
+    let them = people.there(name);
+    let mut picture = |what: String| {
+        if let Some(path) = &wanted.0 {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(path.replace(".png", &format!("-{what}.png"))));
+        }
+    };
+    if scenario.step == 0 {
+        if t > 3.0 && them.is_some() {
+            println!("join: off to {name}, at {them:?}");
+            join.start(name);
+            scenario.step = 1;
+        } else if t > 40.0 {
+            println!("join: {name} is not there");
+            scenario.step = 9;
+        }
+        return;
+    }
+    if scenario.step != 1 {
+        return;
+    }
+    let stop = std::env::var("MMO_STOP")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok());
+    if over.is_none() && stop.is_some_and(|stop| t > stop) {
+        println!("join: X at {t:.1} s");
+        keys.press(KeyCode::KeyX);
+    }
+    if t - *told > 3.0 || (join.to().is_none() && over.is_none()) {
+        *told = t;
+        let (frame, at) = match (flown.single(), players.single()) {
+            (Ok((ship, at)), _) => (ship.frame, at.translation),
+            (_, Ok((footing, at))) => (footing.frame, at.translation),
+            _ => return,
+        };
+        println!(
+            "join: {t:.1} s, {:?} {:?}, one is at {at:.1?} in {frame:?}, they {:.0?} m away, {:?}",
+            join.plan(),
+            travel.phase,
+            them.and_then(|p| p.far),
+            travel.notice
+        );
+    }
+    if t > 15.0 * f64::from(*taken + 1) {
+        *taken += 1;
+        picture(format!("way{:02}", *taken));
+    }
+    if join.to().is_none() {
+        let since = *over.get_or_insert(t);
+        if t - since > 1.5 {
+            println!("join: over at {since:.1} s");
+            scenario.step = 9;
+        }
     }
 }
 
@@ -1597,6 +1753,7 @@ fn build_house(
         connection.send(mmo_protocol::ClientMessage::Found {
             frame: site.frame_under(door.x, door.y),
             voxel: 1,
+            height: 0.0,
         });
         return;
     }
@@ -1826,7 +1983,9 @@ fn scenario(
             }
             wanted.step = 1;
         }
-        (Some(name @ ("gates" | "gates-or" | "gates-switch")), 0) if elapsed > 1.0 => {
+        (Some(name @ ("gates" | "gates-or" | "gates-switch" | "worlds" | "hands")), 0)
+            if elapsed > 1.0 =>
+        {
             // A board of small gates, line after line: a switch, and what it goes through.
             use mmo_protocol::logic::{Kind, Spot};
             use mmo_protocol::small::{Small, SmallEdit};
@@ -1849,6 +2008,7 @@ fn scenario(
                         grain: 2,
                         at: [x % 4, y % 4, 3],
                     },
+                    port: 0,
                 };
                 let kinds = [
                     Kind::Activator,
@@ -1863,7 +2023,7 @@ fn scenario(
                 for y in 0..8 {
                     for x in 0..16 {
                         let kind = kinds[usize::from(if x == 0 { 0 } else { 1 + (x + y) % 7 })];
-                        let Spot { cell, small } = spot(x, y);
+                        let Spot { cell, small, .. } = spot(x, y);
                         body.carve(IVec3::from_array(cell), small, kind.paint());
                         connection.send(mmo_protocol::ClientMessage::Carve {
                             edit: SmallEdit {
@@ -1890,6 +2050,44 @@ fn scenario(
                 }
             }
             wanted.step = 1;
+        }
+        (Some("worlds"), 1) if elapsed > 3.0 => {
+            // That board put in a block, and three galaxies.
+            use mmo_protocol::ClientMessage;
+            use mmo_protocol::world::GalaxyIn;
+            if let Some(connection) = &pilot.connection {
+                connection.send(ClientMessage::MakeWorld {
+                    ship: None,
+                    from: [20, 5, -186],
+                    to: [23, 6, -186],
+                    name: String::new(),
+                });
+                for (kind, seed) in [(1, 0), (2, 0), (0, 7)] {
+                    let galaxy = GalaxyIn { kind, seed };
+                    connection.send(ClientMessage::MakeGalaxy { galaxy });
+                }
+            }
+            wanted.step = 2;
+        }
+        (Some("worlds"), 2) if elapsed > 4.5 => {
+            // (On a new galaxy, they are the first.) Each in a cell, and the first one small too.
+            use mmo_protocol::logic::Spot;
+            use mmo_protocol::small::Small;
+            if let Some(connection) = &pilot.connection {
+                let whole = (1..=4u32).map(|id| (Spot::from([19 + id as i32, 8, -186]), id));
+                let small = Small {
+                    grain: 1,
+                    at: [0; 3],
+                };
+                for (at, world) in whole.chain([(Spot::new([24, 6, -186], small), 1)]) {
+                    connection.send(mmo_protocol::ClientMessage::PutWorld {
+                        ship: None,
+                        at,
+                        world,
+                    });
+                }
+            }
+            wanted.step = 3;
         }
         (Some("small"), 0) if elapsed > 1.0 => {
             // Two globes of the same size, in cells and in voxels four times smaller; the second

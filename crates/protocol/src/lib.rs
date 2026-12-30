@@ -16,6 +16,7 @@ pub mod drone;
 pub mod exotic;
 pub mod galaxies;
 pub mod gas;
+pub mod gear;
 pub mod givers;
 pub mod laser;
 pub mod logic;
@@ -28,6 +29,7 @@ pub mod nav;
 pub mod nebulae;
 pub mod orbit;
 pub mod packed;
+pub mod perils;
 pub mod platform;
 pub mod powers;
 pub mod procgen;
@@ -44,12 +46,13 @@ pub mod starter;
 pub mod terrain;
 pub mod town;
 pub mod universe;
+pub mod world;
 
 use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 33;
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -181,10 +184,12 @@ pub enum ClientMessage {
         spot: Option<[f32; 3]>,
     },
     /// The first voxel of a new base, set on the ground of a world near the player: its frame is
-    /// that of the ground under it. Everyone is told with [`ServerMessage::ShipAdded`].
+    /// that of the ground under it, `height` how far over that ground's blocks it stands (below zero in
+    /// a hole dug there). Everyone is told with [`ServerMessage::ShipAdded`].
     Found {
         frame: nav::Frame,
         voxel: u8,
+        height: f32,
     },
     Climb {
         ship: u64,
@@ -195,6 +200,16 @@ pub enum ClientMessage {
         beacon: u32,
         kept: bool,
     },
+    /// Another player kept among one's friends, by their name, or no longer.
+    Friend {
+        name: String,
+        kept: bool,
+    },
+    /// The players this galaxy knows whose name has that in it, whether they are there or not
+    /// (answered by [`ServerMessage::Known`]).
+    Find {
+        text: String,
+    },
     /// A link from a logic voxel to another voxel of the same grid (the station's, or a ship's
     /// or a base's), or taken away when it was there ([`logic`]).
     Link {
@@ -202,6 +217,30 @@ pub enum ClientMessage {
         ship: Option<u64>,
         from: logic::Spot,
         to: logic::Spot,
+    },
+    /// A box of a grid, between two cells, made a block one may set ([`world`]); answered by
+    /// [`ServerMessage::Made`].
+    MakeWorld {
+        #[serde(default)]
+        ship: Option<u64>,
+        from: [i32; 3],
+        to: [i32; 3],
+        name: String,
+    },
+    /// The same with a whole galaxy, whatever its size.
+    MakeGalaxy {
+        galaxy: world::GalaxyIn,
+    },
+    /// Such a block set.
+    PutWorld {
+        #[serde(default)]
+        ship: Option<u64>,
+        at: logic::Spot,
+        world: world::Id,
+    },
+    /// What a block holds (answered by [`ServerMessage::World`]).
+    AskWorld {
+        world: world::Id,
     },
     /// E on an activator.
     Press {
@@ -241,6 +280,13 @@ pub enum ClientMessage {
     /// [`ServerMessage::Holes`]).
     Holes {
         tile: dig::Tile,
+    },
+    /// Told every [`perils::BREATH`] by who may be under the ground of a world, or whose suit is
+    /// worn (answered by [`ServerMessage::Suit`]).
+    Breathe,
+    /// One of the player's tools bettered, for what [`gear::price`] says.
+    Better {
+        piece: gear::Piece,
     },
 }
 
@@ -340,6 +386,9 @@ pub struct Ship {
     pub links: Vec<(logic::Spot, logic::Spot)>,
     #[serde(default)]
     pub lit: Vec<logic::Spot>,
+    /// Its blocks that hold a world, and which.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<(logic::Spot, world::Id)>,
     /// Special's platform: a base whose voxels are [`platform::plan`]'s; `voxels` has only what
     /// was changed since (0 where one was taken off).
     #[serde(default)]
@@ -380,6 +429,17 @@ impl Place {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type")]
 pub enum ServerMessage {
+    /// A block that holds a world set, its voxel with it.
+    WorldPut {
+        #[serde(default)]
+        ship: Option<u64>,
+        at: logic::Spot,
+        world: world::Id,
+    },
+    /// What a block holds.
+    World { world: Box<world::World> },
+    /// A world just made, for who asked.
+    Made { world: Box<world::World> },
     /// The handshake succeeded: who the player is, and where they are.
     Welcome(Box<Welcome>),
     /// The handshake failed; the server closes the connection after it.
@@ -459,6 +519,10 @@ pub enum ServerMessage {
     Done { quest: String, paid: u64 },
     /// What is offered at the auctions, and whether what was asked was done (sent to who asked).
     Market { lots: Vec<market::Lot>, done: bool },
+    /// Who has that in their name, of all those who ever came (sent to who asked).
+    Known { text: String, found: Vec<Known> },
+    /// Another player took this one among their friends (sent to them alone).
+    Befriended { by: String },
     /// Someone took a player's lot (sent to everyone): what its seller has now.
     Sold {
         lot: market::Lot,
@@ -468,6 +532,8 @@ pub enum ServerMessage {
     Dug {
         plot: dig::Plot,
         stroke: dig::Stroke,
+        /// Whose, by their presence; 0 for rock that fell.
+        by: u64,
     },
     /// What the player's last stroke brought them (sent to them alone).
     Haul { got: Vec<(market::Good, u64)> },
@@ -476,6 +542,27 @@ pub enum ServerMessage {
         tile: dig::Tile,
         plots: Vec<(dig::Plot, Vec<dig::Stroke>)>,
     },
+    /// What is left of the player's suit, 0 to 1, what wears it, and what just hit it (sent to them
+    /// alone, as all that is under the ground).
+    Suit {
+        left: f32,
+        by: Option<perils::Peril>,
+        hit: Option<perils::Peril>,
+    },
+    /// A pocket of gas opened, in a plot's frame: how wide it is.
+    Burst {
+        plot: dig::Plot,
+        at: [f32; 3],
+        wide: f32,
+    },
+    /// Rock cracks overhead: it falls in [`perils::CRACKS`].
+    Cracks { plot: dig::Plot, at: [f32; 3] },
+    /// Their suit gone, the player was brought back up there.
+    Fainted { place: Place },
+    /// What the player digs with now (sent to them alone).
+    Gear { gear: gear::Gear },
+    /// All they left at the bottom of the worlds.
+    Caches { caches: Vec<perils::Cache> },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -509,6 +596,12 @@ pub struct Welcome {
     /// How finely one may build here: how many times a cell may be halved.
     #[serde(default)]
     pub grain: u8,
+    /// How fine the ground of the worlds is here ([`terrain::set_fine`]).
+    #[serde(default)]
+    pub ground: u8,
+    /// The ground that stays as it was before it went finer, built on already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settled: Vec<terrain::Settled>,
     /// The ships built so far.
     #[serde(default)]
     pub ships: Vec<Ship>,
@@ -523,6 +616,12 @@ pub struct Welcome {
     pub station_links: Vec<(logic::Spot, logic::Spot)>,
     #[serde(default)]
     pub station_lit: Vec<logic::Spot>,
+    /// Its blocks that hold a world, and which.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub station_blocks: Vec<(logic::Spot, world::Id)>,
+    /// The worlds they made, and their names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worlds: Vec<(world::Id, String)>,
     /// The ore taken out of the caves so far: each cave by its frame, and its cells.
     #[serde(default)]
     pub gathered: Vec<(nav::Frame, Vec<[i32; 3]>)>,
@@ -535,7 +634,31 @@ pub struct Welcome {
     /// Whether they left the quests aside.
     #[serde(default)]
     pub quests_ignored: bool,
+    /// The players they keep as friends, by their names.
+    #[serde(default)]
+    pub friends: Vec<String>,
+    /// Whether the autopilot may take one to another player here.
+    #[serde(default)]
+    pub joins: bool,
+    /// What they left at the bottom of the worlds, to be fetched.
+    #[serde(default)]
+    pub caches: Vec<perils::Cache>,
+    /// What they dig with.
+    #[serde(default)]
+    pub gear: gear::Gear,
 }
+
+/// Someone who came to this galaxy, there now or not.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    pub name: String,
+    #[serde(default)]
+    pub bot: bool,
+}
+
+/// How many friends one keeps, and how many are found by a search, at most.
+pub const MAX_FRIENDS: usize = 200;
+pub const MAX_FOUND: usize = 30;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct GalaxyInfo {

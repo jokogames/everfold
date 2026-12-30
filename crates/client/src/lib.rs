@@ -25,7 +25,9 @@ mod graphics;
 mod hud;
 mod human;
 mod inventory;
+mod join;
 mod journal;
+mod lamps;
 mod landmark;
 mod lang;
 mod laser;
@@ -39,10 +41,12 @@ mod names;
 mod net;
 mod others;
 mod pause;
+mod people;
 mod phone;
 mod pilot;
 mod places;
 mod player;
+mod portrait;
 mod powers;
 mod relativity;
 mod settings;
@@ -56,6 +60,7 @@ mod suit;
 mod system;
 mod terrain;
 mod tips;
+mod toon;
 mod touch;
 mod town;
 mod trail;
@@ -71,6 +76,7 @@ mod way;
 mod web;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod window_icon;
+mod worlds;
 mod yard;
 
 use bevy::prelude::*;
@@ -307,7 +313,7 @@ pub fn main() {
             ),
             voxel::VoxelPlugin,
             compas::CompasPlugin,
-            others::OthersPlugin,
+            (others::OthersPlugin, people::PeoplePlugin, join::JoinPlugin),
             ship::ShipPlugin,
         ))
         .add_plugins(asteroid::AsteroidPlugin)
@@ -317,11 +323,11 @@ pub fn main() {
                 capture: silent,
             },
             settings::SettingsPlugin,
-            lens::LensPlugin,
+            (lens::LensPlugin, toon::ToonPlugin, lamps::LampsPlugin),
             context::ContextPlugin,
             fauna::FaunaPlugin,
             entry::EntryPlugin,
-            (logic::LogicPlugin, laser::LaserPlugin),
+            (logic::LogicPlugin, laser::LaserPlugin, worlds::WorldsPlugin),
         ))
         .add_plugins((travel::TravelPlugin, pilot::PilotPlugin))
         .add_plugins(sound::SoundPlugin { silent })

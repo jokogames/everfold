@@ -273,9 +273,19 @@ async fn play(
         write.send(Message::text(encode(&message))).await?;
     }
 
+    // What there is to tell them alone (a new friend, a sale) comes while they do nothing too.
+    let mut told_alone = tokio::time::interval(Duration::from_secs(1));
+    told_alone.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let frame = tokio::select! {
             frame = read.next() => frame,
+            _ = told_alone.tick(), if !bot => {
+                let told = galaxy.lock().await.take_told(name);
+                for message in told {
+                    write.send(Message::text(encode(&message))).await?;
+                }
+                continue;
+            }
             message = heard.recv() => {
                 match message {
                     // The bots do not look at how others move, nor at what they lay: with many of
@@ -347,6 +357,37 @@ mod tests {
                 return decode(&text).unwrap();
             }
         }
+    }
+
+    #[tokio::test]
+    async fn one_who_does_nothing_hears_of_a_new_friend() {
+        let dir = std::env::temp_dir().join(format!("mmo-befriended-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let galaxy = Arc::new(Mutex::new(Galaxy::load_or_create(&dir, "test", 1).unwrap()));
+        let (news, _) = broadcast::channel::<News>(64);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((stream, address)) = listener.accept().await {
+                spawn_connection(stream, address, galaxy.clone(), news.clone());
+            }
+        });
+        let mut idle = connect(port, "Idle").await;
+        assert!(matches!(next(&mut idle).await, ServerMessage::Welcome(_)));
+        let mut other = connect(port, "Other").await;
+        assert!(matches!(next(&mut other).await, ServerMessage::Welcome(_)));
+        let friend = ClientMessage::Friend {
+            name: "Idle".into(),
+            kept: true,
+        };
+        other.send(Message::text(encode(&friend))).await.unwrap();
+        loop {
+            if let ServerMessage::Befriended { by } = next(&mut idle).await {
+                assert_eq!(by, "Other");
+                break;
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]

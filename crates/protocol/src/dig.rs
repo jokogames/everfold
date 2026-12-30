@@ -178,6 +178,11 @@ impl Stroke {
     }
 }
 
+/// A column of the ground at its finest, or at the lattice's own grain where the ground is finer than
+/// that ([`Rock::per`]), counted over the whole face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Fine(pub [i64; 2]);
+
 /// Regions of the ground, each with a lode or none, are this power of two of columns a side.
 const SPAN: u32 = 8;
 /// Out of a hundred, so many have one.
@@ -197,6 +202,17 @@ pub struct Lode {
     /// Its minerals, and how deep one gives way to the next.
     pub minerals: [Mineral; 3],
     pub turns: [f64; 2],
+}
+
+impl Lode {
+    /// How far its seam is aside of its middle, so deep: it winds as it goes down.
+    pub fn winds(&self, deep: f64) -> [f64; 2] {
+        [11, 12].map(|k| {
+            noise(self.seed.wrapping_add(k), [deep / 11.0, 0.37, 0.71])
+                * 9.0
+                * (deep / 10.0).min(1.0)
+        })
+    }
 }
 
 /// The lode of a region of a world, if it has one there.
@@ -249,6 +265,83 @@ fn lode_in(
     })
 }
 
+/// Pockets of gas: one at most in a cell of so many metres (and columns) a side, in so many out of
+/// a hundred, and none less deep than this.
+const POCKET_CELL: f64 = 4.0;
+const POCKET_COLUMNS: i64 = (POCKET_CELL / BLOCK) as i64;
+const POCKETS: u64 = 11;
+const POCKETS_UNDER: f64 = 5.0;
+
+/// Geodes: one at most in a plot's width and as much of its depth, in so many out of a hundred, the
+/// ground's top this far over its middle at least, metres.
+const GEODE_HIGH: f64 = 16.0;
+const GEODES: u64 = 17;
+const GEODES_UNDER: f64 = 14.0;
+/// How thick the mineral is round one, metres.
+const SHELL: f64 = 0.5;
+
+/// A hollow in the rock lined with crystals: some are caves one walks in.
+#[derive(Clone, Debug)]
+pub struct Geode {
+    /// Its middle, in the plot's frame; how high that is; how wide it is on average, metres.
+    pub at: V3,
+    pub height: f64,
+    pub wide: f64,
+    pub mineral: Mineral,
+    seed: u64,
+    crystals: Vec<Crystal>,
+}
+
+/// A six-sided needle: from its foot in the wall, along, and two ways across.
+#[derive(Clone, Debug)]
+struct Crystal {
+    foot: V3,
+    along: V3,
+    across: [V3; 3],
+    long: f64,
+    thick: f64,
+}
+
+impl Crystal {
+    /// How far within it a point is.
+    fn within(&self, at: V3) -> f64 {
+        let off = orbit::sub(at, self.foot);
+        let s = orbit::dot(off, self.along);
+        if s < -0.8 || s > self.long {
+            return -1.0;
+        }
+        let point = ((self.long - s) / (self.long * 0.28)).min(1.0);
+        let far = (self.across.iter())
+            .map(|a| orbit::dot(off, *a).abs())
+            .fold(0.0, f64::max);
+        self.thick * point - far
+    }
+}
+
+impl Geode {
+    /// Whether one may stand in it.
+    pub fn is_cave(&self) -> bool {
+        self.wide > 4.0
+    }
+
+    /// How far a point is from its hollow: below zero inside, its crystals left out.
+    fn far(&self, at: V3) -> f64 {
+        let off = orbit::sub(at, self.at);
+        let far = orbit::length(off);
+        if far > self.wide * 1.3 + 2.0 {
+            return far - self.wide * 1.15;
+        }
+        let way = orbit::scale(off, 1.4 / far.max(0.01));
+        far - self.wide * (1.0 + 0.15 * noise(self.seed, way))
+    }
+
+    fn crystal(&self, at: V3) -> f64 {
+        (self.crystals.iter())
+            .map(|c| c.within(at))
+            .fold(-1.0, f64::max)
+    }
+}
+
 /// How far from a city's middle its ground is its people's, metres.
 pub const TOWN: f64 = 1_200.0;
 
@@ -270,6 +363,91 @@ pub fn lodes_near(terrain: &Terrain, makeup: &Makeup, body: u32, dir: V3, reach:
     found
 }
 
+/// What the scanner hears through the rock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Echo {
+    Vein(Mineral),
+    Geode(Mineral),
+    /// A geode one may walk in.
+    Cave(Mineral),
+    Gas,
+}
+
+/// So near, metres, one hears the pockets of gas.
+pub const GAS_HEARD: f64 = 12.0;
+
+/// What there is within `hears` metres of a point of the ground (from the world's centre), nearest
+/// first, and where: from the centre too.
+pub fn echoes(
+    terrain: &Terrain,
+    makeup: &Makeup,
+    body: u32,
+    from: V3,
+    hears: f64,
+) -> Vec<(Echo, V3)> {
+    let mut found: Vec<(Echo, V3)> = Vec::new();
+    let dir = orbit::scale(from, 1.0 / orbit::length(from));
+    for lode in lodes_near(terrain, makeup, body, dir, hears) {
+        let (foot, _) = Site::new(*terrain, lode.frame).placed();
+        let [a, b] = lode.turns;
+        // (In the frame of the plot its seam is drawn in.)
+        let Some(plot) = Plot::of(lode.frame) else {
+            continue;
+        };
+        let site = Site::new(*terrain, plot.frame());
+        let (origin, turned) = site.placed();
+        let middle = rotate(conjugate(turned), orbit::sub(foot, origin));
+        for (mineral, deep) in lode
+            .minerals
+            .into_iter()
+            .zip([a / 2.0, (a + b) / 2.0, b + 5.0])
+        {
+            let [x, z] = lode.winds(deep);
+            let at = orbit::add(middle, [x, -deep, z]);
+            found.push((Echo::Vein(mineral), orbit::add(origin, rotate(turned, at))));
+        }
+    }
+    // The plots about.
+    let (face, cell) = terrain.cell_of(dir);
+    let round = (hears / (f64::from(CHUNK) * BLOCK)).ceil() as i64;
+    for dx in -round..=round {
+        for dy in -round..=round {
+            let side = |k: usize, d: i64| u32::try_from(i64::from(cell[k] / CHUNK) + d);
+            let (Ok(x), Ok(y)) = (side(0, dx), side(1, dy)) else {
+                continue;
+            };
+            let plot = Plot { body, face, x, y };
+            if !plot.is_sound(terrain) {
+                continue;
+            }
+            let rock = Rock::new(terrain, makeup, plot);
+            for geode in rock.geodes() {
+                let echo = if geode.is_cave() {
+                    Echo::Cave(geode.mineral)
+                } else {
+                    Echo::Geode(geode.mineral)
+                };
+                found.push((echo, rock.from_centre(geode.at)));
+            }
+            if dx.abs() <= 1 && dy.abs() <= 1 {
+                let here = rotate(conjugate(rock.turn), orbit::sub(from, rock.foot));
+                for (at, height, wide) in rock.pockets_near(here, GAS_HEARD) {
+                    let p = rock.locate(at);
+                    let there = rock.ground(p.fine) - height > POCKETS_UNDER + 1.0;
+                    let at = rock.from_centre(at);
+                    if there && wide > 0.4 && !found.iter().any(|f| f.1 == at) {
+                        found.push((Echo::Gas, at));
+                    }
+                }
+            }
+        }
+    }
+    let far = |at: &V3| orbit::length(orbit::sub(*at, from));
+    found.retain(|(_, at)| far(at) < hears);
+    found.sort_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
+    found
+}
+
 /// The rock of a plot, before anyone dug it.
 #[derive(Clone)]
 pub struct Rock {
@@ -280,13 +458,16 @@ pub struct Rock {
     turn: [f64; 4],
     /// The lode of its region, and where its middle is in the plot's frame.
     lode: Option<(Lode, V3)>,
+    /// The geodes under it, from the highest.
+    geodes: Vec<Geode>,
 }
 
-/// A point of a plot: which column it is in (counted over the whole face), how high it is above the
-/// mean radius, and where in the plot's frame.
+/// A point of a plot: which column it is in (counted over the whole face), of those that name places
+/// and of the ground's own, how high it is above the mean radius, and where in the plot's frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Point {
     pub column: [i64; 2],
+    pub fine: Fine,
     pub height: f64,
     pub at: V3,
 }
@@ -311,14 +492,22 @@ impl Rock {
             })
             // (Out of reach of all of it, mound and seam.)
             .filter(|(_, at)| at[0].hypot(at[2]) < 40.0);
-        Rock {
+        let mut rock = Rock {
             plot,
             terrain: *terrain,
             makeup: *makeup,
             foot,
             turn,
             lode,
-        }
+            geodes: Vec::new(),
+        };
+        let top = rock.top([plot.x, plot.y].map(|k| i64::from(k * CHUNK + CHUNK / 2)));
+        let slice = |depth: f64| ((top - depth) / GEODE_HIGH).floor() as i64;
+        rock.geodes = (slice(DEEPEST)..=slice(GEODES_UNDER))
+            .rev()
+            .filter_map(|k| rock.geode_of(k, top))
+            .collect();
+        rock
     }
 
     /// Whether a lode's mound stands on it.
@@ -349,6 +538,7 @@ impl Rock {
         );
         Point {
             column: across.map(|k| k.floor() as i64),
+            fine: self.fine(across),
             height,
             at: rotate(conjugate(self.turn), orbit::sub(out, self.foot)),
         }
@@ -360,8 +550,10 @@ impl Rock {
         let far = orbit::length(out);
         let (_, s, t) = face_of(orbit::scale(out, 1.0 / far));
         let n = f64::from(Terrain::columns(self.terrain.deepest()));
+        let across = [s, t].map(|k| (k + 1.0) * 0.5 * n);
         Point {
-            column: [s, t].map(|k| ((k + 1.0) * 0.5 * n).floor() as i64),
+            column: across.map(|k| k.floor() as i64),
+            fine: self.fine(across),
             height: far - self.terrain.radius,
             at,
         }
@@ -378,7 +570,29 @@ impl Rock {
         }
     }
 
-    /// How high a column of blocks stands above the mean radius.
+    /// How many times the ground's blocks are halved here: no finer than the lattice.
+    fn halved(&self) -> u8 {
+        self.terrain.fine.min((BLOCK / LATTICE).log2() as u8)
+    }
+
+    /// How many of the ground's own columns there are along the side of one that names a place.
+    pub fn per(&self) -> i64 {
+        1 << self.halved()
+    }
+
+    /// The ground's own column so many columns (and parts of one) across the face.
+    pub fn fine(&self, across: [f64; 2]) -> Fine {
+        Fine(across.map(|k| (k * self.per() as f64).floor() as i64))
+    }
+
+    /// How high the ground stands above the mean radius, there.
+    pub fn ground(&self, Fine([i, j]): Fine) -> f64 {
+        let level = self.terrain.deepest() + self.halved();
+        self.terrain.column(level, self.plot.face, i, j).1
+    }
+
+    /// How high a column of those that name places stands above the mean radius: about where the
+    /// ground is.
     pub fn top(&self, column: [i64; 2]) -> f64 {
         self.terrain
             .column(self.terrain.deepest(), self.plot.face, column[0], column[1])
@@ -402,10 +616,197 @@ impl Rock {
         (top - off[1]) * 0.6
     }
 
-    /// The density of the rock at a point, nothing dug: above zero inside. `top`: its column's.
+    /// The cell of a point among those that may hold a pocket of gas: as wide as a quarter of a plot,
+    /// each keeping its own within it.
+    fn cell(p: &Point) -> [i64; 3] {
+        let [i, j] = p.column.map(|k| k.div_euclid(POCKET_COLUMNS));
+        [i, j, (p.height / POCKET_CELL).floor() as i64]
+    }
+
+    /// The pocket of gas of a cell: its middle, how high it is above the mean radius, how wide.
+    fn pocket_of(&self, cell: [i64; 3]) -> Option<(V3, f64, f64)> {
+        let seed = self.terrain.seed ^ 0x6A5 ^ u64::from(self.plot.face) << 40;
+        let of = |k: i64| (k as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25);
+        let seed = seed ^ of(cell[0]) ^ of(cell[1]).rotate_left(21) ^ of(cell[2]).rotate_left(42);
+        let mut rng = Rng::new(seed);
+        if rng.next_u64() % 100 >= POCKETS {
+            return None;
+        }
+        let wide = rng.range64(0.9, 1.65);
+        let room = POCKET_CELL / 2.0 - 0.3 - wide;
+        let mut off = || rng.range64(-room, room);
+        let columns = POCKET_COLUMNS as f64;
+        let across = [cell[0], cell[1]].map(|k| (k as f64 + 0.5 + off() / POCKET_CELL) * columns);
+        let height = (cell[2] as f64 + 0.5) * POCKET_CELL + off();
+        let at = self.point(across, height).at;
+        Some((at, height, wide * self.fits(across, height)))
+    }
+
+    /// Columns are narrower and askew away from the middle of a face: how much smaller a ball must
+    /// be there to keep within its own.
+    fn fits(&self, across: [f64; 2], height: f64) -> f64 {
+        let at = self.point(across, height).at;
+        let side = |k: usize| {
+            let mut to = across;
+            to[k] += 1.0;
+            orbit::sub(self.point(to, height).at, at)
+        };
+        let (a, b) = (side(0), side(1));
+        let (long, wider) = (orbit::length(a), orbit::length(b));
+        let area = (long * wider).powi(2) - orbit::dot(a, b).powi(2);
+        (area.max(0.0).sqrt() / long.max(wider) / BLOCK).min(1.0)
+    }
+
+    /// How far a point is from the pocket of gas about it (below zero, in it), if there is one:
+    /// none near the ground, small under it.
+    pub fn pocket(&self, p: &Point, top: f64) -> Option<f64> {
+        let depth = top - p.height;
+        if depth <= POCKETS_UNDER {
+            return None;
+        }
+        let (at, _, wide) = self.pocket_of(Self::cell(p))?;
+        let far = orbit::length(orbit::sub(p.at, at));
+        Some(far - wide * ((depth - POCKETS_UNDER) / 3.0).min(1.0))
+    }
+
+    /// The pockets of gas that come within `reach` metres of a point of the plot: their middles, how
+    /// high they are, how wide.
+    pub fn pockets_near(&self, at: V3, reach: f64) -> Vec<(V3, f64, f64)> {
+        let mut cells: Vec<[i64; 3]> = Vec::new();
+        for k in 0..27 {
+            let off = [k % 3, k / 3 % 3, k / 9].map(|k| f64::from(k - 1) * (reach + 1.6));
+            let cell = Self::cell(&self.locate(orbit::add(at, off)));
+            if !cells.contains(&cell) {
+                cells.push(cell);
+            }
+        }
+        cells
+            .into_iter()
+            .filter_map(|cell| self.pocket_of(cell))
+            .filter(|(middle, _, wide)| orbit::length(orbit::sub(*middle, at)) < wide + reach)
+            .collect()
+    }
+
+    /// The geode of the plot whose middle is in the k-th slice above the mean radius.
+    fn geode_of(&self, k: i64, top: f64) -> Option<Geode> {
+        let of = |k: i64| (k as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25);
+        let seed = self.terrain.seed ^ 0x6E0D ^ u64::from(self.plot.face) << 44;
+        let mut rng = Rng::new(
+            seed ^ of(self.plot.x.into())
+                ^ of(self.plot.y.into()).rotate_left(23)
+                ^ of(k).rotate_left(41),
+        );
+        if rng.next_u64() % 100 >= GEODES {
+            return None;
+        }
+        // (Most as wide as a room, one in five a cave.)
+        let wide = if rng.next_u64().is_multiple_of(5) {
+            rng.range64(4.6, 6.0)
+        } else {
+            rng.range64(1.7, 3.2)
+        };
+        let middle = [self.plot.x, self.plot.y].map(|k| f64::from(k * CHUNK + CHUNK / 2));
+        let height = (k as f64 + 0.5) * GEODE_HIGH;
+        let wide = wide * self.fits(middle, height);
+        if top - height - wide < GEODES_UNDER || top - height + wide > DEEPEST - 1.0 {
+            return None;
+        }
+        let at = self.point(middle, height).at;
+        let clear = [
+            Mineral::Diamond,
+            Mineral::Peridot,
+            Mineral::Opal,
+            Mineral::Gypsum,
+            Mineral::Sulfur,
+            Mineral::Salt,
+            Mineral::Ice,
+            Mineral::Copper,
+            Mineral::Galena,
+        ];
+        // What grows as crystals of what there is down here, else the clearest there is anywhere.
+        let there: Vec<Mineral> = (self.makeup.deep.iter())
+            .chain(self.makeup.middle)
+            .chain(self.makeup.near)
+            .copied()
+            .filter(|m| clear.contains(m))
+            .collect();
+        let mineral = match there.len() {
+            0 => Mineral::Opal,
+            n => there[(rng.unit().powf(1.4) * n as f32) as usize % n],
+        };
+        let count = (wide * wide * 2.2) as usize + 9;
+        let crystals = (0..count)
+            .map(|_| {
+                let up = rng.range64(-1.0, 1.0);
+                let turn = rng.range64(0.0, std::f64::consts::TAU);
+                let flat = (1.0 - up * up).sqrt();
+                let out = [turn.cos() * flat, up, turn.sin() * flat];
+                let mut lean = || rng.range64(-0.55, 0.55);
+                let along = [lean() - out[0], lean() - out[1], lean() - out[2]];
+                let along = orbit::scale(along, 1.0 / orbit::length(along));
+                let aside = if along[1].abs() < 0.8 {
+                    [0.0, 1.0, 0.0]
+                } else {
+                    [1.0, 0.0, 0.0]
+                };
+                let a = orbit::cross(along, aside);
+                let a = orbit::scale(a, 1.0 / orbit::length(a));
+                let b = orbit::cross(along, a);
+                let third = |k: f64| {
+                    let (s, c) = (k * std::f64::consts::FRAC_PI_3).sin_cos();
+                    orbit::add(orbit::scale(a, c), orbit::scale(b, s))
+                };
+                let small = rng.unit() as f64;
+                Crystal {
+                    foot: orbit::add(at, orbit::scale(out, wide * 1.05)),
+                    along,
+                    across: [third(0.0), third(1.0), third(2.0)],
+                    long: wide * (0.28 + 0.5 * small * small),
+                    thick: 0.15 + 0.08 * wide.sqrt() + 0.12 * small,
+                }
+            })
+            .collect();
+        Some(Geode {
+            at,
+            height,
+            wide,
+            mineral,
+            seed: rng.next_u64(),
+            crystals,
+        })
+    }
+
+    pub fn geodes(&self) -> &[Geode] {
+        &self.geodes
+    }
+
+    /// Everything hollow in the rock that comes within `reach` metres of a point: a ball round each.
+    pub fn hollows_near(&self, at: V3, reach: f64) -> Vec<(V3, f64)> {
+        let pockets = self.pockets_near(at, reach).into_iter();
+        let mut found: Vec<(V3, f64)> = pockets.map(|(at, _, wide)| (at, wide)).collect();
+        for geode in &self.geodes {
+            let wide = geode.wide * 1.15;
+            if orbit::length(orbit::sub(geode.at, at)) < wide + reach {
+                found.push((geode.at, wide));
+            }
+        }
+        found
+    }
+
+    /// The density of the rock at a point, nothing dug: above zero inside. `top`: the ground's over
+    /// it ([`Rock::ground`]).
     pub fn solid(&self, p: &Point, top: f64) -> f64 {
         // The blocks' faces fall right between two points of the lattice.
-        let blocks = (top - p.height).clamp(-LATTICE / 2.0, LATTICE / 2.0);
+        let mut blocks = (top - p.height).clamp(-LATTICE / 2.0, LATTICE / 2.0);
+        if let Some(far) = self.pocket(p, top) {
+            blocks = blocks.min(far);
+        }
+        for geode in &self.geodes {
+            let far = geode.far(p.at);
+            if far < LATTICE {
+                blocks = blocks.min(far.max(geode.crystal(p.at)));
+            }
+        }
         let mound = self.mound(p.at);
         if mound <= -LATTICE {
             blocks
@@ -422,15 +823,25 @@ impl Rock {
         let n = |k: u64, s: f64| noise(seed.wrapping_add(k), out.map(|v| v / s));
         let deep = depth.max(0.0);
         let blur = n(9, 2.5) * 2.0;
+        for geode in &self.geodes {
+            let far = geode.far(at);
+            if far < SHELL + 0.4 {
+                // Its crystals, all of it (2: a whole crystal, not a vein), and patches of its walls.
+                let within = if geode.crystal(at) > -0.16 {
+                    2.0
+                } else {
+                    (n(3, 0.9) - 0.12).min(SHELL + n(4, 0.6) * 0.2 - far)
+                };
+                return Some(Vein {
+                    mineral: geode.mineral,
+                    within,
+                });
+            }
+        }
         if let Some((lode, middle)) = self.lode {
-            // The seam winds as it goes down.
-            let wind = |k: u64| {
-                noise(lode.seed.wrapping_add(k), [deep / 11.0, 0.37, 0.71])
-                    * 9.0
-                    * (deep / 10.0).min(1.0)
-            };
-            let dx = at[0] - middle[0] - wind(11);
-            let dz = at[2] - middle[2] - wind(12);
+            let [x, z] = lode.winds(deep);
+            let dx = at[0] - middle[0] - x;
+            let dz = at[2] - middle[2] - z;
             let far = dx.hypot(dz);
             let reach = lode.wide + 1.0;
             if far < reach {
@@ -466,6 +877,17 @@ impl Rock {
         })
     }
 
+    /// How far a point so deep is from the lode's thorium, metres, if that is what is there.
+    pub fn thorium(&self, at: V3, depth: f64) -> Option<f64> {
+        let (lode, middle) = self.lode?;
+        let which = lode.turns.iter().filter(|t| depth > **t).count();
+        if lode.minerals[which] != Mineral::Thorium {
+            return None;
+        }
+        let [x, z] = lode.winds(depth.max(0.0));
+        Some((at[0] - middle[0] - x).hypot(at[2] - middle[2] - z))
+    }
+
     /// Whether the ground is ice rather than stone.
     pub fn icy(&self) -> bool {
         self.terrain.kind == PlanetKind::Ice || self.makeup.near.contains(&Mineral::Ice)
@@ -478,7 +900,7 @@ pub struct Dug {
     strokes: Vec<(V3, Tool)>,
     /// The strokes felt in each metre of the plot.
     bins: HashMap<[i32; 3], Vec<u32>>,
-    tops: HashMap<[i64; 2], f64>,
+    tops: HashMap<Fine, f64>,
 }
 
 impl Dug {
@@ -602,37 +1024,60 @@ impl Dug {
     }
 
     /// How high a column stands, kept once worked out.
-    pub fn top(&mut self, column: [i64; 2]) -> f64 {
+    pub fn top(&mut self, column: Fine) -> f64 {
         if let Some(top) = self.tops.get(&column) {
             return *top;
         }
-        let top = self.rock.top(column);
+        let top = self.rock.ground(column);
         self.tops.insert(column, top);
         top
     }
 
     /// Works out every column of the plot, and those just round it.
     pub fn know_all(&mut self) {
-        let first = [self.rock.plot.x, self.rock.plot.y].map(|k| i64::from(k * CHUNK));
-        for i in -2..i64::from(CHUNK) + 2 {
-            for j in -2..i64::from(CHUNK) + 2 {
-                self.top([first[0] + i, first[1] + j]);
+        let per = self.rock.per();
+        let first = [self.rock.plot.x, self.rock.plot.y].map(|k| i64::from(k * CHUNK) * per);
+        for i in -2..i64::from(CHUNK) * per + 2 {
+            for j in -2..i64::from(CHUNK) * per + 2 {
+                self.top(Fine([first[0] + i, first[1] + j]));
             }
         }
     }
 
     /// The same, asked of a plot shared: of a column not known, worked out again.
-    pub fn known_top(&self, column: [i64; 2]) -> f64 {
+    pub fn known_top(&self, column: Fine) -> f64 {
         self.tops
             .get(&column)
             .copied()
-            .unwrap_or_else(|| self.rock.top(column))
+            .unwrap_or_else(|| self.rock.ground(column))
     }
 
     /// The density somewhere in the plot's frame.
     pub fn density_at(&self, at: V3) -> f64 {
         let p = self.rock.locate(at);
-        self.density(&p, self.known_top(p.column))
+        self.density(&p, self.known_top(p.fine))
+    }
+
+    /// The pockets of gas a stroke is the first to open: where, how wide.
+    fn opened_by(&mut self, stroke: Stroke) -> Vec<(V3, f64)> {
+        let near = self.rock.pockets_near(stroke.at(), stroke.3.radius());
+        let mut opened = Vec::new();
+        for (at, height, wide) in near {
+            let p = self.rock.locate(at);
+            let share = ((self.top(p.fine) - height - POCKETS_UNDER) / 3.0).min(1.0);
+            let wide = wide * share;
+            let meets = |middle: V3, tool: Tool| {
+                orbit::length(orbit::sub(middle, at)) < wide + tool.radius()
+            };
+            let before = self
+                .strokes
+                .iter()
+                .any(|(middle, tool)| meets(*middle, *tool));
+            if wide > 0.4 && !before && meets(stroke.at(), stroke.3) {
+                opened.push((at, wide));
+            }
+        }
+        opened
     }
 
     /// A stroke of this plot taken: how many points of the lattice of each mineral went with it, and
@@ -653,7 +1098,7 @@ impl Dug {
                         continue;
                     }
                     let p = self.rock.locate(orbit::add(middle, off));
-                    let top = self.top(p.column);
+                    let top = self.top(p.fine);
                     if self.density(&p, top) > 0.0 {
                         inside.push((p, top));
                     }
@@ -663,8 +1108,12 @@ impl Dug {
         if inside.is_empty() {
             return None;
         }
+        let opened = self.opened_by(stroke);
         self.add(self.rock.plot, &[stroke]);
-        let mut taken = Taken::default();
+        let mut taken = Taken {
+            opened,
+            ..Taken::default()
+        };
         for (p, top) in inside {
             if self.density(&p, top) > 0.0 {
                 continue;
@@ -685,6 +1134,8 @@ impl Dug {
 pub struct Taken {
     pub rock: u32,
     pub minerals: std::collections::BTreeMap<Mineral, u32>,
+    /// The pockets of gas it opened: where in the plot's frame, how wide.
+    pub opened: Vec<(V3, f64)>,
 }
 
 /// Points of the lattice that make one of a mineral as it is held and sold, and one of raw ore.
@@ -766,6 +1217,121 @@ mod tests {
     }
 
     #[test]
+    fn pockets_of_gas_are_hollow_and_opened_once() {
+        let (body, terrain, makeup) = world("Mars");
+        let lode = some_lode(body, &terrain, &makeup);
+        let plot = Plot::of(lode.frame).unwrap();
+        let rock = Rock::new(&terrain, &makeup, plot);
+        let top = rock.top(rock.locate([0.0; 3]).column);
+        let mut found = Vec::new();
+        for k in 3..14 {
+            found.extend(rock.pockets_near([0.0, -4.0 * f64::from(k), 0.0], 7.0));
+        }
+        found.dedup();
+        // Some on the way down, not everywhere.
+        assert!((2..60).contains(&found.len()), "{}", found.len());
+        let (at, _, wide) = found
+            .into_iter()
+            .find(|(at, height, _)| top - height > 10.0 && at[0].abs() < 6.0 && at[2].abs() < 6.0)
+            .unwrap();
+        let mut dug = Dug::new(rock, |_| None);
+        assert!(dug.density_at(at) < 0.0);
+        let beside = |far: f64| [at[0], at[1] + wide + far, at[2]];
+        assert!(dug.density_at(beside(0.3)) > 0.0);
+        let stroke = |far: f64| Stroke::new(beside(far), Tool::Laser).unwrap();
+        assert!(dug.strike(stroke(0.6)).unwrap().opened.is_empty());
+        let taken = dug.strike(stroke(0.15)).unwrap();
+        assert_eq!(taken.opened.len(), 1);
+        let again = Stroke::new([at[0] + wide + 0.1, at[1], at[2]], Tool::Laser).unwrap();
+        assert!(dug.strike(again).unwrap().opened.is_empty());
+    }
+
+    #[test]
+    fn the_scanner_hears_what_there_is() {
+        let (body, terrain, makeup) = world("Mars");
+        let lode = some_lode(body, &terrain, &makeup);
+        let (foot, _) = Site::new(terrain, lode.frame).placed();
+        let heard = echoes(&terrain, &makeup, body, foot, 70.0);
+        let near = echoes(&terrain, &makeup, body, foot, 26.0);
+        assert!(near.len() < heard.len());
+        assert!(near.iter().any(|(e, _)| *e == Echo::Vein(lode.minerals[0])));
+        assert!(
+            heard
+                .iter()
+                .any(|(e, _)| matches!(e, Echo::Geode(_) | Echo::Cave(_)))
+        );
+        for (echo, at) in heard {
+            let far = orbit::length(orbit::sub(at, foot));
+            assert!(far < 70.0 && (echo != Echo::Gas || far < GAS_HEARD + 2.0));
+        }
+    }
+
+    #[test]
+    fn geodes_are_hollow_lined_with_crystals_and_all_in_their_plot() {
+        for name in ["Mars", "Mercury", "Europa", "Eros"] {
+            let (body, terrain, makeup) = world(name);
+            let first = Plot::of(some_lode(body, &terrain, &makeup).frame).unwrap();
+            let (mut found, mut caves) = (0, 0);
+            for k in 0..400u32 {
+                let plot = Plot {
+                    x: first.x + k % 20,
+                    y: first.y + k / 20,
+                    ..first
+                };
+                if !plot.is_sound(&terrain) {
+                    continue;
+                }
+                let dug = Dug::new(Rock::new(&terrain, &makeup, plot), |_| None);
+                for geode in dug.rock.geodes() {
+                    found += 1;
+                    caves += u32::from(geode.is_cave());
+                    if found > 12 {
+                        continue;
+                    }
+                    let mut hollow = 0;
+                    let mut crystal = 0;
+                    for j in 0..1_000 {
+                        let off = [j % 10, j / 10 % 10, j / 100]
+                            .map(|v| (f64::from(v) - 4.5) / 4.5 * geode.wide * 1.2);
+                        let at = orbit::add(geode.at, off);
+                        let far = orbit::length(off);
+                        // (A pocket of gas may be right beside.)
+                        let gas = dug
+                            .rock
+                            .pockets_near(at, 0.3)
+                            .iter()
+                            .any(|(middle, _, wide)| {
+                                orbit::length(orbit::sub(*middle, at)) < wide + 0.3
+                            });
+                        let solid = dug.density_at(at) > 0.0;
+                        if gas {
+                            continue;
+                        } else if !solid {
+                            hollow += 1;
+                            assert!(far < geode.wide * 1.2 + 0.2, "{far} {}", geode.wide);
+                            assert_eq!(dug.rock.plot_under(at), plot);
+                        } else if far < geode.wide * 0.8 {
+                            crystal += 1;
+                            let p = dug.rock.locate(at);
+                            let depth = dug.rock.ground(p.fine) - p.height;
+                            let vein = dug.rock.vein(at, depth).unwrap();
+                            assert_eq!(vein.mineral, geode.mineral);
+                            assert!(vein.within > 0.0);
+                        }
+                    }
+                    assert!(hollow > 120, "{hollow}");
+                    assert!(crystal > 0);
+                }
+            }
+            println!("{name}: {found} geodes, {caves} caves");
+            assert!(
+                (40..400).contains(&found) && caves > 3,
+                "{name} {found} {caves}"
+            );
+        }
+    }
+
+    #[test]
     fn a_seam_goes_all_the_way_down() {
         let (body, terrain, makeup) = world("Mercury");
         let lode = some_lode(body, &terrain, &makeup);
@@ -798,7 +1364,7 @@ mod tests {
         for (a, b, h) in [(0.125, 0.125, 3.0), (31.9, 4.4, -20.0), (16.5, 16.5, 0.0)] {
             let p = rock.point([first[0] + a, first[1] + b], h);
             let q = rock.locate(p.at);
-            assert_eq!(p.column, q.column);
+            assert_eq!((p.column, p.fine), (q.column, q.fine));
             assert!((p.height - q.height).abs() < 1e-6);
             assert_eq!(rock.plot_under(p.at), rock.plot);
         }
@@ -854,7 +1420,7 @@ mod tests {
         };
         let a = Rock::new(&terrain, &makeup, plot);
         let edge = [f64::from(beside.x * CHUNK), f64::from(plot.y * CHUNK) + 9.1];
-        let top = a.top([edge[0] as i64, edge[1] as i64]);
+        let top = a.ground(a.fine(edge));
         let at = a.point([edge[0] - 0.2, edge[1]], top - 0.2).at;
         let strokes = [Stroke::new(at, Tool::Laser).unwrap()];
         let of = |p: Plot| (p == plot).then_some(strokes.as_slice());
@@ -865,7 +1431,7 @@ mod tests {
             let across = [edge[0] - 0.7 + f64::from(k % 8) * 0.2, edge[1]];
             let h = top - f64::from(k / 8) * 0.1 - 0.05;
             let (p, q) = (a.rock.point(across, h), b.rock.point(across, h));
-            let top = a.rock.top(p.column);
+            let top = a.rock.ground(p.fine);
             let (d, e) = (a.density(&p, top), b.density(&q, top));
             assert!((d - e).abs() < 1e-3, "{d} {e}");
         }

@@ -18,6 +18,7 @@ use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use mmo_protocol::logic::{Kind, Spot};
 use mmo_protocol::small::{SPLIT, Small, SmallEdit};
+use mmo_protocol::world::Id;
 use mmo_protocol::{ClientMessage, MAX_BASE_REACH, VoxelEdit};
 
 use crate::ship::{Ship, ShipGrid, place_in, within_reach};
@@ -128,10 +129,7 @@ impl Aim {
     pub fn spot(&self, grid: &Grid) -> Spot {
         let inside = self.point - self.normal.as_vec3() * SKIN;
         match grid.leaf(self.cell, inside) {
-            (small, voxel) if Kind::of(voxel).is_some() => Spot {
-                cell: self.cell.to_array(),
-                small,
-            },
+            (small, voxel) if Kind::of(voxel).is_some() => Spot::new(self.cell.to_array(), small),
             _ => self.cell.to_array().into(),
         }
     }
@@ -209,6 +207,17 @@ pub enum Remote {
     Small(SmallEdit),
 }
 
+impl Remote {
+    /// Where it sets a block that holds a world, if it does.
+    pub fn world_at(&self) -> Option<(Option<u64>, Spot)> {
+        let (ship, at, small, voxel) = match self {
+            Remote::Whole(e) => (e.ship, e.at, Small::WHOLE, e.voxel),
+            Remote::Small(e) => (e.ship, e.at, e.small, e.voxel),
+        };
+        (Kind::of(voxel) == Some(Kind::World)).then_some((ship, Spot::new(at, small)))
+    }
+}
+
 impl From<VoxelEdit> for Remote {
     fn from(edit: VoxelEdit) -> Self {
         Remote::Whole(edit)
@@ -227,6 +236,10 @@ impl From<SmallEdit> for Remote {
 pub struct Placed(HashSet<[i32; 3]>);
 
 impl Placed {
+    pub fn has(&self, at: [i32; 3]) -> bool {
+        self.0.contains(&at)
+    }
+
     fn heard(&mut self, at: [i32; 3], small: Small, voxel: Voxel) {
         if voxel != AIR {
             self.0.insert(at);
@@ -275,7 +288,11 @@ fn toggle(
     players: Query<(&Player, &Transform, &crate::player::Footing)>,
     mut docked: Query<&mut Visibility, With<DockedCompas>>,
     helm: Option<Res<crate::ship::Helm>>,
-    (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
+    (ghost, suit, descent): (
+        Res<crate::ghost::Ghost>,
+        Res<crate::suit::Suit>,
+        Res<crate::dig::descent::Descent>,
+    ),
 ) {
     // (Who only looks on has none in hand; afloat, one's hands hold the thrusters.)
     let away = ghost.on && compas.active;
@@ -292,8 +309,13 @@ fn toggle(
     }
     compas.active = !compas.active;
     if compas.active {
-        compas.at =
-            body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * COMPAS_DOCK;
+        // (Down a hole there is no room to look over one's own back: from before the eyes.)
+        let from = if descent.depth > 1.0 {
+            Vec3::new(0.0, 0.62, -0.32)
+        } else {
+            COMPAS_DOCK
+        };
+        compas.at = body.translation + Vec3::Y * HIP + Quat::from_rotation_y(player.heading) * from;
     }
     compas.target = None;
     compas.ground = None;
@@ -328,7 +350,7 @@ fn fly(
     mut left: Local<f32>,
     rig: Res<CameraRig>,
     mut compas: ResMut<Compas>,
-    underfoot: Res<Underfoot>,
+    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
     players: Query<&Transform, With<Player>>,
 ) {
     if !compas.active {
@@ -375,20 +397,46 @@ fn fly(
     }
     // (Not into the ground of a world.)
     if let Some(site) = &underfoot.0 {
-        at.y = at.y.max(site.height(at.x, at.z) + 0.3);
+        // (Where it is dug, it goes down the hole, and stops at its walls.)
+        if digs.density(site, at).is_none() {
+            at.y = at.y.max(site.height(at.x, at.z) + 0.3);
+        } else if digs.solid(site, at) && !digs.solid(site, compas.at) {
+            at = compas.at;
+        } else {
+            at.y = at.y.max(digs.ground(site, at) + 0.12);
+        }
     }
     compas.at = at;
 }
 
-/// Where a look meets a world's ground, within reach.
-fn meet_ground(site: &Site, from: Vec3, look: Vec3, reach: f32) -> Option<f32> {
+/// Where a look meets a world's ground, dug or not, within reach.
+fn meet_ground(
+    site: &Site,
+    digs: &crate::dig::Digs,
+    from: Vec3,
+    look: Vec3,
+    reach: f32,
+) -> Option<f32> {
     let step = 0.06;
     (1..=(reach / step) as i32)
         .map(|k| k as f32 * step)
-        .find(|d| {
-            let p = from + look * *d;
-            p.y <= site.height(p.x, p.z)
-        })
+        .find(|d| digs.solid(site, from + look * *d))
+}
+
+/// A point of a wall of rock drawn back from it, for a voxel of this size to stand against it; a point
+/// of the ground as it is.
+fn off_wall(site: &Site, digs: &crate::dig::Digs, point: Vec3, look: Vec3, size: f32) -> Vec3 {
+    if digs.density(site, point).is_none() {
+        return point;
+    }
+    let ahead = look.with_y(0.0).normalize_or_zero();
+    let open = point - ahead * 0.25;
+    // (Nothing under it, right before the wall.)
+    if digs.solid(site, open - Vec3::Y * 0.2) || !digs.solid(site, point + ahead * 0.15) {
+        point
+    } else {
+        point - ahead * size * 0.5
+    }
 }
 
 /// What the Compas aims at: straight ahead of it, the nearest voxel of the station, a ship or a base,
@@ -396,7 +444,7 @@ fn meet_ground(site: &Site, from: Vec3, look: Vec3, reach: f32) -> Option<f32> {
 fn aim(
     rig: Res<CameraRig>,
     mut compas: ResMut<Compas>,
-    underfoot: Res<Underfoot>,
+    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
     feet: Query<&Footing, With<Player>>,
     bodies: Bodies,
 ) {
@@ -410,9 +458,12 @@ fn aim(
     let ground = underfoot
         .0
         .as_ref()
-        .and_then(|site| meet_ground(site, from, look, REACH))
+        .and_then(|site| meet_ground(site, &digs, from, look, REACH))
         .filter(|d| met.is_none_or(|(_, voxel)| *d < voxel));
-    compas.ground = ground.map(|d| from + look * d);
+    let size = mmo_protocol::small::size_of(compas.grain.max(0)) as f32;
+    compas.ground = ground
+        .zip(underfoot.0.as_ref())
+        .map(|(d, site)| off_wall(site, &digs, from + look * d, look, size));
     compas.target = met.filter(|_| ground.is_none()).map(|(aim, _)| aim);
 }
 
@@ -471,6 +522,20 @@ fn base_for<'a>(
         .map(|(_, found)| found)
 }
 
+/// How far over the ground's blocks a base begun at a point stands (below zero in a hole); none, right
+/// on them.
+fn under(site: &Site, point: Vec3) -> f32 {
+    if (point.y - site.height(point.x, point.z)).abs() < 0.15 {
+        return 0.0;
+    }
+    // (Counted from the ground in the middle of its frame, as the server does: the ground's blocks may
+    // be finer than the columns that name frames.)
+    let [x, _, z] = site
+        .seen_from_here(site.frame_under(point.x, point.z))
+        .map_or(point.to_array(), |(at, _)| at);
+    point.y - site.height(x, z)
+}
+
 /// Just over the ground aimed at: in the voxel that would stand on it.
 fn over(point: Vec3, grain: i8) -> Vec3 {
     let size = mmo_protocol::small::size_of(grain.max(0)) as f32;
@@ -487,7 +552,7 @@ enum Ask {
 /// Left click takes the voxel aimed at off, right click sets one against it, the middle button
 /// takes its paint (for the belt, `inventory.rs`), Backspace undoes. A ship's core is taken
 /// off only when nothing else of it is left: the ship is gone then.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn act(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -499,7 +564,12 @@ pub fn act(
         ResMut<crate::travel::Autopilot>,
     ),
     mut bodies: Bodies,
-    (time, underfoot, feet): (Res<Time>, Res<Underfoot>, Query<&Footing, With<Player>>),
+    (time, underfoot, feet, mut worlds): (
+        Res<Time>,
+        Res<Underfoot>,
+        Query<&Footing, With<Player>>,
+        ResMut<crate::worlds::Worlds>,
+    ),
     mut was_held: Local<bool>,
 ) {
     let held = mouse.held;
@@ -512,12 +582,18 @@ pub fn act(
     if !ready {
         return;
     }
-    let send = |at: IVec3, small: Small, voxel: Voxel, ship: Option<u64>| {
+    let send = |at: IVec3, small: Small, voxel: Voxel, ship: Option<u64>, world: Option<Id>| {
         let Some(connection) = &connection else {
             return;
         };
         let at = at.to_array();
-        connection.send(if small == Small::WHOLE {
+        connection.send(if let Some(world) = world {
+            ClientMessage::PutWorld {
+                ship,
+                at: Spot::new(at, small),
+                world,
+            }
+        } else if small == Small::WHOLE {
             ClientMessage::Edit {
                 edit: VoxelEdit { at, voxel, ship },
             }
@@ -565,7 +641,7 @@ pub fn act(
                 // The core: only the last of a ship, and taken off by the server.
                 if at == IVec3::ZERO {
                     if voxel == AIR && target.grid.voxels().nth(1).is_none() {
-                        send(at, Small::WHOLE, voxel, ship);
+                        send(at, Small::WHOLE, voxel, ship, None);
                     }
                     continue;
                 }
@@ -577,6 +653,21 @@ pub fn act(
             if before.iter().all(|(_, v)| *v == voxel) {
                 continue;
             }
+            // (A block that holds a world: which; without one, there is nothing to set.)
+            let world = if Kind::of(voxel) == Some(Kind::World) {
+                let world = if undoing {
+                    worlds.was(ship, Spot::new(at.to_array(), small))
+                } else {
+                    worlds.hand
+                };
+                if world.is_none() {
+                    autopilot.notice = Some((worlds.in_hand(), time.elapsed_secs_f64() + 5.0));
+                    continue;
+                }
+                world
+            } else {
+                None
+            };
             if ship.is_none() {
                 if voxel == AIR && !placed.0.contains(&at.to_array()) {
                     refused = true;
@@ -596,7 +687,10 @@ pub fn act(
             } else {
                 target.carve(at, small, voxel);
             }
-            send(at, small, voxel, ship);
+            if let Some(world) = world {
+                worlds.put(ship, Spot::new(at.to_array(), small), world);
+            }
+            send(at, small, voxel, ship, world);
         }
         if refused && back.is_empty() {
             autopilot.notice = Some((
@@ -629,12 +723,15 @@ pub fn act(
         if let Some((body, id, piece)) = standing {
             change(&mut compas, body, Some(id), Ask::Fill(piece, paint));
         } else if now - compas.begun > 2.0
+            // (A base does not begin with a world: the server says no.)
+            && Kind::of(paint) != Some(Kind::World)
             && let Some(connection) = &connection
         {
             compas.begun = now;
             connection.send(ClientMessage::Found {
                 frame: site.frame_under(point.x, point.z),
                 voxel: paint,
+                height: under(site, point),
             });
         }
         return;
@@ -1004,7 +1101,13 @@ fn show_hud(
     mut sizes: Query<&mut Text, With<SizeWords>>,
 ) {
     for mut text in &mut sizes {
-        let words = brush::words(compas.grain);
+        // (An active block is no larger than a cell: what is set, not what is taken.)
+        let grain = match Kind::of(compas.paint) {
+            Some(kind) if kind.may_be_small() => compas.grain.max(0),
+            Some(_) => 0,
+            None => compas.grain,
+        };
+        let words = brush::words(grain);
         if text.0 != words {
             text.0 = words;
         }

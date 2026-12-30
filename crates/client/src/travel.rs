@@ -190,6 +190,8 @@ pub struct Autopilot {
     pub base: Option<u64>,
     /// The place of that world picked to land on (the way from its centre, in its own frame).
     pub spot: Option<[f32; 3]>,
+    /// Up from the world one is on and down on it again, at another place ([`crate::join`]).
+    pub again: bool,
     /// How fast the ship is being turned, radians a second.
     turning: f32,
     /// On foot: the nearest to the ship so far, and since when no nearer.
@@ -403,7 +405,8 @@ impl Autopilot {
     pub fn engage_on_foot(&mut self, cosmos: &Cosmos, to: u32, from: Frame, now: f64) {
         self.cancel();
         self.target = Some(to);
-        if from != Frame::Station && cosmos.nav.route_down(from, to).is_empty() {
+        let there = !self.again && cosmos.nav.route_down(from, to).is_empty();
+        if from != Frame::Station && there {
             self.course = None;
             self.notice = Some((t("You are there", "Vous y êtes").into(), now + 3.0));
             return;
@@ -538,6 +541,12 @@ impl Autopilot {
         self.then = None;
         self.target = Some(to);
         self.legs = cosmos.nav.route_down(frame, to);
+        if std::mem::take(&mut self.again)
+            && self.legs.is_empty()
+            && let Frame::Ground { body, .. } = frame
+        {
+            self.legs = vec![Leg::Climb(body), Leg::Land(to)];
+        }
         self.tries = 0;
         if self.legs.is_empty() {
             self.course = None;

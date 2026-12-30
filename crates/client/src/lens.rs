@@ -132,6 +132,11 @@ fn look_at_star(
         Res<crate::relativity::Rush>,
         Res<crate::gas::Clear>,
     ),
+    (digs, descent, places): (
+        Res<crate::dig::Digs>,
+        Res<crate::dig::descent::Descent>,
+        Query<&GlobalTransform>,
+    ),
     mut sunward: ResMut<Sunward>,
     mut cameras: Query<(&Transform, &Projection, &Camera, &mut Lens), With<MainCamera>>,
     stars: Query<&Transform, (With<Star>, Without<MainCamera>)>,
@@ -199,7 +204,19 @@ fn look_at_star(
                     })
                 })
             };
-            if behind_a_world || behind_the_hull() || behind_a_tower() {
+            let behind_rock = || {
+                // (Down in what one dug: only there is it worth a look.)
+                let root = digs.root().filter(|_| descent.depth > 0.8);
+                let (Some(site), Some(Ok(root))) = (digs.site(), root.map(|e| places.get(e)))
+                else {
+                    return false;
+                };
+                let back = root.affine().inverse();
+                let from = back.transform_point3(eye.translation);
+                let way = back.transform_vector3(way).normalize_or(Vec3::Y);
+                (1..160).any(|k| digs.solid(site, from + way * (k as f32 * 0.35)))
+            };
+            if behind_a_world || behind_the_hull() || behind_a_tower() || behind_rock() {
                 dark = 0.0;
             }
             // (Nor for a star a bank of gas hides.)
@@ -212,13 +229,10 @@ fn look_at_star(
         let glow = shift.powf(0.35).min(2.0);
         lens.color = (star_color(&cosmos) * tint).extend(strength * glow);
     }
-    // At once into the dark, softly out of it.
-    let k = 1.0 - (-2.2 * time.delta_secs()).exp();
-    sunward.0 = if dark > sunward.0 {
-        dark
-    } else {
-        sunward.0 + (dark - sunward.0) * k
-    };
+    // Softly into the dark, more softly out of it: a look round does not make the view blink. (Round
+    // the star itself, `lens.wgsl` never waits.)
+    let pace = if dark > sunward.0 { 3.5 } else { 1.0 };
+    sunward.0 += (dark - sunward.0) * (1.0 - (-pace * time.delta_secs()).exp());
     let percents = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5];
     let strengths = [0.0, 0.25, 0.5, 0.75, 1.0];
     lens.view = half.extend(time.elapsed_secs_wrapped()).extend(sunward.0);
@@ -234,7 +248,7 @@ fn look_at_star(
         graphics.pick(Param::Fringe, &strengths) * 0.05,
         graphics.pick(Param::Grain, &strengths),
     );
-    let (far, near) = graphics.pick(Param::Visor, &[(0.2, 0.032), (0.09, 0.013), (0.04, 0.005)]);
+    let (far, near) = graphics.pick(Param::Visor, &[(0.7, 0.16), (0.55, 0.09), (0.35, 0.045)]);
     lens.sight = Vec4::new(graphics.get(Param::Sight) as f32, far, near, 0.0);
 }
 

@@ -97,6 +97,8 @@ impl Galaxy {
                 ClientMessage::Mode { .. }
                     | ClientMessage::IgnoreQuests { .. }
                     | ClientMessage::Bookmark { .. }
+                    | ClientMessage::Friend { .. }
+                    | ClientMessage::Find { .. }
                     | ClientMessage::Holes { .. }
             )
     }
@@ -136,6 +138,11 @@ impl Galaxy {
         if edit.voxel == 0 && before.as_ref().is_none_or(|(voxel, _)| *voxel == 0) {
             return Err(None);
         }
+        if self.lent(name, edit.at) {
+            let voxel = Kind::World.paint();
+            let whole = before.is_some_and(|(there, _)| there == voxel);
+            return Err(whole.then_some(VoxelEdit { voxel, ..edit }));
+        }
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
             // (Of what was never changed, the server knows nothing; but one places in the air.)
@@ -150,6 +157,14 @@ impl Galaxy {
         self.pay(name, ore);
         self.borrow(name, edit.at, before);
         Ok(())
+    }
+
+    /// Whether a cell of the station has a block that holds a world, which someone kept for trying
+    /// the game may not change: it would not be put back as it was.
+    pub(super) fn lent(&self, name: &str, at: [i32; 3]) -> bool {
+        tester(name).is_some()
+            && self.blocks(None).iter().any(|(spot, _)| spot.cell == at)
+            && !(self.borrowed.get(name)).is_some_and(|theirs| theirs.contains_key(&at))
     }
 
     /// Notes what a cell of the station was before someone kept for trying the game changed it.
@@ -184,13 +199,20 @@ impl Galaxy {
     }
 
     /// The same for the first voxel of a base.
-    pub fn found_as(&mut self, presence: u64, name: &str, frame: Frame, voxel: u8) -> Option<u64> {
+    pub fn found_as(
+        &mut self,
+        presence: u64,
+        name: &str,
+        frame: Frame,
+        voxel: u8,
+        height: f32,
+    ) -> Option<u64> {
         let ore = self.costs(name, None, [i32::MAX; 3], voxel);
         if !self.may_pay(name, ore) {
             self.tell_purse(name);
             return None;
         }
-        let id = self.found(presence, name, frame, voxel)?;
+        let id = self.found(presence, name, frame, voxel, height)?;
         self.pay(name, ore);
         self.achieve(name, mmo_protocol::quests::FIRST_BASE);
         Some(id)

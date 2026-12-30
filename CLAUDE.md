@@ -220,7 +220,9 @@ The project will be renamed (probably "Big Rip").
 - 2026-12-28: The sky aims at the photograph of the Milky Way the user gave: a model of the galaxy
   followed ray by ray (`mmo_protocol::milkyway`: golden middle, torn dust) with some fifty real
   clouds at their true places (`nebulae.rs`). `mmo-starmap sky` writes the map the game ships
-  (`crates/client/assets/sky.jpg`); far from the Sun it is worked out anew. `mmo-starmap view` sets
+  (`crates/client/assets/sky.jpg`), through the dust truly measured in each direction (the maps of
+  Schlegel, Finkbeiner and Davis, `starmap/src/dust.rs` says where from, not kept here:
+  `milkyway::glow_measured`); far from the Sun it is worked out anew from the model alone. `mmo-starmap view` sets
   it beside the photograph: compare after any change. Those clouds are systems one goes to, after
   the rare objects; round their beacon hang banks of gas (`gas.rs`, drawn by the client's `gas.wgsl`:
   one sum, written twice; its noise comes from one lattice of bytes, `gas::lattice`, a 3D texture
@@ -276,6 +278,16 @@ The project will be renamed (probably "Big Rip").
   signals (`Kind::may_be_small`) are set at any size too; a block is named by its `logic::Spot`, a
   cell or a part of one. Those that act on the world stay whole. Captures `gates`, `gates-or`,
   `gates-switch`.
+- 2026-12-29: The ground of the worlds goes finer (protocol 36): blocks of 12.5 cm, `ground-block-cm` in
+  `server.properties` (50 to 1.56). `Terrain::fine` is how many times a block of 50 cm is halved, one
+  for the whole program (`terrain::set_fine`, told in `Welcome`). The columns that name places
+  (`deepest`, `BLOCK`, `CHUNK`: frames, bases, plots dug, caves) never change; `finest` and `top` are
+  the ground itself, the same for everyone; how far it is drawn finely is each game's
+  (`Graphics::ground_near`). What was built
+  before stays as it is, on ground that keeps its blocks of 50 cm (`terrain::Settled`, in the save); making the rest finer comes later.
+- 2026-12-29: The other players are seen by thumbnails, found by name, kept as friends, and the
+  autopilot goes to them ("pour l'instant pour les tests": `join-players` in `server.properties`
+  turns that off). A search in the navigation finds English names too when the game is in French.
 - The user writes in French; the game's texts are in French and English (`lang::t`).
 - 2026-12-27: itch.io gets a web version played alone ("Pour racing et mmo, tu vas faire des versions web solo,
   qu'on pourra mettre dans itch"); jokogames.com/mmo/play stays the online one. The galaxy's own
@@ -501,6 +513,26 @@ air, no caves. A ship flies low over a small one (`ship::obstacles`), carried ro
 one part in twenty is kept). A comet's two tails are in `system.rs` (`blow_tails`). Capture
 `bore:<seconds>`, a named player already at the controls by one of them.
 
+Then (protocol 34): the risk of going down. `mmo_protocol::perils`: how deep each world is
+bearable, what heat, cold, thorium's rays, gas and falling rock take of a suit. Pockets of gas are part
+of the rock (`Rock::pocket`, a hollow the first stroke opens; the client stains the rock round it).
+The server (`galaxy/perils.rs`) decides: a game says `Breathe` twice a second while its player is under
+the ground, and hears `Suit`; what is dug since the open air is a haul, left at the bottom
+(`PlayerRecord::caches`) when the suit gives out, until its owner stands by it. Survival only. On the
+client `dig/descent.rs` is all of it, `hud::marker` leads to what was left.
+
+Then (protocol 34): what one goes down for. Geodes are part of the rock too (`Rock::geodes`: at most one to
+16 m of depth of a plot, one in five a cave one walks in, lined with crystals of a mineral the world has).
+`dig::echoes` tells what there is about (seams, geodes, gas): the scanner (C, `dig/scanner.rs`) asks it on
+the client alone, since all of it follows from the seed. `mmo_protocol::gear`: the pick, the laser, the
+suit and the scanner bettered three times each, for minerals (`Better`, `Gear`, `PlayerRecord::gear`, server
+`galaxy/gear.rs`); the workshop (L, `dig/workshop.rs`) is where. Outside survival all is at its best.
+`Dug` says whose stroke it was: `dig/hands.rs` draws the tool and the beam in the others' hands. One builds on
+dug ground as on any: the Compas (`compas::meet_ground`, `off_wall`) asks `Digs::solid`, and `Found` says
+how far over (or under) the ground's blocks a new base stands. The depths wear a suit while one builds too
+(`Kit::down`). To try it with two and one graphics card: the ignored tests `a_cave_to_try` (server) and
+`someone_digs` (bots), captures `dig:watch` (looks at whoever is nearest) and `MMO_HOLD` (PUT and TAKE).
+
 Then (0.13.1, 2026-12-28, protocol 24 still): `mmo_protocol::givers`: who gives the quests, where
 they stand (`Deck::givers`), what they say. A quest given is a mark, `given-<id>`
 (`quests::given`), told by the client as a quest done and checked by the server (one stands before
@@ -528,6 +560,17 @@ server's too (`Presence::afloat`); one who floats must have a ship of theirs in 
 `avatar.rs`: `Gait::Floating`, and `Suited` on a body puts the helmet and the thrusters on (`wear`).
 Captures `suit` (before the hangar) and `suit-saturn`, a picture at each step.
 
+Then (protocol 35, 2026-12-29): the players. `people.rs` (client) knows who is there, one's friends (kept by the
+server, `galaxy/friends.rs`) and whom the server finds by a name (`Find`, `Known`); it is the fourth
+tab of the navigation (K). `portrait.rs` paints a face on the CPU from the body's own mesh, by name:
+`PORTRAITS=<folder> cargo test -p mmo-client portrait` writes some. `join.rs` goes to someone: a pure
+`plan` from where both are, worked out again at each step, given to the autopilot or to the walk of
+`context.rs`; into the hangar by `Helm::berth`, the ship flying itself along a rounded way (the autopilot
+cannot steer in there). `others.rs`: the plates over heads and ships, players from farther than bots,
+friends through walls. What `Galaxy::tell` keeps for someone goes out every second, even to one who does
+nothing. Captures `--show nav:3` (`MMO_WHO=<name>`: their card), `--scenario join:<name>`; players who only
+stand there: `cargo run -p mmo-bots --example someone -- --server <url> Ada Lin`.
+
 Then (protocol 33, 2026-12-29): the whole universe, first step, Andromeda. The rule: what is known
 comes from the catalogue, the rest is made by the most likely law, always the same, and only what
 players change is saved. `mmo_protocol::universe`: a star is an `Address` (its galaxy, and its number
@@ -537,5 +580,12 @@ field that holds one takes `#[serde(with = "universe::wire::…")]`. `andromeda.
 shape, and the places one can go to first. `afar.rs`: the light of a galaxy, from within (a map,
 its rows by latitude but for the Milky Way's) and from outside (`Portrait`, `galaxy.wgsl`); `eye`
 dims the sky where all of it shines. In a file of `views:`, `gaze:<beacon>` looks along the sky's axes.
+
+Then (0.24.0, 2026-12-30): nothing holds the browser for long at the arrival. Behind the loading
+screen `station/works.rs` builds the station and its people a piece at a time (`Screen::Loading`),
+`redraw_bodies` and `universe::Looking` stop after `loading::a_piece`, and what the lit materials draw
+waits out of sight (`loading::hold_back`, browser only) until its shader is compiled, one kind at a time:
+each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
+the arrival goes the same way.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

@@ -22,6 +22,7 @@
 #   --web           the browser version, served on http://localhost:8000/
 #   --solo          with --web: the game played alone, without a server, as on itch.io
 #   --no-open       with --web: do not open the browser
+#   --data DIR      the galaxy of the local server is the one in DIR (data by default)
 #   --jobs N        build and test with N jobs at most, to spare the machine
 #   --help          this text
 #
@@ -43,6 +44,7 @@ web=false
 solo=false
 open=true
 jobs=
+data=
 rest=()
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -63,6 +65,7 @@ while (($#)); do
         --web) web=true ;;
         --solo) web=true; solo=true ;;
         --no-open) open=false ;;
+        --data) data=${2-}; [[ -n "$data" ]] || die "$1 needs a folder"; shift ;;
         --jobs) number "$@"; jobs=$2; shift ;;
         -h | --help) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$(basename "${BASH_SOURCE[0]}")"; exit 0 ;;
         *) rest+=("$1") ;;
@@ -103,7 +106,7 @@ start_server() {
     fi
     [[ -x "$server_exe" ]] || die "$server_exe is missing: run without --skip-build"
     say 'starting the server, logging to target/server.log'
-    "$server_exe" >target/server.log 2>target/server.err.log &
+    "$server_exe" ${data:+--data "$data"} >target/server.log 2>target/server.err.log &
     started+=($!)
     wait_listening $! "$port" 'the server (see target/server.log and target/server.err.log)'
 }
@@ -193,7 +196,7 @@ if $build_only; then exit 0; fi
 if $server_only; then
     [[ -x "$server_exe" ]] || die "$server_exe is missing: run without --skip-build"
     say 'running the server (Ctrl+C to stop)'
-    exec "$server_exe" ${rest[@]+"${rest[@]}"}
+    exec "$server_exe" ${data:+--data "$data"} ${rest[@]+"${rest[@]}"}
 fi
 [[ -x "$exe" ]] || die "$exe is missing: run without --skip-build"
 

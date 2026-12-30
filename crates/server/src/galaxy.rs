@@ -18,6 +18,8 @@ use mmo_protocol::shipyard::{self, Design};
 use mmo_protocol::sights::SIGHTS;
 use mmo_protocol::small::{self, Divided};
 use mmo_protocol::sol::sol;
+use mmo_protocol::terrain::Settled;
+use mmo_protocol::world::{Id as WorldId, World};
 use mmo_protocol::{
     GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Mode, Place, ServerMessage, Ship, ShipPlace,
     Tester, VoxelEdit, Welcome, quests, tester,
@@ -29,11 +31,15 @@ use crate::files;
 use crate::properties::Properties;
 
 mod carving;
+mod friends;
+mod gear;
 mod lives;
 mod mining;
+mod perils;
 mod platform;
 mod tractor;
 mod trade;
+mod worlds;
 
 pub use carving::Carving;
 
@@ -227,6 +233,14 @@ pub struct PlayerRecord {
     pub goods: BTreeMap<Good, u64>,
     #[serde(default)]
     pub quests_ignored: bool,
+    /// The players they keep as friends, by their names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub friends: Vec<String>,
+    /// What they left at the bottom of the worlds.
+    #[serde(default)]
+    pub caches: Vec<mmo_protocol::perils::Cache>,
+    #[serde(default)]
+    pub gear: mmo_protocol::gear::Gear,
 }
 
 fn first_photons() -> u64 {
@@ -264,6 +278,11 @@ struct Saved {
     station_links: Vec<(Spot, Spot)>,
     #[serde(default)]
     station_latched: Vec<Spot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    station_blocks: Vec<worlds::Block>,
+    /// The worlds that blocks hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    worlds: Vec<World>,
     /// The ore taken out of the caves: each cave by its frame, and its cells.
     #[serde(default)]
     gathered: Vec<(Frame, Vec<[i32; 3]>)>,
@@ -275,6 +294,33 @@ struct Saved {
     lots: Vec<Lot>,
     #[serde(default)]
     next_lot: u64,
+    /// The ground built on before it went finer: none said, the save is from before that.
+    #[serde(default)]
+    settled: Option<Vec<Settled>>,
+}
+
+/// The ground under bases, and a little round them.
+fn built_on<'a>(nav: &Nav, ships: impl Iterator<Item = &'a SavedShip>) -> Vec<Settled> {
+    ships
+        .filter(|s| s.base)
+        .filter_map(|ship| {
+            let Frame::Ground { body, .. } = ship.place.frame else {
+                return None;
+            };
+            let (_, _, terrain) = nav.body(body)?;
+            let far = |at: &[i32; 3]| f64::from(at[0]).hypot(f64::from(at[2])) * 0.25;
+            Some(Settled {
+                seed: terrain.seed,
+                dir: nav::Site::new(terrain, ship.place.frame).up(),
+                reach: ship
+                    .voxels
+                    .iter()
+                    .map(|(at, _)| far(at))
+                    .fold(0.0, f64::max)
+                    + 2.0,
+            })
+        })
+        .collect()
 }
 
 fn yes() -> bool {
@@ -311,10 +357,13 @@ struct SavedShip {
     links: Vec<(Spot, Spot)>,
     #[serde(default)]
     latched: Vec<Spot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    blocks: Vec<worlds::Block>,
 }
 
 pub struct Galaxy {
     pub info: GalaxyInfo,
+    settled: Vec<Settled>,
     path: PathBuf,
     epoch: f64,
     players: BTreeMap<String, PlayerRecord>,
@@ -339,10 +388,13 @@ pub struct Galaxy {
     nav: Nav,
     /// The logic of each grid that has some: the station's (none) and the ships' and bases'.
     circuits: BTreeMap<Option<u64>, Circuit>,
+    /// The worlds made, that blocks hold ([`mmo_protocol::world`]).
+    worlds: BTreeMap<WorldId, World>,
     /// The ore taken out of the caves, by cave.
     gathered: HashMap<Frame, BTreeSet<[i32; 3]>>,
     /// What is dug of the ground of the worlds.
     mining: mining::Mining,
+    perils: perils::Perils,
     /// How fast lasers move the ships nobody flies ([`tractor`]).
     drifts: BTreeMap<u64, laser::V3>,
     /// How fast gyroscopes turn them, about their own axes.
@@ -378,6 +430,7 @@ impl Galaxy {
     pub fn load_or_create(data: &Path, id: &str, seed: u64) -> Result<Self> {
         let path = data.join(format!("{id}.json"));
         let properties = Properties::load_or_create(data)?;
+        mmo_protocol::terrain::set_fine(properties.ground);
         if let Some(text) = files::read(&path)? {
             match serde_json::from_str::<Saved>(&text) {
                 Ok(mut saved) if saved.format == FORMAT => {
@@ -404,6 +457,7 @@ impl Galaxy {
                     if replanned {
                         saved.station_links.clear();
                         saved.station_latched.clear();
+                        saved.station_blocks.clear();
                     }
                     let built = saved.platform;
                     for ship in saved.ships.values_mut() {
@@ -414,24 +468,30 @@ impl Galaxy {
                             ship.links = links;
                         }
                     }
+                    let worlds: BTreeMap<WorldId, World> =
+                        saved.worlds.drain(..).map(|w| (w.id, w)).collect();
                     let mut circuits = BTreeMap::new();
                     circuits.insert(
                         None,
-                        Circuit::read(
+                        worlds::wired(
+                            &worlds,
                             saved.station_edits.iter().map(|e| (e.at, e.voxel)),
-                            &Divided::new(&saved.station_small),
+                            &saved.station_small,
                             &saved.station_links,
                             &saved.station_latched,
+                            &saved.station_blocks,
                         ),
                     );
                     for (&id, ship) in &saved.ships {
                         circuits.insert(
                             Some(id),
-                            Circuit::read(
+                            worlds::wired(
+                                &worlds,
                                 ship.voxels.iter().copied(),
-                                &Divided::new(&ship.small),
+                                &ship.small,
                                 &ship.links,
                                 &ship.latched,
+                                &ship.blocks,
                             ),
                         );
                     }
@@ -443,8 +503,13 @@ impl Galaxy {
                             circuit.settle();
                         }
                     }
+                    let nav = Nav::new();
+                    let settled = (saved.settled.take())
+                        .unwrap_or_else(|| built_on(&nav, saved.ships.values()));
+                    mmo_protocol::terrain::settle(settled.clone());
                     let mut galaxy = Self {
                         info: galaxy_info(&saved.id, saved.seed),
+                        settled,
                         path,
                         epoch: saved.epoch,
                         players: saved.players,
@@ -487,14 +552,16 @@ impl Galaxy {
                         pilots: HashMap::new(),
                         flights: HashMap::new(),
                         homes: HashMap::new(),
-                        nav: Nav::new(),
+                        nav,
                         circuits,
+                        worlds,
                         gathered: saved
                             .gathered
                             .into_iter()
                             .map(|(cave, cells)| (cave, cells.into_iter().collect()))
                             .collect(),
                         mining: mining::Mining::load(saved.dug),
+                        perils: perils::Perils::default(),
                         drifts: BTreeMap::new(),
                         spins: BTreeMap::new(),
                         hulls: HashMap::new(),
@@ -522,6 +589,7 @@ impl Galaxy {
         }
         let mut galaxy = Self {
             info: galaxy_info(id, seed),
+            settled: Vec::new(),
             path,
             epoch: now(),
             players: BTreeMap::new(),
@@ -537,8 +605,10 @@ impl Galaxy {
             homes: HashMap::new(),
             nav: Nav::new(),
             circuits: BTreeMap::new(),
+            worlds: BTreeMap::new(),
             gathered: HashMap::new(),
             mining: mining::Mining::default(),
+            perils: perils::Perils::default(),
             drifts: BTreeMap::new(),
             spins: BTreeMap::new(),
             hulls: HashMap::new(),
@@ -598,6 +668,9 @@ impl Galaxy {
                 photons: first_photons(),
                 goods: BTreeMap::new(),
                 quests_ignored: false,
+                friends: Vec::new(),
+                caches: Vec::new(),
+                gear: Default::default(),
             };
             self.players.insert(name.to_string(), record);
             self.dirty = true;
@@ -682,6 +755,8 @@ impl Galaxy {
             station_edits: self.edits(),
             station_small: self.station_small.packed(),
             grain: self.properties.grain,
+            ground: self.properties.ground,
+            settled: self.settled.clone(),
             ships: self
                 .ships
                 .keys()
@@ -700,6 +775,8 @@ impl Galaxy {
                 .get(&None)
                 .map(Circuit::lit)
                 .unwrap_or_default(),
+            station_blocks: self.blocks(None),
+            worlds: self.worlds_of(name),
             gathered: self
                 .gathered
                 .iter()
@@ -708,6 +785,10 @@ impl Galaxy {
             mode: self.mode(name),
             purse: self.purse(name),
             quests_ignored: record.quests_ignored,
+            friends: record.friends.clone(),
+            joins: self.properties.joins,
+            caches: record.caches.clone(),
+            gear: self.gear(name),
         };
         (welcome, out, told)
     }
@@ -1105,7 +1186,12 @@ impl Galaxy {
         }
         // (One that is there may always be taken away.)
         let there = self.circuits.get(&ship)?.linked(from, to);
-        if !there && !logic::may_link(self.block_at(ship, from), self.block_at(ship, to)) {
+        // (A port: the block knows which may be told, and which say something.)
+        let heeds = |g: &Self| {
+            let (from, to) = (g.block_at(ship, from), g.block_at(ship, to));
+            logic::may_link(from, to)
+        };
+        if !there && !heeds(self) {
             return None;
         }
         let made = self.circuits.get_mut(&ship)?.link(from, to)?;
@@ -1176,14 +1262,9 @@ impl Galaxy {
                 continue;
             }
             let changed = circuit.step();
+            self.dirty |= circuit.take_turned();
             if changed.is_empty() {
                 continue;
-            }
-            if changed
-                .iter()
-                .any(|(at, _)| circuit.kind(*at) == Some(logic::Kind::Activator))
-            {
-                self.dirty = true;
             }
             let (on, off): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(_, on)| *on);
             told.push(ServerMessage::Signals {
@@ -1235,6 +1316,7 @@ impl Galaxy {
                 .get(&Some(id))
                 .map(Circuit::lit)
                 .unwrap_or_default(),
+            blocks: self.blocks(Some(id)),
         })
     }
 
@@ -1292,13 +1374,23 @@ impl Galaxy {
 
     /// A player sets the first voxel of a base on the ground of the world they stand on, not far
     /// from them. Its id, unless they have too many already or the place is nonsense.
-    pub fn found(&mut self, presence: u64, owner: &str, frame: Frame, voxel: u8) -> Option<u64> {
+    /// `height`: of its foot over the ground's blocks; below them, in a hole dug there.
+    pub fn found(
+        &mut self,
+        presence: u64,
+        owner: &str,
+        frame: Frame,
+        voxel: u8,
+        height: f32,
+    ) -> Option<u64> {
         let theirs = self
             .ships
             .values()
             .filter(|s| s.owner == owner && s.base && !s.tree)
             .count();
-        if !self.on_ground_near(presence, frame)
+        let deep = mmo_protocol::dig::DEEPEST as f32;
+        if !(-deep..=deep).contains(&height)
+            || !self.on_ground_near(presence, frame, height)
             || voxel == 0
             || voxel > MAX_PAINT
             || theirs >= MAX_BASES_EACH
@@ -1310,11 +1402,15 @@ impl Galaxy {
             0 => format!("Base de {owner}"),
             n => format!("Base {} de {owner}", n + 1),
         };
-        Some(self.stand(name, owner, frame, BTreeMap::from([([0, 0, 0], voxel)])))
+        let id = self.stand(name, owner, frame, BTreeMap::from([([0, 0, 0], voxel)]));
+        if let Some(base) = self.ships.get_mut(&id) {
+            base.place.position[1] += height;
+        }
+        Some(id)
     }
 
     /// Whether a frame is that of a piece of ground of the world a player is on, not far from them.
-    fn on_ground_near(&self, presence: u64, frame: Frame) -> bool {
+    fn on_ground_near(&self, presence: u64, frame: Frame, height: f32) -> bool {
         let Some(here) = self.present.get(&presence) else {
             return false;
         };
@@ -1330,7 +1426,9 @@ impl Galaxy {
             && cell.iter().all(|c| *c < columns)
             && nav::Site::new(terrain, here.frame)
                 .seen_from_here(frame)
-                .is_some_and(|(at, _)| distance(at, here.from) <= FOUND_REACH)
+                .is_some_and(|(at, _)| {
+                    distance([at[0], at[1] + height, at[2]], here.from) <= FOUND_REACH
+                })
     }
 
     /// Something built on the ground there: its id.
@@ -1341,6 +1439,13 @@ impl Galaxy {
         frame: Frame,
         voxels: BTreeMap<[i32; 3], u8>,
     ) -> u64 {
+        // (Its frame is on the half-metre columns; the ground there may be finer.)
+        let up = match frame {
+            Frame::Ground { body, .. } => self.nav.body(body).map_or(0.0, |(_, _, terrain)| {
+                nav::Site::new(terrain, frame).height(0.0, 0.0)
+            }),
+            _ => 0.0,
+        };
         let id = self.next_ship.max(1);
         self.next_ship = id + 1;
         self.ships.insert(
@@ -1349,7 +1454,7 @@ impl Galaxy {
                 name,
                 owner: owner.to_string(),
                 place: ShipPlace {
-                    position: [0.0, mmo_protocol::BASE_FOOT, 0.0],
+                    position: [0.0, mmo_protocol::BASE_FOOT + up, 0.0],
                     rotation: [0.0, 0.0, 0.0, 1.0],
                     frame,
                 },
@@ -2046,6 +2151,7 @@ impl Galaxy {
                 .cloned()
                 .collect(),
             next_lot: self.next_lot,
+            settled: Some(self.settled.clone()),
             ships: self
                 .ships
                 .iter()
@@ -2082,6 +2188,7 @@ impl Galaxy {
                             .get(&Some(id))
                             .map(Circuit::latched)
                             .unwrap_or_default(),
+                        blocks: self.kept_blocks(Some(id)),
                     };
                     (id, saved)
                 })
@@ -2097,6 +2204,13 @@ impl Galaxy {
                 .get(&None)
                 .map(Circuit::latched)
                 .unwrap_or_default(),
+            station_blocks: self.kept_blocks(None),
+            worlds: self
+                .worlds
+                .values()
+                .filter(|w| lasts(&w.by))
+                .cloned()
+                .collect(),
             dug: self.mining.save(),
             gathered: self
                 .gathered
@@ -2851,12 +2965,15 @@ mod tests {
         let over = galaxy.nav.beacon_world(earth, now);
         let site = galaxy.nav.landing_site(earth, over, now, &[]).unwrap();
         // Not from the station.
-        assert!(galaxy.found(alpha, "Alpha", site, 3).is_none());
+        assert!(galaxy.found(alpha, "Alpha", site, 3, 0.0).is_none());
         let here = galaxy.present.get_mut(&alpha).unwrap();
         here.frame = site;
         here.from = [4.0, 0.0, 0.0];
-        assert!(galaxy.found(alpha, "Alpha", site, 0).is_none());
-        let id = galaxy.found(alpha, "Alpha", site, 3).unwrap();
+        assert!(galaxy.found(alpha, "Alpha", site, 0, 0.0).is_none());
+        // (Nor deeper than one digs.)
+        assert!(galaxy.found(alpha, "Alpha", site, 3, -61.0).is_none());
+        assert!(galaxy.found(alpha, "Alpha", site, 3, f32::NAN).is_none());
+        let id = galaxy.found(alpha, "Alpha", site, 3, 0.0).unwrap();
         let edit = |at: [i32; 3], voxel: u8| VoxelEdit {
             at,
             voxel,
