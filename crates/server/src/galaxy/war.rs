@@ -40,6 +40,8 @@ const JITTER: f64 = 0.15;
 const LATE: f64 = 1.2;
 /// Who struck someone may be shot back at by what aims by itself for this long, seconds.
 const GRUDGE: f64 = 60.0;
+/// Who struck a ship so many seconds before it goes has a part in it, whoever strikes last.
+const HELPED: f64 = 20.0;
 
 /// How the ships of the war fly: their speed, and how near they come before they break away. How
 /// quickly they gather it and how fast they turn is their build's, as for anyone.
@@ -67,6 +69,8 @@ struct Fight {
     ready: [f64; 4],
     /// Its bolts under way, for each kind: how many, and until when they may land.
     aloft: [(u32, f64); 4],
+    /// The players who struck it, and when last: all of them brought it down.
+    by: Vec<(String, f64)>,
     /// Destroyed: when its pilot has it again.
     dead: Option<f64>,
     /// Nothing hurts it before.
@@ -244,6 +248,7 @@ impl Galaxy {
                 counted: now,
                 ready: [0.0; 4],
                 aloft: [(0, 0.0); 4],
+                by: Vec::new(),
                 dead: None,
                 spared: 0.0,
                 told: Vitals::full(&of),
@@ -501,11 +506,17 @@ impl Galaxy {
         let now = self.time();
         if let Some(by) = by {
             self.remember(by, target, now);
+            self.turn_on(target, by, now);
         }
+        let player = by.and_then(|by| self.answers(by)).map(str::to_string);
         let Some(fight) = self.fight(target).filter(|f| f.dead.is_none()) else {
             return Vec::new();
         };
         fight.hit = now;
+        if let Some(name) = player {
+            fight.by.retain(|(n, _)| *n != name);
+            fight.by.push((name, now));
+        }
         let through = fight.now.take(arm, shots);
         let torn = self.tear(target, at, through);
         let Some(ship) = self.ships.get(&target) else {
@@ -542,6 +553,20 @@ impl Galaxy {
             told.extend(self.wreck(target, by));
         }
         told
+    }
+
+    /// A ship of the war a player strikes turns on them, unless enough others are after them.
+    fn turn_on(&mut self, id: u64, by: u64, now: f64) {
+        if self.war.npcs.contains_key(&by) || !self.may_hurt(id, by) {
+            return;
+        }
+        let after = |(other, n): &(&u64, &Npc)| **other != id && n.target == Some(by);
+        if self.war.npcs.iter().filter(after).count() < HUNTERS
+            && let Some(npc) = self.war.npcs.get_mut(&id)
+        {
+            npc.target = Some(by);
+            npc.looks = now + 8.0;
+        }
     }
 
     /// Holds against who struck it that they did.
@@ -599,6 +624,13 @@ impl Galaxy {
         let front = fronts::at(&self.nav, place.frame);
         let npc = self.war.side(id);
         let killer = by.and_then(|by| self.answers(by)).map(str::to_string);
+        // (Whoever struck it last, those who wore it down are paid too.)
+        let mut winners: Vec<String> = Vec::new();
+        if let Some(fight) = self.war.fights.get_mut(&id) {
+            let struck = std::mem::take(&mut fight.by).into_iter();
+            winners.extend(struck.filter(|(_, t)| now - t < HELPED).map(|(n, _)| n));
+        }
+        winners.extend(killer.clone().filter(|k| !winners.contains(k)));
         let called = match by.and_then(|by| self.war.side(by)) {
             Some(side) => Some(side.owner().to_string()),
             None => killer.clone(),
@@ -611,7 +643,7 @@ impl Galaxy {
         }];
         // The line of the front.
         if let (Some(front), Some(side)) = (front, by.and_then(|by| self.side_of(by))) {
-            let push = if killer.is_some() {
+            let push = if !winners.is_empty() {
                 fronts::PUSH_BY_PLAYER
             } else {
                 fronts::PUSH
@@ -621,8 +653,8 @@ impl Galaxy {
             }
             self.dirty = true;
         }
-        if let Some(killer) = killer {
-            self.reward(&killer, id, now);
+        for winner in winners {
+            self.reward(&winner, id, now);
         }
         let ore = if npc.is_some() {
             self.war.npcs.remove(&id);
@@ -1582,6 +1614,16 @@ mod tests {
         assert!(!g.ships.contains_key(&torn));
         assert!(g.war.lines[0].held > held && g.players["Alpha"].photons > photons);
         assert_eq!(g.players["Alpha"].merit, fronts::MERIT);
+        // One they wore down pays them as well when a ship of their side strikes last, and what a
+        // player strikes turns on them.
+        let torn = of(&g, Side::Torn);
+        g.ships.get_mut(&torn).unwrap().place.position = fronts::MIDDLE;
+        g.war.npcs.get_mut(&torn).unwrap().target = None;
+        g.strike(Some(a), torn, Arm::Cannon, 1, [0.0; 3]);
+        assert_eq!(g.war.npcs[&torn].target, Some(a));
+        g.strike(Some(sol), torn, Arm::Cannon, 9_999, [0.0; 3]);
+        assert!(!g.ships.contains_key(&torn));
+        assert_eq!(g.players["Alpha"].merit, 2 * fronts::MERIT);
         // Saved, none of them is.
         g.save().unwrap();
         // Nobody left: they go.
