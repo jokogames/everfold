@@ -452,7 +452,7 @@ impl Galaxy {
     }
 
     /// What someone's game saw of their shots land on a ship.
-    pub fn hit(
+    pub fn shot_landed(
         &mut self,
         name: &str,
         id: u64,
@@ -1350,14 +1350,14 @@ impl Galaxy {
                     && self.ships.get(id).is_some_and(|s| {
                         s.place.frame == wreck.frame
                             && distance(s.place.position, wreck.at) <= arms::SALVAGE
-                            && s.hold < s.room()
+                            && s.hold < s.holds()
                     })
             });
             let Some(ship) = taker.and_then(|id| self.ships.get_mut(&id)) else {
                 self.war.wrecks.push((wreck, until));
                 continue;
             };
-            ship.hold = (ship.hold + wreck.ore as f32).min(ship.room());
+            ship.hold = (ship.hold + wreck.ore as f32).min(ship.holds());
             let ore = ship.hold as u32;
             self.dirty = true;
             told.push(ServerMessage::WreckGone {
@@ -1433,7 +1433,7 @@ mod tests {
                 f.now.energy = f.of.energy;
             }
             galaxy.fire(name, by, Arm::Cannon, [0.0, 0.0, -1.0], None);
-            told.extend(galaxy.hit(name, by, Arm::Cannon, target, [0.0, 0.0, 2.0], 99));
+            told.extend(galaxy.shot_landed(name, by, Arm::Cannon, target, [0.0, 0.0, 2.0], 99));
             if (told.iter()).any(|m| matches!(m, ServerMessage::Wrecked { .. })) {
                 break;
             }
@@ -1449,10 +1449,10 @@ mod tests {
         let b = flying(&mut g, "Beta", there, [0.0, 0.0, -400.0]);
         g.ships.get_mut(&b).unwrap().hold = 40.0;
         // A hit that was never shot is nothing, nor one from too far, nor beside the ship.
-        assert!(g.hit("Alpha", a, Arm::Cannon, b, [0.0; 3], 5).is_empty());
+        assert!(g.shot_landed("Alpha", a, Arm::Cannon, b, [0.0; 3], 5).is_empty());
         assert_eq!(g.fire("Alpha", a, Arm::Cannon, [0.0, 0.0, -1.0], None).len(), 1);
-        assert!(g.hit("Alpha", a, Arm::Cannon, b, [90.0, 0.0, 0.0], 1).is_empty());
-        assert!(g.hit("Beta", a, Arm::Cannon, b, [0.0; 3], 1).is_empty());
+        assert!(g.shot_landed("Alpha", a, Arm::Cannon, b, [90.0, 0.0, 0.0], 1).is_empty());
+        assert!(g.shot_landed("Beta", a, Arm::Cannon, b, [0.0; 3], 1).is_empty());
         // Nor may one shoot faster than one's guns.
         assert!((0..20).all(|_| g.fire("Alpha", a, Arm::Cannon, [0.0, 0.0, -1.0], None).len() <= 1));
         let told = shoot_down(&mut g, "Alpha", a, b);

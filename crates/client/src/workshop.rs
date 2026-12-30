@@ -35,8 +35,8 @@ impl Plugin for WorkshopPlugin {
 }
 
 /// Counts that fill the gauges.
-const MUCH_SHIELD: f32 = 1_500.0;
-const MUCH_HULL: f32 = 1_500.0;
+const MUCH_SHIELD: f32 = 2_100.0;
+const MUCH_HULL: f32 = 1_800.0;
 const MUCH_POWER: f32 = 600.0;
 
 /// What is on the bench: the last ship aimed at.

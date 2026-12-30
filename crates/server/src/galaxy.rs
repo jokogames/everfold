@@ -104,7 +104,7 @@ struct ShipRecord {
 
 impl ShipRecord {
     /// What its hold takes: more with cargo blocks ([`mmo_protocol::balance`]).
-    fn room(&self) -> f32 {
+    fn holds(&self) -> f32 {
         if self.starter {
             return rules::HOLD as f32;
         }
@@ -114,7 +114,7 @@ impl ShipRecord {
 
     /// So much of a gas taken in, as far as there is room.
     fn take_in(&mut self, good: Good, much: f32) {
-        let much = much.min(self.room() - self.hold).max(0.0);
+        let much = much.min(self.holds() - self.hold).max(0.0);
         self.hold += much;
         *self.gas.entry(good).or_default() += much;
     }
@@ -2016,7 +2016,7 @@ impl Galaxy {
             .map_or(rules::MINING_TICK as f64, |t| now - t)
             .clamp(0.0, rules::MINING_GAP as f64) as f32;
         flight.mined = Some(now);
-        let room = ship.room();
+        let room = ship.holds();
         let full = ship.hold >= room;
         let at = ship.place.position;
         let gas = gas::banks(&self.nav, ship.place.frame).and_then(|b| b.taken(at));

@@ -476,7 +476,7 @@ fn does(
             at,
             shots,
         } => {
-            let news = galaxy.hit(name, ship, arm, target, at, shots);
+            let news = galaxy.shot_landed(name, ship, arm, target, at, shots);
             told.extend(news.into_iter().map(|m| (To::Everyone, m)));
         }
         ClientMessage::Enlist { side } => {

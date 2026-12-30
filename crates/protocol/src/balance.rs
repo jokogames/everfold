@@ -12,7 +12,7 @@
 //! - Whatever its build, a ship flies: [`FLOOR`], [`FLOOR_TURN`].
 
 use crate::arms::{ARMS, Arm, Loadout, Shot};
-use crate::gear::Ask;
+use crate::gear::{self, Ask};
 use crate::logic::{Cell, Kind, WAYS, way_of};
 use crate::market::Good;
 use crate::rules;
@@ -68,14 +68,14 @@ pub const MOST: [u32; 4] = [12, 8, 6, 10];
 pub const MOST_FITTINGS: u32 = 24;
 
 /// What any hull has without a block for it, and what the first block of each adds.
-pub const SHIELD: f32 = 100.0;
-pub const SHIELD_EACH: f32 = 60.0;
+pub const SHIELD: f32 = 200.0;
+pub const SHIELD_EACH: f32 = 130.0;
 pub const ENERGY: f32 = 100.0;
 pub const ENERGY_EACH: f32 = 45.0;
 pub const CHARGE: f32 = 16.0;
 pub const CHARGE_EACH: f32 = 7.0;
-pub const HULL: f32 = 90.0;
-pub const HULL_EACH: f32 = 25.0;
+pub const HULL: f32 = 200.0;
+pub const HULL_EACH: f32 = 80.0;
 /// Fittings of a kind count as their number to this power.
 pub const FEWER: f32 = 0.85;
 /// What each thruster keeps of the energy that comes back, a second, and the least that is left.
@@ -83,9 +83,9 @@ pub const UPKEEP: f32 = 0.25;
 pub const LEAST_CHARGE: f32 = 8.0;
 /// The energy a boost takes each second, and what a point of shield that comes back takes.
 pub const BOOST_DRAW: f32 = 22.0;
-pub const SHIELD_DRAW: f32 = 0.5;
+pub const SHIELD_DRAW: f32 = 0.25;
 /// A reactor torn off bursts: what it takes from the hull.
-pub const REACTOR_BURST: f32 = 40.0;
+pub const REACTOR_BURST: f32 = 70.0;
 
 /// Seconds without a hit before a shield comes back, and how much of it does each second.
 pub const SHIELD_WAIT: f32 = 6.0;
@@ -167,17 +167,21 @@ pub fn goods(kind: Kind) -> Option<Ask> {
     const FINE: &[Good] = &[Good::Titanium, Good::Cobalt, Good::Copper, Good::Galena];
     const CLEAR: &[Good] = &[Good::Opal, Good::Peridot, Good::Cobalt, Good::Diamond];
     const HOT: &[Good] = &[Good::Thorium, Good::Platinum, Good::Iridium, Good::Gold];
-    let (any, count) = match kind {
-        Kind::Cannon => (HARD, 2),
-        Kind::Armour => (HARD, 3),
-        Kind::Turret => (FINE, 3),
-        Kind::Launcher => (FINE, 4),
-        Kind::Lance => (CLEAR, 2),
-        Kind::Shield => (CLEAR, 2),
-        Kind::Reactor => (HOT, 2),
+    let (sort, any, count) = match kind {
+        Kind::Cannon => (gear::Kind::Metal, HARD, 2),
+        Kind::Armour => (gear::Kind::Metal, HARD, 3),
+        Kind::Turret => (gear::Kind::Metal, FINE, 3),
+        Kind::Launcher => (gear::Kind::Metal, FINE, 4),
+        Kind::Lance => (gear::Kind::Crystal, CLEAR, 2),
+        Kind::Shield => (gear::Kind::Crystal, CLEAR, 2),
+        Kind::Reactor => (gear::Kind::Rare, HOT, 2),
         _ => return None,
     };
-    Some(Ask { any, count })
+    Some(Ask {
+        kind: sort,
+        any,
+        count,
+    })
 }
 
 /// What a whole ship costs: its raw ore, and what its modules ask for, one line for each kind.
@@ -313,9 +317,9 @@ impl Profile {
         let holds = arms.shield + arms.hull;
         if build.room >= rules::HOLD * 3 {
             Profile::Freighter
-        } else if holds >= 900.0 && arms.strength() >= 300.0 {
+        } else if holds >= 1_500.0 && arms.strength() >= 300.0 {
             Profile::Cruiser
-        } else if holds >= 900.0 {
+        } else if holds >= 1_500.0 {
             Profile::Fortress
         } else if arms.is_armed() {
             if build.turns(0.0)[1] >= 1.1 && build.ahead(0.0) >= 25.0 {
@@ -496,7 +500,7 @@ mod tests {
         let (mut theirs, mut its) = (vec![Vitals::full(&small); count], Vitals::full(&big));
         // How often a gun that looks ahead bears on the other: as well as it turns.
         let bears = |by: &Build, on: &Build| {
-            (0.45 * by.turns(0.0)[1] / on.turns(0.0)[1]).clamp(0.05, 0.6)
+            (0.45 * by.turns(0.0)[1] / on.turns(0.0)[1]).clamp(0.05, 0.45)
         };
         let dt = 0.1;
         let mut owed = [0.0f32; 4];

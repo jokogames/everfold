@@ -152,9 +152,9 @@ impl Line {
 /// moves each second, for its first side. It comes and goes over hours, each front at its own pace.
 pub fn tide(front: usize, time: f64) -> f32 {
     let k = front as f64;
-    let slow = (time / (5_400.0 + 1_300.0 * k) * std::f64::consts::TAU + k * 2.1).sin();
-    let quick = (time / (1_700.0 + 370.0 * k) * std::f64::consts::TAU + k).sin();
-    ((slow + 0.6 * quick) * 0.000_25) as f32
+    let slow = (time / (18_000.0 + 2_600.0 * k) * std::f64::consts::TAU + k * 2.1).sin();
+    let quick = (time / (5_300.0 + 970.0 * k) * std::f64::consts::TAU + k).sin();
+    ((slow + 0.6 * quick) * 0.000_2) as f32
 }
 
 /// The ranks one goes up by fighting for a side: from how much merit, and their names.

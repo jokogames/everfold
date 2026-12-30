@@ -466,7 +466,7 @@ impl Galaxy {
         let place = ship.place;
         let aboard = place.frame == Frame::Station;
         let target = match kind {
-            Kind::Full => return ship.hold >= ship.room(),
+            Kind::Full => return ship.hold >= ship.holds(),
             Kind::Dock => return aboard && rules::in_hangar(place.position),
             _ if !self.adrift(id) => None,
             Kind::SeekRock if aboard => drive::to_rock(place.position),
@@ -718,7 +718,7 @@ impl Galaxy {
         let Some((place, hold)) = self.ships.get(&id).map(|s| (s.place, s.hold)) else {
             return told;
         };
-        let room = self.ships.get(&id).map_or(0.0, ShipRecord::room);
+        let room = self.ships.get(&id).map_or(0.0, ShipRecord::holds);
         if place.frame != Frame::Station {
             return told;
         }
