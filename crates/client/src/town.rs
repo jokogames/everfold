@@ -1155,9 +1155,10 @@ fn light_up(
 ) {
     let lamp = |at: Vec3, color: Color, power: f32, range: f32| {
         (
+            crate::lamps::Lamp::lit(power),
             PointLight {
                 color,
-                intensity: power,
+                intensity: 0.0,
                 range,
                 radius: 0.5,
                 shadow_maps_enabled: false,

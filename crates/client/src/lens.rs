@@ -229,13 +229,10 @@ fn look_at_star(
         let glow = shift.powf(0.35).min(2.0);
         lens.color = (star_color(&cosmos) * tint).extend(strength * glow);
     }
-    // At once into the dark, softly out of it.
-    let k = 1.0 - (-2.2 * time.delta_secs()).exp();
-    sunward.0 = if dark > sunward.0 {
-        dark
-    } else {
-        sunward.0 + (dark - sunward.0) * k
-    };
+    // Softly into the dark, more softly out of it: a look round does not make the view blink. (Round
+    // the star itself, `lens.wgsl` never waits.)
+    let pace = if dark > sunward.0 { 3.5 } else { 1.0 };
+    sunward.0 += (dark - sunward.0) * (1.0 - (-pace * time.delta_secs()).exp());
     let percents = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5];
     let strengths = [0.0, 0.25, 0.5, 0.75, 1.0];
     lens.view = half.extend(time.elapsed_secs_wrapped()).extend(sunward.0);
@@ -251,7 +248,7 @@ fn look_at_star(
         graphics.pick(Param::Fringe, &strengths) * 0.05,
         graphics.pick(Param::Grain, &strengths),
     );
-    let (far, near) = graphics.pick(Param::Visor, &[(0.2, 0.032), (0.09, 0.013), (0.04, 0.005)]);
+    let (far, near) = graphics.pick(Param::Visor, &[(0.7, 0.16), (0.55, 0.09), (0.35, 0.045)]);
     lens.sight = Vec4::new(graphics.get(Param::Sight) as f32, far, near, 0.0);
 }
 

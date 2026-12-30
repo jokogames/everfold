@@ -80,7 +80,7 @@ struct PortalRing;
 struct FarStar(Vec3);
 
 #[derive(Component)]
-struct Starlight;
+pub struct Starlight;
 
 /// Where the system's light comes from: its star, or what glows round it.
 #[derive(Component)]

@@ -27,6 +27,7 @@ mod human;
 mod inventory;
 mod join;
 mod journal;
+mod lamps;
 mod landmark;
 mod lang;
 mod laser;
@@ -59,6 +60,7 @@ mod suit;
 mod system;
 mod terrain;
 mod tips;
+mod toon;
 mod touch;
 mod town;
 mod trail;
@@ -321,7 +323,7 @@ pub fn main() {
                 capture: silent,
             },
             settings::SettingsPlugin,
-            lens::LensPlugin,
+            (lens::LensPlugin, toon::ToonPlugin, lamps::LampsPlugin),
             context::ContextPlugin,
             fauna::FaunaPlugin,
             entry::EntryPlugin,

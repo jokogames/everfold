@@ -148,9 +148,12 @@ pub fn settle(
                 let glow = tone(hall.0);
                 for (x, z) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
                     inside.spawn((
+                        crate::lamps::Lamp::lit(
+                            420_000.0 * (half.x * half.y / 676.0).clamp(0.2, 1.4),
+                        ),
                         PointLight {
                             color: glow,
-                            intensity: 420_000.0 * (half.x * half.y / 676.0).clamp(0.2, 1.4),
+                            intensity: 0.0,
                             range: half.max_element() * 1.3 + 6.0,
                             shadow_maps_enabled: false,
                             ..default()
