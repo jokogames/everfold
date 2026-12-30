@@ -204,6 +204,8 @@ pub struct Player {
     pub lifted: bool,
     /// In a hole deeper than they can jump out of.
     pub sunk: bool,
+    /// For how long they have pushed against something without getting anywhere, seconds.
+    held_up: f32,
     /// Which way the body faces, radians about the station's up (0 looks along -z).
     pub heading: f32,
 }
@@ -349,6 +351,7 @@ fn spawn_player(
                 grounded: true,
                 lifted: false,
                 sunk: false,
+                held_up: 0.0,
                 heading: place.heading,
             },
             Footing::new(place.frame),
@@ -837,7 +840,10 @@ fn walk(
     // autopilot, by itself.)
     let dug = site.filter(|site| digs.density(site, at + Vec3::Y * STEP).is_some());
     let under = dug.map_or(-1.0, |site| site.height(at.x, at.z) - at.y);
-    player.sunk = dug.is_some_and(|site| digs.pit(site, at));
+    // (Told how to get out: deep in it, shut in, or held up by its side.)
+    player.sunk = under > 0.7
+        || (under > 0.25 && player.held_up > 0.4)
+        || dug.is_some_and(|site| digs.pit(site, at));
     let within = under > if player.lifted { -LIFT_OVER } else { STEP };
     player.lifted = (keys.pressed(KeyCode::Space)
         && (within || dug.is_some_and(|site| digs.walled(site, at, RADIUS + 0.5))))
@@ -888,6 +894,12 @@ fn walk(
             None => player.velocity[axis] = 0.0,
         }
     }
+    let gone = (next - at).xz().length();
+    player.held_up = if wish != Vec3::ZERO && gone < WALK * dt * 0.25 {
+        player.held_up + dt
+    } else {
+        0.0
+    };
     if step.y > 0.0 {
         let up = next + Vec3::Y * step.y;
         if hits(up) {

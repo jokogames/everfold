@@ -235,6 +235,30 @@ pub(super) fn start(
             ..default()
         }),
     });
+    commands
+        .spawn((
+            InGame,
+            Up,
+            Visibility::Hidden,
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                top: Val::Percent(57.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_child(ui::floating(
+            if crate::touch::on() {
+                t("Hold Jump to climb out", "Maintiens Sauter pour remonter")
+            } else {
+                t("Hold Space to climb out", "Maintiens Espace pour remonter")
+            },
+            15.0,
+            600,
+            BRIGHT,
+        ));
     commands.spawn((
         InGame,
         Panel,
@@ -250,25 +274,6 @@ pub(super) fn start(
             ..default()
         },
         children![
-            (
-                Up,
-                Pickable::IGNORE,
-                Node {
-                    display: Display::None,
-                    ..ui::panel(UiRect::axes(Val::Px(12.0), Val::Px(5.0)))
-                },
-                ui::veil(BRIGHT),
-                children![ui::label(
-                    if crate::touch::on() {
-                        t("Hold Jump: up and out", "Maintenir Sauter : remonter")
-                    } else {
-                        t("Hold Space  ·  up and out", "Maintenir Espace  ·  remonter")
-                    },
-                    13.0,
-                    600,
-                    BRIGHT,
-                )],
-            ),
             (
                 Digging,
                 Pickable::IGNORE,
@@ -677,9 +682,9 @@ fn say(
     time: Res<Time>,
     mouse: Res<Mouse>,
     kit: ResMut<Kit>,
-    mut panels: Query<&mut Visibility, With<Panel>>,
-    mut parts: Query<&mut Node, (With<Digging>, Without<Up>)>,
-    (players, mut ups): (Query<&Player>, Query<&mut Node, With<Up>>),
+    mut panels: Query<&mut Visibility, (With<Panel>, Without<Up>)>,
+    mut parts: Query<&mut Node, With<Digging>>,
+    (players, mut ups, mut told): (Query<&Player>, Query<&mut Visibility, With<Up>>, Local<f64>),
     mut says: Query<&mut Text, (With<Says>, Without<Got>)>,
     mut gots: Query<&mut Text, (With<Got>, Without<Says>)>,
 ) {
@@ -695,18 +700,18 @@ fn say(
             part.display = display;
         }
     }
-    let sunk = players.iter().any(|p| p.sunk) && kit.down;
-    let display = if sunk { Display::Flex } else { Display::None };
+    // (A moment longer than needed, not to blink.)
+    let now = time.elapsed_secs_f64();
+    if kit.down && players.iter().any(|p| p.sunk && !p.lifted) {
+        *told = now + 1.2;
+    }
     for mut up in &mut ups {
-        if up.display != display {
-            up.display = display;
-        }
+        up.set_if_neq(ui::shown(kit.down && now < *told && !mouse.open));
     }
     if !kit.can && kit.got.is_empty() && kit.fresh.is_empty() {
         return;
     }
     let kit = kit.into_inner();
-    let now = time.elapsed_secs_f64();
     for (good, n) in std::mem::take(&mut kit.fresh) {
         match kit.got.iter_mut().find(|(g, ..)| *g == good) {
             Some(line) => {
