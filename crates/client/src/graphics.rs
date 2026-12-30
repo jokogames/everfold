@@ -771,7 +771,12 @@ fn sunlight(
             day.by_sky = day.night();
         }
         let own = star.0.to_linear().to_vec3();
-        let own = if day.by_sky { Vec3::ONE } else { own };
+        // (Red as most stars are, all would be ochre on their worlds: half of it, there.)
+        let own = match (day.by_sky, day.ground) {
+            (true, _) => Vec3::ONE,
+            (_, true) => own.lerp(Vec3::ONE, 0.55),
+            _ => own,
+        };
         let color = LinearRgba::from_vec3(own * tone);
         let color = if star.is_added() {
             color

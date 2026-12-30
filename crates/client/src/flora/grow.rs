@@ -274,6 +274,43 @@ impl Cells {
         }
     }
 
+    /// Where the skin of the plant goes through a corner of its blocks, and which way it looks
+    /// there: not a cube is seen, the blocks are only what it is grown from.
+    fn skin(&self, corner: IVec3) -> (Vec3, Vec3) {
+        let inside: [bool; 8] = std::array::from_fn(|k| {
+            let k = k as i32;
+            let cell = corner - IVec3::new(1 - (k & 1), 1 - (k >> 1 & 1), 1 - (k >> 2));
+            self.cells.contains_key(&cell)
+        });
+        let middle = |k: usize| {
+            Vec3::new(
+                (k & 1) as f32 - 0.5,
+                (k >> 1 & 1) as f32 - 0.5,
+                (k >> 2) as f32 - 0.5,
+            )
+        };
+        let (mut sum, mut many, mut out) = (Vec3::ZERO, 0.0, Vec3::ZERO);
+        for k in 0..8 {
+            if inside[k] {
+                out -= middle(k);
+            }
+            for axis in 0..3 {
+                let other = k | 1 << axis;
+                if other == k || inside[k] == inside[other] {
+                    continue;
+                }
+                // (Nearer the outside, for what is one block thin to keep some body.)
+                let (from, to) = if inside[k] { (k, other) } else { (other, k) };
+                sum += middle(from).lerp(middle(to), 0.68);
+                many += 1.0;
+            }
+        }
+        (
+            corner.as_vec3() + sum / f32::max(many, 1.0),
+            out.normalize_or_zero(),
+        )
+    }
+
     /// The faces that show. The light there is where a face looks: less under leaves, in corners
     /// and underneath.
     pub fn model(&self) -> Model {
@@ -281,6 +318,7 @@ impl Cells {
         let mut all: Vec<_> = self.cells.iter().collect();
         all.sort_by_key(|(at, _)| at.to_array());
         let there = |p: IVec3| self.cells.contains_key(&p);
+        let mut skins: HashMap<IVec3, (Vec3, Vec3)> = HashMap::new();
         for (at, (color, lit)) in all {
             // How much of the plant is over it.
             let over = (1..=7).filter(|k| there(*at + IVec3::Y * *k)).count() as f32;
@@ -294,9 +332,9 @@ impl Cells {
                         continue;
                     }
                     let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                    let mut corner = at.as_vec3();
+                    let mut corner = *at;
                     if way > 0 {
-                        corner[axis] += 1.0;
+                        corner[axis] += 1;
                     }
                     let faces = match (axis, way) {
                         (1, 1) => 1.0,
@@ -314,8 +352,10 @@ impl Cells {
                     }
                     for (a, b) in corners {
                         let mut p = corner;
-                        p[u] += a as f32;
-                        p[v] += b as f32;
+                        p[u] += a;
+                        p[v] += b;
+                        let (p, looks) = *skins.entry(p).or_insert_with(|| self.skin(p));
+                        let normal = (looks + out.as_vec3() * 0.35).normalize_or(out.as_vec3());
                         let (mut du, mut dv) = (IVec3::ZERO, IVec3::ZERO);
                         du[u] = a * 2 - 1;
                         dv[v] = b * 2 - 1;
@@ -331,7 +371,7 @@ impl Cells {
                             faces * sky * (1.0 - 0.14 * hidden as f32)
                         };
                         soup.positions.push((p * self.size).to_array());
-                        soup.normals.push(out.as_vec3().to_array());
+                        soup.normals.push(normal.to_array());
                         soup.colors
                             .push([color[0] * k, color[1] * k, color[2] * k, 1.0]);
                     }

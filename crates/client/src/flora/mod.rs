@@ -80,7 +80,7 @@ const PATCHES: [Tier; TIERS] = [
     },
     Tier {
         span: 8,
-        full: 30.0,
+        full: 42.0,
         seen: 850.0,
         fine: 60.0,
         single: 230.0,
@@ -257,7 +257,7 @@ fn plants_of(
     let (foot, turn) = site.placed();
     let back = conjugate(turn);
     let kinds = &flora.tiers[tier];
-    let many = patch.full * thick * (0.35 + 0.75 * flora.life.thickness());
+    let many = patch.full * thick * (0.3 + 1.5 * flora.life.thickness().powi(2));
     let many = many as usize + usize::from(rng.unit() < many.fract());
     let mut plants = Vec::new();
     for _ in 0..many {
@@ -277,7 +277,7 @@ fn plants_of(
         let open = match tier {
             0 => 0.35 + 0.65 * climate.lush,
             1 => climate.lush * (0.35 + 0.8 * climate.patch),
-            2 => climate.lush * climate.lush * (0.25 + 1.0 * climate.patch),
+            2 => climate.lush.powf(1.5) * (0.4 + 0.9 * climate.patch),
             _ => climate.lush,
         };
         if climate.lush < 0.05 || chance > open {
@@ -464,7 +464,9 @@ fn settle(
         _ => None,
     });
     let seen_from = flora.site.as_ref().map(|s| s.frame);
-    if seen_from != world.map(|w| w.1) || flora.asked != (thick, far) {
+    // (What a system holds goes when another is shown, and this with it.)
+    let gone = flora.root.is_some_and(|root| !roots.contains(root));
+    if gone || seen_from != world.map(|w| w.1) || flora.asked != (thick, far) {
         if let Some(root) = flora.root.take() {
             commands.entity(root).try_despawn();
         }

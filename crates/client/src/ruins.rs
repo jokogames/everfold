@@ -782,7 +782,10 @@ fn settle(
         let (system, _, terrain) = cosmos.nav.body(body)?;
         (system == cosmos.shown && ruins::has_ruins(&terrain)).then_some((body, frame, terrain))
     });
-    if ruins.site.as_ref().map(|s| s.frame) != world.map(|w| w.1) {
+    // (What a system holds goes when another is shown, and this with it: come there from another
+    // system at once, they are to be laid again.)
+    let gone = ruins.root.is_some_and(|root| !roots.contains(root));
+    if gone || ruins.site.as_ref().map(|s| s.frame) != world.map(|w| w.1) {
         if let Some(root) = ruins.root.take() {
             commands.entity(root).try_despawn();
         }

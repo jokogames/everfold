@@ -1486,10 +1486,10 @@ fn spot(
         "night" => -0.6,
         _ => 0.75,
     };
-    (0..3_000)
+    (0..1_000)
         .filter_map(|k| {
             // All over the world, evenly.
-            let y = (f64::from(k) + 0.5) / 1_500.0 - 1.0;
+            let y = (f64::from(k) + 0.5) / 500.0 - 1.0;
             let (a, r) = (f64::from(k) * 2.399_963, (1.0 - y * y).sqrt());
             let dir = [r * a.cos(), y, r * a.sin()];
             let frame = match work {

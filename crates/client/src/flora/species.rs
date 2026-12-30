@@ -98,7 +98,7 @@ impl Palette {
             bark: hue(
                 bark + own,
                 0.28,
-                if life == Life::Frost { 0.5 } else { 0.18 },
+                if life == Life::Frost { 0.5 } else { 0.27 },
             ),
             moss: match life {
                 // (Glass and ice let the ground be seen; so do embers.)
@@ -108,7 +108,7 @@ impl Palette {
                 _ => ground(0.72, 0.9),
             },
             thin: match life {
-                Life::Lush => hue(leaf - 34.0, 0.45, 0.3),
+                Life::Lush => hue(leaf - 14.0, 0.5, 0.25),
                 Life::Savanna => hue(42.0 + own * 0.5, 0.5, 0.45),
                 Life::Glow => hue(leaf + 40.0, 0.3, 0.2),
                 Life::Crystal => hue(leaf + 60.0, 0.2, 0.42),
@@ -136,8 +136,8 @@ impl Palette {
         Dress {
             bark: self.bark.map(|c| c * own),
             leaf: hue(h, self.strong, l * 0.72),
-            tip: hue(h - 14.0, self.strong * 0.95, (l * 1.45).min(0.85)),
-            bloom: hue(bloom, 0.75, rng.range(0.42, 0.62)),
+            tip: hue(h - 14.0, self.strong * 0.85, (l * 1.32).min(0.85)),
+            bloom: hue(bloom, 0.62, rng.range(0.4, 0.58)),
             glow: hue(glow, 1.0, rng.range(0.58, 0.72)),
             lit,
         }
@@ -309,8 +309,12 @@ fn species(form: Form, tier: usize, k: usize, palette: &Palette, rng: &mut Rng) 
         reach,
         trunk,
         grove: rng.unit(),
-        strays: rng.range(0.1, 0.35),
-        // The first few are the world's own look.
+        // (The first few, the world's own look, are nearly everywhere.)
+        strays: if k < 3 {
+            rng.range(0.6, 1.0)
+        } else {
+            rng.range(0.12, 0.4)
+        },
         common: if k < 3 { 2.0 } else { rng.range(0.25, 1.0) },
         shy: rng.range(0.0, 0.45),
         lit: dress.lit > 0.0,

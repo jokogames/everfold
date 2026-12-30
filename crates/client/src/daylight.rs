@@ -98,8 +98,10 @@ impl Daylight {
         // Low, it loses what the air scatters: warm under a blue sky, cold under a red one.
         let low = (1.0 - band(self.high, 0.0, 0.42)) * (self.thick * 1.3).min(1.0);
         let lost = self.air / self.air.max_element().max(0.01);
-        let left = Vec3::ONE - lost * 0.72 * low;
-        left / left.max_element().max(0.05)
+        let left = Vec3::ONE - lost * 0.88 * low;
+        let left = left / left.max_element().max(0.05);
+        // (And whatever the air, an evening is a little golden.)
+        left * Vec3::ONE.lerp(Vec3::new(1.0, 0.78, 0.52), low * 0.6)
     }
 
     /// The light that comes from all around on the ground, against what it is by day, and its
@@ -113,7 +115,7 @@ impl Daylight {
         let warm = Vec3::new(1.0, 0.74, 0.68);
         let color = night
             .lerp(sky, day)
-            .lerp(warm, dusk * 0.35 * self.thick.min(1.0));
+            .lerp(warm, dusk * 0.6 * self.thick.min(1.0));
         (0.52 + 0.48 * day, color)
     }
 }
