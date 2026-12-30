@@ -3,7 +3,8 @@
 //! starts, one at a time in the background; each is heard once it is ready.
 //!
 //! Nothing else in the game calls for a sound: this listens to what the game shows, and follows. M
-//! turns the music off, then everything, then all back on; the choice is kept.
+//! turns the music off, then everything, then all back on; the choice is kept. As long as nothing
+//! is heard, the screen says so, and how to hear again.
 
 mod places;
 mod synth;
@@ -26,7 +27,7 @@ use crate::ship::{Helm, Helmed, Ship};
 use crate::space::Cosmos;
 use crate::travel::{Autopilot, NavPanel};
 use crate::ui::{ACCENT, Icon};
-use crate::{Screen, Session};
+use crate::{InGame, Screen, Session};
 
 pub struct SoundPlugin {
     /// Nothing is played, only told on the console: a test run makes no noise.
@@ -48,6 +49,8 @@ impl Plugin for SoundPlugin {
                 (steps, flight, places::ambience, events)
                     .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
             )
+            .add_systems(OnEnter(Screen::Playing), spawn_mute)
+            .add_systems(Update, say_mute.run_if(in_state(Screen::Playing)))
             .add_systems(PostUpdate, level);
     }
 }
@@ -395,6 +398,57 @@ fn level(
         }
         sink.set_volume(Volume::Linear(playing.1));
         sink.set_speed(speed);
+    }
+}
+
+/// Beside the version: that nothing is heard, a choice kept from one game to the next.
+#[derive(Component)]
+struct Mute;
+
+fn spawn_mute(mut commands: Commands) {
+    commands.spawn((
+        InGame,
+        Mute,
+        Visibility::Hidden,
+        Pickable::IGNORE,
+        crate::ui::label("", 12.0, 600, crate::ui::WARM),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(74.0),
+            bottom: Val::Px(4.0),
+            ..default()
+        },
+    ));
+}
+
+fn say_mute(
+    heard: Res<Heard>,
+    graphics: Res<crate::graphics::Graphics>,
+    mut signs: Query<(&mut Text, &mut Visibility), With<Mute>>,
+) {
+    let volumes = [false, true].map(|music| graphics.loudness(music));
+    let words = if heard.choice == Choice::Nothing {
+        // (No M on a phone.)
+        if crate::touch::on() {
+            Some(t("Sound off", "Son coupé"))
+        } else {
+            Some(t("Sound off (M)", "Son coupé (M)"))
+        }
+    } else if volumes == [0.0; 2] {
+        Some(t("Volume at zero: settings", "Volume à zéro : paramètres"))
+    } else {
+        None
+    };
+    for (mut text, mut seen) in &mut signs {
+        seen.set_if_neq(match words {
+            Some(_) => Visibility::Inherited,
+            None => Visibility::Hidden,
+        });
+        if let Some(words) = words
+            && text.0 != words
+        {
+            text.0 = words.into();
+        }
     }
 }
 

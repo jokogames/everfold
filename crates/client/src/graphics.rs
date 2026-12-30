@@ -162,11 +162,11 @@ settings! {
     Latency Screen false 1 None, ("Frames ahead", "Images d'avance"),
         ("Fewer answer the mouse sooner, more are steadier.", "Moins : la souris répond plus vite. Plus : c'est plus régulier."),
         [("1", "1"), ("2", "2"), ("3", "3")];
-    Limit Screen false 0 None, ("Most frames a second", "Images par seconde au plus"),
+    Limit Screen false 2 None, ("Most frames a second", "Images par seconde au plus"),
         ("Spares the machine, and its noise.", "Ménage la machine, et son bruit."),
         [("No limit", "Sans limite"), ("30", "30"), ("60", "60"), ("75", "75"), ("90", "90"),
          ("120", "120"), ("144", "144"), ("165", "165"), ("240", "240")];
-    Idle Screen false 1 None, ("In the background", "En arrière-plan"),
+    Idle Screen false 2 None, ("In the background", "En arrière-plan"),
         ("Frames a second while another window has the focus.", "Images par seconde quand une autre fenêtre est devant."),
         [("No limit", "Sans limite"), ("60", "60"), ("30", "30"), ("10", "10")];
 
@@ -883,19 +883,39 @@ fn resolution(
     ));
 }
 
-/// No more frames a second than asked.
+#[cfg(not(target_arch = "wasm32"))]
+impl Graphics {
+    /// Frames a second at most, 0 for no limit: in the background, the lower of the two settings.
+    /// (Winit's own wait is not enough there: every move of the mouse over the window ends it.)
+    fn most_frames(&self, focused: bool) -> u64 {
+        let most = self.pick(Param::Limit, &[0u64, 30, 60, 75, 90, 120, 144, 165, 240]);
+        let behind = self.pick(Param::Idle, &[0u64, 60, 30, 10]);
+        match (focused, most, behind) {
+            (true, ..) | (false, _, 0) => most,
+            (false, 0, _) => behind,
+            (false, ..) => most.min(behind),
+        }
+    }
+}
+
+/// No more frames a second than asked. Only the drawing waits: the connection has its own thread,
+/// and what moves goes by the time elapsed.
 #[cfg(not(target_arch = "wasm32"))]
 fn pace(
     graphics: Res<Graphics>,
     theirs: Res<WindowIsTheirs>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut next: Local<Option<std::time::Instant>>,
 ) {
-    let most = graphics.pick(Param::Limit, &[0u64, 30, 60, 75, 90, 120, 144, 165, 240]);
+    let focused = windows.single().is_ok_and(|window| window.focused);
+    let most = graphics.most_frames(focused);
     if most == 0 || !theirs.0 {
         *next = None;
         return;
     }
-    let frame = std::time::Duration::from_nanos(1_000_000_000 / most);
+    // A hair under the frame's length: at the screen's own rate, vertical sync alone sets the pace,
+    // and the two never drift apart into a frame shown twice.
+    let frame = std::time::Duration::from_nanos(995_000_000 / most);
     let now = std::time::Instant::now();
     let due = next.unwrap_or(now);
     if due > now {
@@ -932,6 +952,16 @@ mod tests {
         }
         let mut graphics = Graphics::default();
         assert_eq!(graphics.written(), "");
+        // 60 frames a second at first, 30 in the background, vertical sync on.
+        assert_eq!(graphics.most_frames(true), 60);
+        assert_eq!(graphics.most_frames(false), 30);
+        assert_eq!(graphics.get(Param::Vsync), 1);
+        // Another choice is kept, "no limit" too.
+        let free = Graphics::read("Limit=0;Idle=0");
+        assert_eq!((free.most_frames(true), free.most_frames(false)), (0, 0));
+        assert_eq!(Graphics::read(&free.written()), free);
+        assert_eq!(Graphics::read("Limit=0").most_frames(false), 30);
+        assert_eq!(Graphics::read("Limit=1;Idle=1").most_frames(false), 30);
         graphics.set(Param::Fov, 6);
         graphics.set(Param::Lamps, 2);
         let back = Graphics::read(&format!("{};Gone=3;Bloom=x", graphics.written()));
