@@ -135,6 +135,46 @@ pub struct Stroll {
     moving: bool,
 }
 
+impl Stroll {
+    pub fn moving(&self) -> bool {
+        self.moving
+    }
+
+    pub fn stop(&mut self) {
+        self.moving = false;
+    }
+
+    /// Off after someone (or their ship), now at `to`, until so near: over the deck by its ways,
+    /// straight over the ground. Whether there is a way.
+    pub fn walk_after(
+        &mut self,
+        on: Entity,
+        deck: Option<&Deck>,
+        from: Vec3,
+        to: Vec3,
+        stop: f32,
+        now: f64,
+    ) -> bool {
+        let way = match deck {
+            Some(deck) => way_on_deck(deck, from, to),
+            None => vec![to.xz()],
+        };
+        if way.is_empty() {
+            return false;
+        }
+        *self = Stroll {
+            on: Some((on, false)),
+            looked: now,
+            way,
+            stop,
+            nearest: f32::INFINITY,
+            since: now,
+            moving: true,
+        };
+        true
+    }
+}
+
 fn forget(mut context: ResMut<Context>, mut stroll: ResMut<Stroll>) {
     *context = Context::default();
     *stroll = Stroll::default();
@@ -2007,7 +2047,7 @@ fn after(
 }
 
 /// Where someone walked after is now, in the frame one walks in.
-fn walked_after(
+pub fn walked_after(
     on: Entity,
     under: Option<&ChildOf>,
     places: &Query<&GlobalTransform>,

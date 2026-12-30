@@ -868,6 +868,12 @@ impl Body {
         }
     }
 
+    /// Its points, which way each looks, its colours (linear), and its faces.
+    #[allow(clippy::type_complexity)]
+    pub fn faces(&self) -> (&[[f32; 3]], &[[f32; 3]], &[[f32; 4]], &[u32]) {
+        (&self.positions, &self.normals, &self.colors, &self.indices)
+    }
+
     pub fn mesh(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,

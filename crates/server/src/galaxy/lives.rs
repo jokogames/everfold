@@ -97,6 +97,8 @@ impl Galaxy {
                 ClientMessage::Mode { .. }
                     | ClientMessage::IgnoreQuests { .. }
                     | ClientMessage::Bookmark { .. }
+                    | ClientMessage::Friend { .. }
+                    | ClientMessage::Find { .. }
                     | ClientMessage::Holes { .. }
             )
     }

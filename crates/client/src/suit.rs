@@ -409,6 +409,7 @@ pub fn step_out(
         || matches!(ship.frame, Frame::Ground { .. })
         || passage.holds(now)
         || helm.launching() > 0
+        || helm.berthing()
         || (moving && !helm.easing)
     {
         suit.leaving = false;

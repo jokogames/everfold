@@ -343,6 +343,8 @@ fn instruments(
         t("Through the portal", "Passage du portail").to_string()
     } else if helm.launching() > 0 {
         t("Leaving the hangar", "Sortie du hangar").to_string()
+    } else if helm.berthing() {
+        t("On the way into the hangar", "Retour au hangar").to_string()
     } else if bore.near {
         if helm.mining {
             t("Digging", "Creusement en cours").to_string()

@@ -25,6 +25,7 @@ mod graphics;
 mod hud;
 mod human;
 mod inventory;
+mod join;
 mod journal;
 mod landmark;
 mod lang;
@@ -39,10 +40,12 @@ mod names;
 mod net;
 mod others;
 mod pause;
+mod people;
 mod phone;
 mod pilot;
 mod places;
 mod player;
+mod portrait;
 mod powers;
 mod relativity;
 mod settings;
@@ -307,7 +310,7 @@ pub fn main() {
             ),
             voxel::VoxelPlugin,
             compas::CompasPlugin,
-            others::OthersPlugin,
+            (others::OthersPlugin, people::PeoplePlugin, join::JoinPlugin),
             ship::ShipPlugin,
         ))
         .add_plugins(asteroid::AsteroidPlugin)
