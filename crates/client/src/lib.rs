@@ -14,10 +14,12 @@ mod cockpit;
 mod compas;
 mod contact;
 mod context;
+mod daylight;
 mod device;
 mod dig;
 mod entry;
 mod fauna;
+mod flora;
 mod gas;
 mod ghost;
 mod givers;
@@ -325,7 +327,12 @@ pub fn main() {
             settings::SettingsPlugin,
             (lens::LensPlugin, toon::ToonPlugin, lamps::LampsPlugin),
             context::ContextPlugin,
-            fauna::FaunaPlugin,
+            (
+                fauna::FaunaPlugin,
+                flora::FloraPlugin,
+                ruins::RuinsPlugin,
+                daylight::DaylightPlugin,
+            ),
             entry::EntryPlugin,
             (logic::LogicPlugin, laser::LaserPlugin, worlds::WorldsPlugin),
         ))

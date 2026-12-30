@@ -588,4 +588,16 @@ waits out of sight (`loading::hold_back`, browser only) until its shader is comp
 each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
 the arrival goes the same way.
 
+Then (2026-12-30): living worlds. `mmo_protocol::flora`: which life covers a world beyond the solar system
+(`Terrain::life`, nine kinds; `KNOWN` names a real planet for each, Teegarden's Star b the lush one) and
+its climate, place by place; `mmo_protocol::ruins`: where the ancient works stand (no ship lands on one:
+a rule, so the protocol's number goes up when they move). Neither is saved nor sent. The planets are
+real, their life is made up, and the cards say so. On the client `flora/`: `grow.rs` (forms, voxel by
+voxel), `species.rs` (a world's own species and colours, `Palette` also for the ground), `mod.rs`
+(patches of four sizes of plants round the view; nothing on what is built, landed or dug; `Place`, what
+the surroundings are like). `ruins.rs`: seven works built stone by stone, then worn. `daylight.rs`: how
+high the star is where one stands, what it does to the light (`graphics.rs` applies it): slowly, always.
+`sound/places.rs` mixes the loops of `synth/nature.rs` by place and hour; the wind must stay faint: the
+user heard too much of it. Views: `land:<world>:<day, dusk, night or a work>` in a file of `views:`.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

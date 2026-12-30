@@ -279,6 +279,10 @@ settings! {
         ("How many creatures live on the worlds beyond the solar system.",
          "Combien de créatures peuplent les mondes hors du système solaire."),
         [("None", "Aucune"), ("Sparse", "Rare"), ("Normal", "Normale"), ("Teeming", "Foisonnante")];
+    Plants World true 2 Some([1, 2, 2, 3]), ("Plants", "Végétation"),
+        ("How thickly, and how far, the worlds beyond the solar system are seen overgrown.",
+         "L'épaisseur de la végétation des mondes hors du système solaire, et jusqu'où elle est dessinée."),
+        [("None", "Aucune"), ("Sparse", "Rare"), ("Normal", "Normale"), ("Thick", "Épaisse")];
     Meshes World true 1 Some([0, 1, 1, 2]), ("Display of constructions", "Affichage des constructions"),
         ("How much is sent to the graphics card at once: faster may stutter.",
          "Combien est envoyé à la carte graphique à la fois : plus vite peut saccader."),
@@ -701,9 +705,12 @@ fn ambient(
     loading: Option<Res<crate::loading::Loading>>,
     flown: Query<&crate::ship::Ship, With<crate::ship::Helmed>>,
     feet: Query<&Footing, With<Player>>,
-    descent: Res<crate::dig::descent::Descent>,
+    (descent, day): (
+        Res<crate::dig::descent::Descent>,
+        Res<crate::daylight::Daylight>,
+    ),
     mut ambient: ResMut<GlobalAmbientLight>,
-    (mut open, mut under): (Local<f32>, Local<f32>),
+    (mut open, mut under, mut hour): (Local<f32>, Local<f32>, Local<Option<(f32, Vec3)>>),
     mut budget: ResMut<crate::voxel::MeshBudget>,
 ) {
     if loading.is_none() {
@@ -726,9 +733,19 @@ fn ambient(
         0.0
     };
     *under += (deep - *under) * (1.0 - (-time.delta_secs() * 1.5).exp());
-    ambient.brightness = usual * (1.0 + 1.5 * *open) * (1.0 - 0.88 * *under);
-    let (cold, plain) = (Vec3::new(0.6, 0.7, 1.0), Vec3::new(1.0, 0.95, 0.92));
-    ambient.color = Color::srgb_from_array(cold.lerp(plain, *open).to_array());
+    // And the hour it is there.
+    let now = if day.ground {
+        day.around()
+    } else {
+        (1.0, Vec3::new(1.0, 0.95, 0.92))
+    };
+    let (share, tone) = hour.get_or_insert(now);
+    let k = 1.0 - (-time.delta_secs() * 0.8).exp();
+    *share += (now.0 - *share) * k;
+    *tone = tone.lerp(now.1, k);
+    ambient.brightness = usual * (1.0 + 1.25 * *open) * *share * (1.0 - 0.88 * *under);
+    let cold = Vec3::new(0.6, 0.7, 1.0);
+    ambient.color = Color::srgb_from_array(cold.lerp(*tone, *open).to_array());
 }
 
 /// How strongly the star lights. Without its shadows it would light the station's inside through
@@ -738,6 +755,7 @@ fn sunlight(
     graphics: Res<Graphics>,
     helm: Option<Res<Helm>>,
     suit: Res<crate::suit::Suit>,
+    mut day: ResMut<crate::daylight::Daylight>,
     feet: Query<&Footing, With<Player>>,
     mut suns: Query<(Ref<crate::system::Starlight>, &mut DirectionalLight)>,
 ) {
@@ -752,12 +770,28 @@ fn sunlight(
             .is_ok_and(|f| f.frame == mmo_protocol::nav::Frame::Station);
     let wanted = if aboard && graphics.get(Param::Shadows) == 0 {
         0.0
+    } else if day.night() != day.by_sky {
+        // (It goes out before it comes from elsewhere.)
+        0.0
     } else {
-        full
+        full * day.direct()
     };
+    let tone = day.tone();
     // Slowly from one to the other, as one steps in or out.
     let k = 1.0 - (-1.8 * time.delta_secs()).exp();
     for (star, mut sun) in &mut suns {
+        if day.night() != day.by_sky && sun.illuminance < full * 0.02 {
+            day.by_sky = day.night();
+        }
+        let own = star.0.to_linear().to_vec3();
+        let own = if day.by_sky { Vec3::ONE } else { own };
+        let color = LinearRgba::from_vec3(own * tone);
+        let color = if star.is_added() {
+            color
+        } else {
+            sun.color.to_linear().mix(&color, k)
+        };
+        sun.color = color.into();
         let left = wanted - sun.illuminance;
         if left == 0.0 {
             continue;

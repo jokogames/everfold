@@ -241,6 +241,7 @@ fn build_chunk(terrain: Terrain, node: Node) -> ChunkMesh {
             .extend([0, 1, 2, 0, 2, 3].map(|k: u32| first + k));
     };
     let spacing = node.width(terrain.radius) / n as f64;
+    let living = living(&terrain);
     for j in 0..n {
         for i in 0..n {
             let k = at(i, j);
@@ -248,7 +249,18 @@ fn build_chunk(terrain: Terrain, node: Node) -> ChunkMesh {
             let across = (columns[k + 1].2 - columns[k - 1].2) / (2.0 * spacing);
             let up = (columns[k + side].2 - columns[k - side].2) / (2.0 * spacing);
             let slope = 1.0 / (1.0 + across * across + up * up).sqrt();
-            let mut color = ground_color(&terrain, dir, ground, slope);
+            let mut color = ground_color(&terrain, &living, dir, ground, (slope, spacing));
+            // The sky is seen less from under a step: the foot of each is darker.
+            if block < 3.0 {
+                let hidden: f64 = [k - 1, k + 1, k - side, k + side]
+                    .into_iter()
+                    .map(|n| ((columns[n].1 - top) / block).clamp(0.0, 3.0))
+                    .sum();
+                let left = 1.0 - (hidden * 0.075).min(0.32) as f32;
+                for c in &mut color[..3] {
+                    *c *= left;
+                }
+            }
             // Each block a shade of its own.
             let cell = IVec3::new(
                 (node.x * CHUNK) as i32 + i as i32,
@@ -324,9 +336,52 @@ fn band(x: f64, low: f64, high: f64) -> f32 {
     ((x - low) / (high - low)).clamp(0.0, 1.0) as f32
 }
 
+/// What lives on a world, and the colours it gives its ground.
+type Living = Option<(Life, Palette)>;
+
+fn living(terrain: &Terrain) -> Living {
+    terrain.life.map(|life| (life, Palette::of(terrain, life)))
+}
+
+/// The ground under what grows: moss where it is thick, bare where nothing does. `spacing` is how
+/// far a column is from the next, metres: seen from afar, only the wide regions are told apart.
+fn overgrown(
+    c: [f32; 3],
+    terrain: &Terrain,
+    (life, palette): &(Life, Palette),
+    dir: DVec3,
+    elevation: f64,
+    (slope, spacing): (f64, f64),
+) -> [f32; 3] {
+    if terrain.ocean && elevation < 1.0 {
+        return c;
+    }
+    let climate = flora::climate(terrain, *life, v3(dir), elevation, slope);
+    // From hundreds of metres a column, the woods would be specks: evened out.
+    let far = band(spacing, 80.0, 500.0);
+    let lush = climate.lush * (1.0 - far * 0.55) + far * 0.55 * (0.35 + 0.5 * life.thickness());
+    let bed = mix(
+        palette.thin,
+        palette.moss,
+        lush * 1.5 - 0.25 + climate.patch * 0.2,
+    );
+    let most = match terrain.kind {
+        PlanetKind::Viable => 0.9,
+        PlanetKind::Rocky => 0.75,
+        _ => 0.6,
+    };
+    mix(c, bed, band(f64::from(lush), 0.04, 0.4) * most)
+}
+
 /// The colour of the ground (linear RGB): by what the world is, how high, how steep (`slope`
 /// is 1 on the flat, less on a slope) and how near a pole.
-fn ground_color(terrain: &Terrain, dir: DVec3, elevation: f64, slope: f64) -> [f32; 4] {
+fn ground_color(
+    terrain: &Terrain,
+    living: &Living,
+    dir: DVec3,
+    elevation: f64,
+    (slope, spacing): (f64, f64),
+) -> [f32; 4] {
     let h = elevation / terrain.relief;
     let polar = dir.y.abs();
     let steep = band(slope, 0.93, 0.75);
@@ -399,6 +454,10 @@ fn ground_color(terrain: &Terrain, dir: DVec3, elevation: f64, slope: f64) -> [f
             mix(of(0.72), of(1.2), bands as f32)
         }
     };
+    let c = match living {
+        Some(living) => overgrown(c, terrain, living, dir, elevation, (slope, spacing)),
+        None => c,
+    };
     // A fine grain of light and shade, so even a plain is not one flat colour.
     let grain = 1.0
         + patches(terrain.seed ^ 0x6EA1, dir, 900.0) as f32 * 0.3
@@ -416,7 +475,8 @@ pub fn block_color(terrain: &Terrain, level: u8, face: u8, column: [i64; 2]) -> 
     let across = (at(1, 0).2 - at(-1, 0).2) / (2.0 * spacing);
     let up = (at(0, 1).2 - at(0, -1).2) / (2.0 * spacing);
     let slope = 1.0 / (1.0 + across * across + up * up).sqrt();
-    let mut color = ground_color(terrain, dvec(dir), ground, slope);
+    let living = living(terrain);
+    let mut color = ground_color(terrain, &living, dvec(dir), ground, (slope, spacing));
     let cell = IVec3::new(column[0] as i32, column[1] as i32, i32::from(face));
     let shade = 0.93 + (crate::voxel::hash(cell, 7) % 1_000) as f32 * 0.00014;
     for c in &mut color[..3] {
