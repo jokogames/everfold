@@ -387,7 +387,14 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
                 let high = height(k as f64 + f64::from(p.z));
                 let point = rock.point(out, high);
                 let spot = look(dug, skin, out, &point);
-                found[cube(i, j, k)] = Some((vec3(point.at), normal.normalize_or(Vec3::Y), spot));
+                let mut normal = normal.normalize_or(Vec3::Y);
+                if skin.per > 2 {
+                    // (Steps as small as the lattice's cells: their slopes are only splinters of light,
+                    // so the ground nobody touched is lit nearly as if it were flat.)
+                    let up = over_h.normalize_or(Vec3::Y);
+                    normal = normal.lerp(up, spot.whole * 0.75).normalize_or(up);
+                }
+                found[cube(i, j, k)] = Some((vec3(point.at), normal, spot));
             }
         }
     }
