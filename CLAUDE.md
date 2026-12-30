@@ -588,4 +588,17 @@ waits out of sight (`loading::hold_back`, browser only) until its shader is comp
 each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
 the arrival goes the same way.
 
+Then (2026-12-30): war. `mmo_protocol::arms` is what a ship fights with, counted from its blocks
+(cannon, lance, launcher, turret, shield, reactor, armour: `logic::Kind`), what each shot does and where
+one may be hurt (`Zone`: peace at the station and on the ground, free, war); `fronts` the six places two
+sides fight over, their lines, the ranks and the pay. The server decides (`galaxy/war.rs`): the shooter's
+game says what its bolts met, the server counts shots, energy, reach and time before it believes it. What
+is torn off a ship is only wounded: its plan stays, and it is mended; one destroyed comes back whole a
+little way off. Ships of the war (`Side::owner`, "@sol"...) are there only while a player is on a front;
+nobody in creative is hurt or hurts. On the client `war/` (R draws the weapons, left guns, right missiles;
+`war/hud.rs` the instruments, `war/front.rs` the fifth tab of the navigation, where one enlists). Building
+ships: X both sides at once, G volumes, N on one's own ship a copy in blocks (`arms::fitted`,
+`galaxy/shipwright.rs`), T a sentry (`drone::sentry`), afloat too, beside one's own ship; `workshop.rs`
+says what a ship is worth in a fight. A ship's weapons always look ahead.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

@@ -380,6 +380,8 @@ fn instruments(
             )
         }
         .to_string()
+    } else if helm.armed {
+        t("Weapons out", "Armes sorties").to_string()
     } else if helm.mining {
         t("Mining", "Minage en cours").to_string()
     } else if rock.is_some_and(|far| far <= rules::MINING_RANGE) {

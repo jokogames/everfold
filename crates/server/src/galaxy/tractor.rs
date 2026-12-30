@@ -535,6 +535,7 @@ impl Galaxy {
         let ways = |of: Kind| {
             circuit
                 .working(move |k| k == of)
+                .filter(|(at, _)| !self.war.is_torn(id, *at))
                 .filter_map(|(at, _)| way_of(*ship.voxels.get(&at)?))
         };
         let spin = self.spins.get(&id).copied().unwrap_or_default();

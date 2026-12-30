@@ -188,6 +188,7 @@ impl Galaxy {
             return Carving::Refused(Vec::new());
         };
         self.hulls.remove(&id);
+        self.war.rebuilt(id, at);
         let was = record.voxels.get(&at).copied().unwrap_or(0);
         match record.small.set(at, small, voxel, was) {
             0 => record.voxels.remove(&at),
