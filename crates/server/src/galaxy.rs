@@ -1177,6 +1177,9 @@ impl Galaxy {
             Some(id) => self.ships.get(&id).is_some_and(|s| {
                 !s.starter
                     && (s.place.frame == here.frame
+                        // (A base is in the frame of its own ground, whoever comes in theirs.)
+                        || s.base
+                            && self.on_ground_near(presence, s.place.frame, s.place.position[1])
                         || self.pilots.get(&id).is_some_and(|p| *p == here.name))
             }),
         }
@@ -2737,6 +2740,28 @@ mod tests {
         assert!(galaxy.redraw(alpha, "Alpha", Design::random(6)).is_some());
         assert_eq!(galaxy.rebuild(alpha, "Alpha", design), None);
         galaxy.present.get_mut(&alpha).unwrap().from = [4.0, 0.0, 0.0];
+        // A base there is in the frame of its own ground: its logic heeds them all the same, and
+        // what it holds goes in a block. From the station, no more.
+        let own = {
+            let Frame::Ground { body, .. } = galaxy.present[&alpha].frame else {
+                panic!("on the ground");
+            };
+            let (_, _, terrain) = galaxy.nav.body(body).unwrap();
+            nav::Site::new(terrain, galaxy.present[&alpha].frame).frame_under(30.0, 20.0)
+        };
+        assert_ne!(own, galaxy.present[&alpha].frame);
+        let base = galaxy.found(alpha, "Alpha", own, 1, 0.0).unwrap();
+        assert!(galaxy.at_grid(alpha, Some(base)));
+        let cell = ([0; 3], [0; 3]);
+        assert!(
+            galaxy
+                .make_world(alpha, "Alpha", Some(base), cell, "")
+                .is_some()
+        );
+        let ground = galaxy.present[&alpha].frame;
+        galaxy.present.get_mut(&alpha).unwrap().frame = Frame::Station;
+        assert!(!galaxy.at_grid(alpha, Some(base)));
+        galaxy.present.get_mut(&alpha).unwrap().frame = ground;
         galaxy.pilot(alpha, "Alpha", Some(ship.id));
         assert!(galaxy.climb("Alpha", ship.id).is_some());
         assert!(!galaxy.ship(ship.id).unwrap().fresh);

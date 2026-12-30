@@ -546,7 +546,12 @@ fn draw(
     compas: Option<Res<Compas>>,
     wiring: Res<Wiring>,
     beams: Option<Res<Beams>>,
-    (bodies, worlds): (Bodies, Res<Worlds>),
+    (bodies, worlds, wallet, playing): (
+        Bodies,
+        Res<Worlds>,
+        Res<crate::market::Wallet>,
+        Res<crate::ghost::Playing>,
+    ),
     drawn: Query<Entity, With<LinkBeam>>,
     mut hints: Query<&mut Visibility, With<ParentHint>>,
     mut texts: Query<&mut Text, With<ParentText>>,
@@ -675,7 +680,18 @@ fn draw(
     let line = match (wiring.parent.is_some(), name) {
         _ if worlds.hint.is_some() => worlds.hint.clone().unwrap_or_default(),
         (false, Some(name)) if compas.paint() == Some(Kind::World.paint()) => {
-            format!("{name}  ·  {}", worlds.in_hand())
+            // (In survival, without the ore for it, nothing would be set and nothing said.)
+            let short = worlds.price().filter(|ore| {
+                playing.0 == mmo_protocol::modes::Mode::Survival && *ore > wallet.0.ore
+            });
+            match short {
+                Some(ore) => format!(
+                    "{name}  ·  {} {ore}  ·  {}",
+                    t("ore needed:", "minerai nécessaire :"),
+                    t("Esc: creative mode", "Échap : mode créatif")
+                ),
+                None => format!("{name}  ·  {}", worlds.in_hand()),
+            }
         }
         (true, _) => pair
             .unwrap_or(t(
