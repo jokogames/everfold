@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use std::time::Duration;
 
 use super::deck::Deck;
+use super::life::{self, Look};
 use super::outside::{self, Made};
 use crate::voxel::Grid;
 
@@ -17,6 +18,9 @@ const A_FRAME: Duration = Duration::from_millis(30);
 pub struct Works {
     /// The deck and all that is aboard.
     insides: Option<Grid>,
+    /// The bodies of those who live there, and the looks still to make, once known.
+    people: Vec<(Look, Mesh)>,
+    looks: Option<Vec<Look>>,
     /// The pieces of the station outside, in their order, the last one perhaps without all its
     /// meshes.
     outside: Vec<Made>,
@@ -29,14 +33,20 @@ pub struct Works {
 
 impl Works {
     pub fn done(&self) -> bool {
-        self.insides.is_some() && self.outside.len() == outside::PIECES && self.regions.is_empty()
+        self.insides.is_some()
+            && self.looks.as_ref().is_some_and(Vec::is_empty)
+            && self.outside.len() == outside::PIECES
+            && self.regions.is_empty()
     }
 
     /// From 0 to 1.
     pub fn share(&self) -> f32 {
         let begun = usize::from(self.insides.is_some()) + self.outside.len();
         let left = self.regions.len() as f32 / self.of.max(1) as f32;
-        (begun as f32 - left) / (outside::PIECES + 1) as f32
+        let people = self.looks.as_ref().map_or(0.0, |looks| {
+            1.0 - looks.len() as f32 / (looks.len() + self.people.len()).max(1) as f32
+        });
+        (begun as f32 - left + people) / (outside::PIECES + 2) as f32
     }
 
     /// The next thing to do: the voxels of a piece, or the meshes of one of its regions.
@@ -45,6 +55,10 @@ impl Works {
         if self.insides.is_none() {
             self.insides = Some(super::build::station(deck));
             self.told.push([since.elapsed(), Duration::ZERO]);
+        } else if self.looks.is_none() {
+            self.looks = Some(life::looks(&deck.npcs));
+        } else if let Some(look) = self.looks.as_mut().and_then(Vec::pop) {
+            self.people.push((look, life::body(look.0, look.1, look.2)));
         } else if let (Some(region), Some(made)) = (self.regions.pop(), self.outside.last_mut()) {
             let meshes = made.grid.region_meshes(region);
             made.meshes.extend(meshes);
@@ -78,11 +92,12 @@ impl Works {
     }
 
     /// All of it, whatever is left done at once.
-    pub fn finish(mut self, deck: &Deck) -> (Grid, Vec<Made>) {
+    pub fn finish(mut self, deck: &Deck) -> (Grid, Vec<(Look, Mesh)>, Vec<Made>) {
         while !self.done() {
             self.step(deck);
         }
-        (self.insides.unwrap_or_else(|| Grid::new(1.0)), self.outside)
+        let insides = self.insides.unwrap_or_else(|| Grid::new(1.0));
+        (insides, self.people, self.outside)
     }
 }
 
@@ -103,7 +118,8 @@ mod tests {
             share = works.share();
         }
         assert!((share - 1.0).abs() < 1e-6);
-        let (insides, outside) = works.finish(&deck);
+        let (insides, people, outside) = works.finish(&deck);
+        assert_eq!(people.len(), life::looks(&deck.npcs).len());
         assert!(insides.bounds().is_some());
         assert_eq!(outside.len(), outside::PIECES);
         for (n, made) in outside.iter().enumerate() {

@@ -107,7 +107,7 @@ pub fn spawn_station(
     let state = mmo_protocol::sol::station_state(&session.welcome.system, now);
     let works = works.map(|mut works| std::mem::take(&mut *works));
     commands.remove_resource::<Works>();
-    let (mut insides, outside) = works.unwrap_or_default().finish(&deck);
+    let (mut insides, people, outside) = works.unwrap_or_default().finish(&deck);
     // As the players have changed it.
     for edit in &session.welcome.station_edits {
         if (edit.voxel as usize) < insides.paint_count() {
@@ -157,7 +157,7 @@ pub fn spawn_station(
         ));
 
         life::spawn_lights(aboard);
-        life::spawn_people(aboard, &deck.npcs, &mut meshes, &mut materials);
+        life::spawn_people(aboard, &deck.npcs, people, &mut meshes, &mut materials);
         crate::givers::spawn_signs(aboard, &deck.givers, &mut meshes, &mut materials);
 
         outside::spawn_outside(aboard, outside, &mut queue);

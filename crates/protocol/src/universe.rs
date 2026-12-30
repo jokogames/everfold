@@ -722,17 +722,49 @@ const MOST_OF_A_LAYER: usize = 40_000;
 
 /// Every star made that looks brighter than `faintest` from a place (light years from the Sun, the
 /// game's frame), in the galaxy it is in. Fifty thousand cubes or so are looked into: a tenth of a
-/// second's work, for when one arrives.
+/// second's work (seconds of a browser's), for when one arrives: [`Looking`] does it a little at a
+/// time.
 pub fn seen_from(viewer: [f64; 3], faintest: f64) -> Vec<Seen> {
-    let mut seen = Vec::new();
-    let Some(galaxy) = Galaxy::at(viewer) else {
-        return seen;
-    };
-    let Some(shape) = galaxy.shape() else {
-        return seen;
-    };
-    let here = shape.within(viewer);
-    for (layer, l) in LAYERS.iter().enumerate() {
+    let mut looking = Looking::new(viewer, faintest);
+    while !looking.go_on() {}
+    looking.seen
+}
+
+/// [`seen_from`] under way, one cube after the other.
+pub struct Looking {
+    pub viewer: [f64; 3],
+    faintest: f64,
+    of: Option<(Galaxy, &'static Shape)>,
+    /// The layer looked into, its cubes still to come (the nearest last), and how many stars were
+    /// seen before it.
+    layer: usize,
+    cells: Vec<[i32; 3]>,
+    before: usize,
+    pub seen: Vec<Seen>,
+}
+
+impl Looking {
+    pub fn new(viewer: [f64; 3], faintest: f64) -> Self {
+        let of = Galaxy::at(viewer).and_then(|g| Some((g, g.shape()?)));
+        let mut looking = Self {
+            viewer,
+            faintest,
+            of,
+            layer: 0,
+            cells: Vec::new(),
+            before: 0,
+            seen: Vec::new(),
+        };
+        looking.cells = looking.cubes();
+        looking
+    }
+
+    /// The cubes of the layer from which a star may be seen, the nearest last.
+    fn cubes(&self) -> Vec<[i32; 3]> {
+        let (Some((_, shape)), Some(l)) = (self.of, LAYERS.get(self.layer)) else {
+            return Vec::new();
+        };
+        let (here, faintest) = (shape.within(self.viewer), self.faintest);
         // How far the brightest of them is seen, and the widest cube round.
         let far = 10f64.powf((faintest - l.from + 5.0) / 5.0) * LY_PER_PARSEC;
         let far = far.min(shape.reach * 2.0);
@@ -757,44 +789,56 @@ pub fn seen_from(viewer: [f64; 3], faintest: f64) -> Vec<Seen> {
                 }
             }
         }
-        // The nearest first: where they crowd too much for all to be told apart, the farther ones are
-        // left to the glow.
+        // The nearest are looked into first: where they crowd too much for all to be told apart, the
+        // farther ones are left to the glow. (Those as near as each other, in their order.)
         cells.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let before = seen.len();
-        for (_, cell) in cells {
-            if seen.len() - before > MOST_OF_A_LAYER {
-                break;
-            }
-            let census = census(galaxy, shape, layer, cell);
-            for rank in 0..census.count {
-                let star = star_in(galaxy, layer, cell, rank, &census);
-                let way = [0, 1, 2].map(|k| star.at[k] - here[k]);
-                let distance = length(way);
-                let bare = stars::apparent_magnitude(star.magnitude, distance);
-                if bare > faintest || distance < 1e-3 {
-                    continue;
-                }
-                let dimmed = dimming(shape, here, way, distance);
-                let Some(star_number) = pack(layer, cell, rank) else {
-                    continue;
-                };
-                if bare + dimmed > faintest {
-                    continue;
-                }
-                seen.push(Seen {
-                    address: Address {
-                        galaxy,
-                        star: star_number,
-                    },
-                    way: [0, 1, 2].map(|k| (0..3).map(|a| shape.axes[a][k] * way[a]).sum::<f64>()),
-                    magnitude: bare + dimmed,
-                    // Dust reddens what it dims.
-                    color: stars::bv_color(star.color + dimmed / 3.1),
-                });
-            }
-        }
+        cells.into_iter().rev().map(|(_, cell)| cell).collect()
     }
-    seen
+
+    /// Looks into the next cube; whether all of them have been.
+    pub fn go_on(&mut self) -> bool {
+        let Some((galaxy, shape)) = self.of else {
+            return true;
+        };
+        if self.seen.len() - self.before > MOST_OF_A_LAYER {
+            self.cells.clear();
+        }
+        let Some(cell) = self.cells.pop() else {
+            self.layer += 1;
+            self.before = self.seen.len();
+            self.cells = self.cubes();
+            return self.layer >= LAYERS.len();
+        };
+        let (layer, here, faintest) = (self.layer, shape.within(self.viewer), self.faintest);
+        let census = census(galaxy, shape, layer, cell);
+        for rank in 0..census.count {
+            let star = star_in(galaxy, layer, cell, rank, &census);
+            let way = [0, 1, 2].map(|k| star.at[k] - here[k]);
+            let distance = length(way);
+            let bare = stars::apparent_magnitude(star.magnitude, distance);
+            if bare > faintest || distance < 1e-3 {
+                continue;
+            }
+            let dimmed = dimming(shape, here, way, distance);
+            let Some(star_number) = pack(layer, cell, rank) else {
+                continue;
+            };
+            if bare + dimmed > faintest {
+                continue;
+            }
+            self.seen.push(Seen {
+                address: Address {
+                    galaxy,
+                    star: star_number,
+                },
+                way: [0, 1, 2].map(|k| (0..3).map(|a| shape.axes[a][k] * way[a]).sum::<f64>()),
+                magnitude: bare + dimmed,
+                // Dust reddens what it dims.
+                color: stars::bv_color(star.color + dimmed / 3.1),
+            });
+        }
+        false
+    }
 }
 
 /// What the dust takes of a star's light on its way, magnitudes.

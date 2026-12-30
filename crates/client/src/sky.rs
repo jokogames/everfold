@@ -3,6 +3,8 @@
 //! sphere that travels with the camera so it never gets closer. No picture of the sky: the
 //! stars are drawn again only when the player changes system, and cost one draw call.
 
+use std::time::Duration;
+
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -10,6 +12,7 @@ use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerD
 use bevy::light::cluster::ClusterConfig;
 use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::time::Instant;
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
@@ -720,7 +723,21 @@ const FAINTEST: f64 = 8.5;
 
 /// Where the sky is seen from, and the stars it leaves out (those the system draws itself).
 #[derive(Resource, Default)]
-struct SkySeen(Option<usize>);
+pub struct SkySeen {
+    from: Option<usize>,
+    /// The stars of another galaxy being looked for, from there.
+    looking: Option<(usize, universe::Looking)>,
+}
+
+impl SkySeen {
+    /// Whether its stars are still being looked for.
+    pub fn unfinished(&self) -> bool {
+        self.looking.is_some()
+    }
+}
+
+/// Looking for the stars of another galaxy takes seconds in a browser: this much of a frame.
+const LOOKING: Duration = Duration::from_millis(25);
 
 /// The stars a click on the sky can pick: their way from the viewer (the game's frame, which is
 /// the scene's), how bright they look, their catalogue id
@@ -767,22 +784,37 @@ fn draw_stars(
     mut materials: ResMut<Assets<StarsMaterial>>,
     old: Query<Entity, With<CataloguedStars>>,
 ) {
-    if seen.0 == Some(cosmos.shown) {
+    let viewer = nav::catalog_position(cosmos.shown);
+    if seen.from != Some(cosmos.shown) {
+        seen.from = Some(cosmos.shown);
+        seen.looking =
+            made_sky(viewer).then(|| (cosmos.shown, universe::Looking::new(viewer, FAINTEST)));
+        for entity in &old {
+            commands.entity(entity).despawn();
+        }
+        // (None to pick until those of here are known.)
+        pickable.stars.clear();
+    } else if seen.looking.is_none() {
         return;
     }
-    seen.0 = Some(cosmos.shown);
-    for entity in &old {
-        commands.entity(entity).despawn();
+    let mut made = None;
+    if let Some((_, looking)) = &mut seen.looking {
+        let since = Instant::now();
+        while !looking.go_on() {
+            if since.elapsed() > LOOKING {
+                return;
+            }
+        }
+        made = Some(std::mem::take(&mut looking.seen));
+        seen.looking = None;
     }
     let catalog = stars::Catalog::parse(stars::BRIGHT).expect("the shipped catalogue is sound");
-    let viewer = nav::catalog_position(cosmos.shown);
     let left_out = &nav::drawn_stars(cosmos.shown);
     pickable.viewer = viewer;
-    let mesh = if made_sky(viewer) {
+    let mesh = if let Some(made) = made {
         // Another galaxy: its stars are worked out from its shape, each at its address.
         let mut squares = Squares::default();
-        pickable.stars.clear();
-        for star in universe::seen_from(viewer, FAINTEST) {
+        for star in made {
             let way = DVec3::from_array(star.way).normalize();
             squares.add(way, star.color, star.magnitude as f32);
             if star.magnitude <= PICKED

@@ -5,6 +5,7 @@
 //! the screen waits until no pipeline is left compiling. It then fades out and the player moves.
 
 use crate::lang::t;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::material::descriptor::PipelineDescriptor;
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
@@ -42,11 +43,13 @@ pub struct LoadingPlugin;
 impl Plugin for LoadingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WaitingPipelines>()
+            .init_resource::<Compiled>()
+            .add_observer(hold_back)
             .add_systems(OnEnter(Screen::Loading), start)
             .add_systems(Update, board.run_if(in_state(Screen::Loading)))
             .add_systems(
                 Update,
-                (progress, show)
+                (unveil, progress, show)
                     .chain()
                     .run_if(in_state(Screen::Playing).and_then(resource_exists::<Loading>)),
             )
@@ -92,6 +95,110 @@ pub struct Loading {
     most_work: usize,
     frames: u32,
     started: f64,
+}
+
+/// What a browser compiles a shader of its own for, among what the game's lit materials draw: how
+/// it is mixed with what is behind, whether it has a back, and what its vertices hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Kind {
+    mixed: std::mem::Discriminant<AlphaMode>,
+    culled: bool,
+    normals: bool,
+    uvs: bool,
+    colors: bool,
+}
+
+/// Kept out of sight until the shader it is drawn with is compiled.
+#[derive(Component)]
+struct Held(Kind);
+
+/// A speck before the eyes, behind the loading screen: drawn for its shader alone.
+#[derive(Component)]
+struct Speck;
+
+/// The kinds whose shader is compiled, or about to be.
+#[derive(Resource, Default)]
+struct Compiled(Vec<Kind>);
+
+/// In a browser a shader is compiled within the frame that first needs it, seconds each on Windows
+/// the first time, and all that is behind the loading screen appears at once: one frame would last
+/// them all. What is new waits here, for [`unveil`] to let it in one kind at a time.
+#[allow(clippy::type_complexity)]
+fn hold_back(
+    added: On<Add, MeshMaterial3d<StandardMaterial>>,
+    mut commands: Commands,
+    loading: Option<Res<Loading>>,
+    compiled: Res<Compiled>,
+    things: Query<
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>),
+        (Without<Speck>, Without<RenderLayers>),
+    >,
+    meshes: Res<Assets<Mesh>>,
+    materials: Res<Assets<StandardMaterial>>,
+) {
+    if !cfg!(target_arch = "wasm32") || loading.is_none() {
+        return;
+    }
+    let Ok((mesh, material)) = things.get(added.entity) else {
+        return;
+    };
+    let (Some(mesh), Some(material)) = (meshes.get(mesh), materials.get(material)) else {
+        return;
+    };
+    let has = |attribute| mesh.try_contains_attribute(attribute).unwrap_or(false);
+    let kind = Kind {
+        mixed: std::mem::discriminant(&material.alpha_mode),
+        culled: material.cull_mode.is_some(),
+        normals: has(Mesh::ATTRIBUTE_NORMAL),
+        uvs: has(Mesh::ATTRIBUTE_UV_0),
+        colors: has(Mesh::ATTRIBUTE_COLOR),
+    };
+    if !compiled.0.contains(&kind) {
+        commands
+            .entity(added.entity)
+            .insert((Held(kind), RenderLayers::none()));
+    }
+}
+
+/// Every other frame (the bar is drawn in between), one more kind is drawn, as a speck: once it has
+/// been, all those of its kind appear.
+fn unveil(
+    mut commands: Commands,
+    mut compiled: ResMut<Compiled>,
+    held: Query<(Entity, &Held, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    specks: Query<Entity, With<Speck>>,
+    eyes: Query<Entity, With<crate::sky::MainCamera>>,
+) {
+    let mut shown = false;
+    for speck in &specks {
+        commands.entity(speck).despawn();
+        shown = true;
+    }
+    if shown {
+        return;
+    }
+    let mut next = None;
+    for (entity, Held(kind), mesh, material) in &held {
+        if compiled.0.contains(kind) {
+            commands.entity(entity).remove::<(Held, RenderLayers)>();
+        } else if next.is_none() {
+            next = Some((*kind, mesh.clone(), material.clone()));
+        }
+    }
+    let (Some((kind, mesh, material)), Ok(eye)) = (next, eyes.single()) else {
+        return;
+    };
+    compiled.0.push(kind);
+    commands.spawn((
+        Speck,
+        mesh,
+        material,
+        Transform::from_xyz(0.0, 0.0, -1.0).with_scale(Vec3::splat(1e-5)),
+        Visibility::Visible,
+        NoFrustumCulling,
+        bevy::light::NotShadowCaster,
+        ChildOf(eye),
+    ));
 }
 
 #[derive(Component)]
@@ -273,8 +380,9 @@ fn progress(
     mut loading: ResMut<Loading>,
     mut budget: ResMut<MeshBudget>,
     graphics: Res<crate::graphics::Graphics>,
-    queue: Res<MeshQueue>,
+    (queue, sky): (Res<MeshQueue>, Res<crate::sky::SkySeen>),
     bodies: Query<&VoxelBody>,
+    left: Query<Entity, With<Held>>,
     waiting: Res<WaitingPipelines>,
     rig: Option<ResMut<CameraRig>>,
     screens: Query<Entity, With<Screenful>>,
@@ -287,9 +395,10 @@ fn progress(
     loading.most_work = loading.most_work.max(work);
     loading.frames += 1;
     let given_up = now - loading.started > GIVE_UP_SECONDS;
+    let ready = work == 0 && left.is_empty() && !sky.unfinished();
     match loading.phase {
         // A frame for the world spawned on entering to be there.
-        Phase::Build if work == 0 && loading.frames > 2 => {
+        Phase::Build if ready && loading.frames > 2 => {
             budget.0 = graphics.triangles();
             loading.phase = Phase::Sweep {
                 yaw: rig.yaw,
@@ -350,6 +459,10 @@ fn progress(
     for screen in &screens {
         commands.entity(screen).insert(FadingOut(now));
     }
+    // (None left but when it gave up.)
+    for entity in &left {
+        commands.entity(entity).remove::<(Held, RenderLayers)>();
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -358,6 +471,7 @@ fn show(
     time: Res<Time>,
     queue: Res<MeshQueue>,
     bodies: Query<&VoxelBody>,
+    specks: Query<(), With<Speck>>,
     mut bars: Query<&mut Node, With<Bar>>,
     mut steps: Query<&mut Text, With<Step>>,
 ) {
@@ -375,8 +489,8 @@ fn show(
         bar.width = Val::Percent(100.0 * fill);
     }
     let step = match loading.phase {
-        Phase::Build => building(),
-        Phase::Sweep { .. } => t("Preparing the shaders", "Préparation des shaders"),
+        Phase::Build if specks.is_empty() => building(),
+        Phase::Build | Phase::Sweep { .. } => t("Preparing the shaders", "Préparation des shaders"),
         Phase::Settle { .. } => t("Final preparations", "Derniers préparatifs"),
     };
     for mut text in &mut steps {
