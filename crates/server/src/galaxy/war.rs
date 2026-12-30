@@ -1387,11 +1387,6 @@ fn spill(ship: &mut ShipRecord) -> f32 {
     gone
 }
 
-/// The sides players may fight for.
-pub fn open_to_all() -> impl Iterator<Item = Side> {
-    SIDES.into_iter().filter(|s| *s != Side::Torn)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,7 +6,6 @@
 
 use bevy::prelude::*;
 use mmo_protocol::nav::Frame;
-use mmo_protocol::rules;
 
 use crate::cockpit::VoyagePanel;
 use crate::ghost::Ghost;
