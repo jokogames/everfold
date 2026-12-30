@@ -134,7 +134,7 @@ fn once(a: &Around, seed: u64, rng: &mut Rng) -> (Option<(Sound, f32, f32)>, f64
 }
 
 /// How loud the place is, and what happens in it.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn ambience(
     mut player: Speaker,
     time: Res<Time>,

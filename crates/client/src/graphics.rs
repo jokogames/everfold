@@ -698,7 +698,7 @@ fn light(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn ambient(
     graphics: Res<Graphics>,
     time: Res<Time>,

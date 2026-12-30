@@ -152,10 +152,6 @@ impl Cells {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.cells.len()
-    }
-
     /// One block, `up` from 0 (in the shade of the rest) to 1 (at the top of it).
     fn put(&mut self, p: IVec3, matter: Matter, up: f32) {
         let chance = (crate::voxel::hash(p + IVec3::splat(self.seed), 11) % 1_000) as f32 / 1_000.0;

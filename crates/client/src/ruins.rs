@@ -153,7 +153,11 @@ fn altar(p: Vec3) -> Option<Part> {
         return Some(Part::Inlay);
     }
     if r < 1.3 && p.y < 1.5 {
-        return Some(if p.y > 0.95 { Part::Script } else { Part::Stone });
+        return Some(if p.y > 0.95 {
+            Part::Script
+        } else {
+            Part::Stone
+        });
     }
     // It has never come down.
     ((p - Vec3::Y * 3.1).length() < 0.8).then_some(Part::Light)
@@ -236,7 +240,11 @@ fn pyramid(p: Vec3, d: &Draw) -> Option<Part> {
     }
     if p.y >= 0.0 && ((room / Vec3::new(8.6, 7.6, 8.6)).length() < 1.0) {
         // Its walls are written over.
-        return Some(if (p.y * 0.5).fract() < 0.3 { Part::Script } else { Part::Inlay });
+        return Some(if (p.y * 0.5).fract() < 0.3 {
+            Part::Script
+        } else {
+            Part::Inlay
+        });
     }
     let steps = 6 + d.many / 5;
     let level = (p.y / RISE).floor();
@@ -247,7 +255,11 @@ fn pyramid(p: Vec3, d: &Draw) -> Option<Part> {
     if p.x.abs() < 3.6 && p.z > 0.0 && p.y < top {
         let front = half(0.0) + 2.5 - p.y * (31.0 + 2.5 - half(steps as f32 - 1.0) + 1.0) / top;
         if p.z < front {
-            return Some(if p.x.abs() > 3.0 { Part::Metal } else { Part::Stone });
+            return Some(if p.x.abs() > 3.0 {
+                Part::Metal
+            } else {
+                Part::Stone
+            });
         }
     }
     if level >= 0.0 && level < steps as f32 && wide < half(level) {
@@ -264,7 +276,13 @@ fn pyramid(p: Vec3, d: &Draw) -> Option<Part> {
     if q.y < 0.0 {
         return None;
     }
-    if q.y < 5.5 && boxed(Vec3::new(q.x.abs(), 0.0, q.z.abs()), Vec3::new(4.0, 0.0, 4.0), Vec3::splat(0.8)) {
+    if q.y < 5.5
+        && boxed(
+            Vec3::new(q.x.abs(), 0.0, q.z.abs()),
+            Vec3::new(4.0, 0.0, 4.0),
+            Vec3::splat(0.8),
+        )
+    {
         return Some(Part::Stone);
     }
     if (5.5..7.0).contains(&q.y) && wide < 5.6 - (q.y - 5.5) {
@@ -291,7 +309,11 @@ fn gate(p: Vec3, d: &Draw) -> Option<Part> {
         if (r - radius).abs() < 0.6 && q.z.abs() > 0.95 {
             return Some(Part::Script);
         }
-        return Some(if r < radius - 1.1 { Part::Metal } else { Part::Stone });
+        return Some(if r < radius - 1.1 {
+            Part::Metal
+        } else {
+            Part::Stone
+        });
     }
     let (s, c) = d.gap.sin_cos();
     let adrift = q - Vec3::new(c, s, 0.0) * (radius + 5.0) - Vec3::Z * 1.5;
@@ -301,7 +323,11 @@ fn gate(p: Vec3, d: &Draw) -> Option<Part> {
     // Its base: steps on both sides.
     let step = (p.y / 0.5).floor();
     if (0.0..3.0).contains(&step) && p.x.abs() < 13.0 - step && p.z.abs() < 9.0 - step * 1.5 {
-        return Some(if step == 2.0 { Part::Inlay } else { Part::Stone });
+        return Some(if step == 2.0 {
+            Part::Inlay
+        } else {
+            Part::Stone
+        });
     }
     // Four standing lamps.
     let post = Vec3::new(p.x.abs() - 17.0, p.y, p.z.abs() - 9.0);
@@ -321,8 +347,7 @@ fn arches(p: Vec3, d: &Draw) -> Option<Part> {
     // (The piers are between the spans.)
     let open = SPAN / 2.0 - 1.6;
     let spring = high - open - 2.0;
-    let under = x.abs() < open
-        && (p.y < spring || Vec2::new(x, p.y - spring).length() < open);
+    let under = x.abs() < open && (p.y < spring || Vec2::new(x, p.y - spring).length() < open);
     if p.y > high {
         // The channel, dry but for a thread of light.
         let wall = p.z.abs() > 1.8 && p.y < high + 1.5;
@@ -354,7 +379,11 @@ fn dome(p: Vec3, d: &Draw) -> Option<Part> {
     let a = p.z.atan2(p.x) - d.turn;
     if p.y < 0.5 {
         let rays = (a * 8.0 / TAU).rem_euclid(1.0) < 0.05;
-        return (r < 24.0).then_some(if rays && r > 4.0 { Part::Script } else { Part::Inlay });
+        return (r < 24.0).then_some(if rays && r > 4.0 {
+            Part::Script
+        } else {
+            Part::Inlay
+        });
     }
     let door = {
         let k = (a * 8.0 / TAU).round() * TAU / 8.0;
@@ -368,7 +397,11 @@ fn dome(p: Vec3, d: &Draw) -> Option<Part> {
     let step = TAU / 12.0;
     let q = turned(p, (p.z.atan2(p.x) / step).round() * step) - Vec3::X * 13.5;
     if q.xz().length() < 0.95 && p.y < 15.5 {
-        return Some(if (p.y - 9.0).abs() < 0.6 { Part::Script } else { Part::Stone });
+        return Some(if (p.y - 9.0).abs() < 0.6 {
+            Part::Script
+        } else {
+            Part::Stone
+        });
     }
     // The dome, open at its top.
     let up = (p - Vec3::Y * 6.5) / Vec3::new(21.0, 16.0 * d.tall, 21.0);
@@ -406,7 +439,8 @@ fn colossus(p: Vec3, d: &Draw) -> Option<Part> {
                 };
             }
         }
-        let nose = q.x.abs() < (1.5 - (q.y + 1.0) * 0.18) * d.tall && (-3.4..2.0).contains(&(q.y / d.tall));
+        let nose = q.x.abs() < (1.5 - (q.y + 1.0) * 0.18) * d.tall
+            && (-3.4..2.0).contains(&(q.y / d.tall));
         if nose && far < 1.13 {
             return Some(Part::Stone);
         }
@@ -422,7 +456,11 @@ fn colossus(p: Vec3, d: &Draw) -> Option<Part> {
     if far < 1.0 {
         // A band of script round its brow.
         let band = (7.0..8.6).contains(&(q.y / d.tall));
-        return Some(if band && far > 0.9 { Part::Script } else { Part::Stone });
+        return Some(if band && far > 0.9 {
+            Part::Script
+        } else {
+            Part::Stone
+        });
     }
     // Its crown.
     let a = q.z.atan2(q.x);
@@ -435,11 +473,19 @@ fn colossus(p: Vec3, d: &Draw) -> Option<Part> {
     }
     // The fingers of a hand, out of the ground beside it.
     for k in 0..4 {
-        let foot = Vec3::new(17.0 + k as f32 * 2.6, 0.0, 7.0 + (k as f32 * 1.3).sin() * 1.5);
+        let foot = Vec3::new(
+            17.0 + k as f32 * 2.6,
+            0.0,
+            7.0 + (k as f32 * 1.3).sin() * 1.5,
+        );
         let high = [5.0, 7.0, 6.6, 4.6][k as usize];
         let bend = Vec3::new(0.0, 0.0, (p.y / high).powi(2) * 2.6);
         if (p - foot - bend).xz().length() < 1.15 - p.y * 0.05 && p.y < high {
-            return Some(if p.y > high - 0.9 { Part::Metal } else { Part::Stone });
+            return Some(if p.y > high - 0.9 {
+                Part::Metal
+            } else {
+                Part::Stone
+            });
         }
     }
     altar(p - Vec3::new(0.0, 0.0, 19.0))
@@ -493,7 +539,11 @@ fn spire(p: Vec3, d: &Draw) -> Option<Part> {
         return Some(Part::Inlay);
     }
     if r < 0.8 {
-        return Some(if (p.y * 0.25).fract() < 0.25 { Part::Light } else { Part::Inlay });
+        return Some(if (p.y * 0.25).fract() < 0.25 {
+            Part::Light
+        } else {
+            Part::Inlay
+        });
     }
     // The way up, round the pole: a step of half a stone at a time.
     const TURN: f32 = 6.0;
@@ -571,7 +621,7 @@ fn build(terrain: &Terrain, ruin: &Ruin) -> (Grid, Vec3) {
         // Signs of three stones by two, no two alike, now and then a blank.
         let sign = IVec3::new(p.x.div_euclid(4), p.y.div_euclid(3), p.z.div_euclid(4));
         let whole = crate::voxel::hash(sign, seed as u32);
-        whole % 5 != 0 && crate::voxel::hash(p, whole) % 100 < 46
+        !whole.is_multiple_of(5) && crate::voxel::hash(p, whole) % 100 < 46
     };
     let shade = |p: IVec3| {
         // Courses of stones, each block of its own shade.
@@ -675,7 +725,7 @@ fn overgrow(grid: &mut Grid, paints: &Paints, seed: u64) {
     for p in tops {
         grid.set(p, paints.moss);
         // Hanging down its side here and there.
-        if crate::voxel::hash(p, 41) % 4 == 0 {
+        if crate::voxel::hash(p, 41).is_multiple_of(4) {
             for k in 1..=(crate::voxel::hash(p, 43) % 4) as i32 {
                 let below = p - IVec3::Y * k;
                 if paints.stone.contains(&grid.get(below)) {
@@ -771,11 +821,10 @@ fn settle(
         let Some((at, turn)) = site.seen_from_here(of) else {
             continue;
         };
-        let glow = (grid.paints_of(Finish::Glow).first())
-            .map_or(Color::WHITE, |v| {
-                let [r, g, b, _] = grid.color(*v);
-                Color::linear_rgb(r, g, b)
-            });
+        let glow = (grid.paints_of(Finish::Glow).first()).map_or(Color::WHITE, |v| {
+            let [r, g, b, _] = grid.color(*v);
+            Color::linear_rgb(r, g, b)
+        });
         let entity = commands
             .spawn((
                 RuinBody { ruin, heart },

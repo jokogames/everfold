@@ -55,7 +55,8 @@ pub const KNOWN: [(&str, Life); 9] = [
     ("GJ 273 b", Life::Glow),
     ("Barnard e", Life::Thorn),
     ("Barnard c", Life::Crystal),
-    ("Proxima c", Life::Frost),
+    // (Not confirmed yet, and its beacon says so.)
+    ("Proxima c (candidate)", Life::Frost),
     ("Proxima d", Life::Ember),
 ];
 
@@ -102,7 +103,9 @@ pub fn life_of(sol: bool, name: &str, terrain: &Terrain) -> Option<Life> {
     if sol || terrain.small || !terrain.landable() {
         return None;
     }
-    if let Some((_, life)) = KNOWN.iter().find(|(known, _)| *known == name) {
+    if let Some((_, life)) = KNOWN.iter().find(|(known, _)| {
+        known.trim_end_matches(" (candidate)") == name.trim_end_matches(" (candidate)")
+    }) {
         return Some(*life);
     }
     let mut rng = Rng::new(seed_of(terrain) ^ 0x11FE);

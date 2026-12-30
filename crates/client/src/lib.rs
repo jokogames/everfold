@@ -51,6 +51,7 @@ mod player;
 mod portrait;
 mod powers;
 mod relativity;
+mod ruins;
 mod settings;
 mod ship;
 mod sights;

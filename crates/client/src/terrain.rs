@@ -21,9 +21,11 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on};
 use mmo_protocol::PlanetKind;
+use mmo_protocol::flora::{self, Life};
 use mmo_protocol::nav::{Body, Frame, Site, Way};
 use mmo_protocol::terrain::{CHUNK, Terrain, face_direction, noise};
 
+use crate::flora::species::Palette;
 use crate::graphics::Graphics;
 use crate::ship::{Helmed, Ship};
 use crate::sky::MainCamera;

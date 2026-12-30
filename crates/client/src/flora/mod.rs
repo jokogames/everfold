@@ -169,8 +169,6 @@ pub struct Place {
     pub lush: f32,
     /// How near the sea, 0 to 1.
     pub shore: f32,
-    /// How high up it is, 0 at the lowest to 1 on the peaks.
-    pub height: f32,
     looked: f64,
 }
 
@@ -416,13 +414,6 @@ impl Flora {
             }
         }
         best
-    }
-
-    /// Whether the plants at one's feet are there (for the captures).
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub fn grown(&self) -> bool {
-        (self.patches.values()).all(|p| p.planting.is_none() && p.merging.is_none())
-            && !self.patches.is_empty()
     }
 }
 
@@ -814,7 +805,6 @@ fn look_about(
         } else {
             0.0
         },
-        height: (high / terrain.relief) as f32 * 0.5 + 0.5,
         looked: now,
     };
 }
