@@ -440,6 +440,13 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
     if system == SOL {
         return t("Solar system", "Système solaire").to_string();
     }
+    let named = |l: &&universe::Landfall| l.system == system;
+    if universe::address(system).is_some()
+        && let Some(place) = (universe::landfalls().iter().find(named))
+            .or_else(|| universe::horizons().iter().find(named))
+    {
+        return t(place.en, place.fr).to_string();
+    }
     // (The place to start from in a galaxy goes by the name of the galaxy.)
     if let Some(universe::Address { galaxy, .. }) = universe::address(system)
         && !matches!(

@@ -1543,7 +1543,7 @@ pub fn views(
         let hangs = camera.rotation() * look.inverse();
         let way = hangs.inverse() * Vec3::new(*x, *y, *z).normalize_or(Vec3::X);
         rig.tilt = Quat::IDENTITY;
-        (rig.yaw, rig.pitch) = ((-way.x).atan2(-way.z), way.y.asin());
+        (rig.yaw, rig.pitch) = ((-way.x).atan2(-way.z), way.y.clamp(-1.0, 1.0).asin());
     }
     // Another way of playing asked for, and nothing else.
     if let Some(mode) = how.strip_prefix("mode:")
