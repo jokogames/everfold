@@ -293,6 +293,14 @@ fn does(
                 told.push((To::Everyone, ServerMessage::ShipAdded { ship }));
             }
         }
+        ClientMessage::Sentry { place } => {
+            let id = galaxy.new_sentry(name, place);
+            if let Some(ship) = ship_of(galaxy, id) {
+                println!("{from}: {name} sets a sentry (ship {})", ship.id);
+                let ship = Box::new(ship);
+                told.push((To::Everyone, ServerMessage::ShipAdded { ship }));
+            }
+        }
         ClientMessage::CopyShip { ship } => {
             let id = galaxy.copy_ship(presence, name, ship);
             if let Some(ship) = ship_of(galaxy, id) {

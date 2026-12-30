@@ -530,6 +530,7 @@ enum Does {
     Mirror,
     Volume,
     Ship,
+    Sentry,
     Rebuild,
 }
 
@@ -548,6 +549,7 @@ impl Does {
             Does::Mirror => crate::compas::MIRROR,
             Does::Volume => crate::compas::VOLUME,
             Does::Ship => KeyCode::KeyN,
+            Does::Sentry => crate::compas::SENTRY,
             Does::Rebuild => KeyCode::KeyB,
             Does::Stop => KeyCode::KeyX,
             Does::Pilot => crate::pilot::KEY,
@@ -595,6 +597,7 @@ impl Does {
             Does::Mirror => t("Mirror", "Miroir"),
             Does::Volume => "Volume",
             Does::Ship => t("Ship", "Coque"),
+            Does::Sentry => t("Sentry", "Drone"),
             Does::Rebuild => t("Build", "Bâtir"),
         }
     }
@@ -613,6 +616,7 @@ impl Does {
             Does::Mirror => (50.0, 270.0, 134.0),
             Does::Volume => (50.0, 122.0, 250.0),
             Does::Ship => (50.0, 196.0, 226.0),
+            Does::Sentry => (50.0, 270.0, 202.0),
             Does::Rebuild => (52.0, 206.0, 106.0),
             Does::Stop | Does::Pilot => (58.0, 136.0, 120.0),
             Does::Leave => (52.0, 212.0, 42.0),
@@ -643,7 +647,8 @@ impl Does {
     }
 }
 
-const ALL: [Does; 31] = [
+const ALL: [Does; 32] = [
+    Does::Sentry,
     Does::Mirror,
     Does::Volume,
     Does::Ship,
@@ -739,6 +744,7 @@ fn offered(does: Does, now: Now) -> bool {
         | Does::Mirror
         | Does::Volume
         | Does::Ship
+        | Does::Sentry
         | Does::PutAway => now.building,
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,

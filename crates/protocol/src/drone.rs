@@ -127,10 +127,88 @@ pub fn miner() -> (Voxels, Links) {
     (voxels.into_iter().collect(), links)
 }
 
+/// How high over the floor a sentry's core is, standing on it.
+pub const SENTRY_HEIGHT: f32 = 0.65;
+
+/// Where its activator is.
+pub const SENTRY_SWITCH: Cell = [0, 2, 2];
+
+/// The sentry's voxels (its core aside) and its links: a small round fort that fights by itself.
+/// Its three turrets shoot at the foes of its owner; turned on, it goes after them, by six sensors
+/// each linked to the thruster that pushes its way. Left at a front, it holds the place.
+pub fn sentry() -> (Voxels, Links) {
+    let mut voxels = std::collections::BTreeMap::new();
+    for z in -3i32..=3 {
+        for x in -3i32..=3 {
+            let round = x * x + z * z;
+            if round > 12 {
+                continue;
+            }
+            voxels.insert([x, -1, z], paint::GUNMETAL);
+            let rim = round > 7;
+            voxels.insert([x, 1, z], if rim { paint::GUNMETAL } else { paint::PANEL });
+            if rim {
+                let lit = x == 0 || z == 0;
+                let wall = if lit { paint::CHROME } else { paint::RED_LIGHT };
+                voxels.insert([x, 0, z], wall);
+            }
+        }
+    }
+    let thruster = |way: Cell| match way {
+        [0, y, 0] => [0, -2 * y, 0],
+        [x, _, z] => [-4 * x, 0, -4 * z],
+    };
+    let mut links = Vec::new();
+    for (i, way) in WAYS.into_iter().enumerate() {
+        let side = if i < 3 { -2 } else { 2 };
+        let eye = [side, 0, (i % 3) as i32 - 1];
+        voxels.insert(eye, Kind::SeekFoe.facing(way));
+        voxels.insert(thruster(way), Kind::Thruster.facing(way.map(|c| -c)));
+        links.extend([(SENTRY_SWITCH, eye), (eye, thruster(way))]);
+    }
+    voxels.insert(SENTRY_SWITCH, Kind::Activator.paint());
+    for at in [[-2, 2, 0], [2, 2, 0], [0, -2, 2]] {
+        voxels.insert(at, Kind::Turret.facing([0, 0, -1]));
+    }
+    for (at, kind) in [
+        ([0, 0, -2], Kind::Shield),
+        ([0, 0, 2], Kind::Shield),
+        ([-1, 0, 0], Kind::Reactor),
+        ([-1, 0, -2], Kind::Armour),
+        ([1, 0, -2], Kind::Armour),
+        ([-1, 0, 2], Kind::Armour),
+        ([1, 0, 2], Kind::Armour),
+    ] {
+        voxels.insert(at, kind.paint());
+    }
+    (voxels.into_iter().collect(), links)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::logic::{Circuit, LAST};
+
+    #[test]
+    fn the_sentry_has_its_turrets_and_each_eye_its_thruster() {
+        let (voxels, links) = sentry();
+        assert!(voxels.iter().all(|(at, v)| *at != [0; 3] && *v <= LAST));
+        let circuit = Circuit::new(voxels.iter().copied(), links.iter().copied(), []);
+        assert_eq!(circuit.links().len(), links.len());
+        assert_eq!(links.len(), 12);
+        let of = crate::arms::Loadout::of(voxels.iter().copied());
+        assert_eq!(of.arms, [0, 0, 0, 3]);
+        let count = |kind| voxels.iter().filter(|(_, v)| Kind::of(*v) == Some(kind)).count();
+        assert_eq!((count(Kind::SeekFoe), count(Kind::Thruster)), (6, 6));
+        // It pushes the way it looks.
+        for (from, to) in links.iter().filter(|(from, _)| *from != SENTRY_SWITCH) {
+            let way = |at: &Cell| {
+                let of = voxels.iter().find(|(there, _)| there == at).unwrap().1;
+                crate::logic::way_of(of).unwrap()
+            };
+            assert_eq!(way(from), way(to).map(|c| -c));
+        }
+    }
 
     #[test]
     fn it_is_made_of_blocks_and_links_that_hold() {

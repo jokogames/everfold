@@ -86,6 +86,12 @@ pub const DRONE_PRICE: u64 = 400;
 /// photons. (One built is paid for in ore, as it was the first time.)
 pub const HULL_PRICE: u64 = 300;
 
+/// What a drone that fights costs in survival, photons.
+pub const SENTRY_PRICE: u64 = 500;
+
+/// How near a ship of one's own something is begun out in space, metres.
+pub const BESIDE: f32 = 150.0;
+
 /// From how far one's ship is copied, metres.
 pub const COPY_REACH: f32 = 80.0;
 

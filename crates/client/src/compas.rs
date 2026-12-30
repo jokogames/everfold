@@ -926,31 +926,46 @@ pub fn act(
     }
 }
 
+/// A drone that fights.
+pub const SENTRY: KeyCode = KeyCode::KeyT;
+
 /// N: a new ship, its core where the place box is (or just ahead when nothing is aimed at), its
-/// nose the way the Compas looks, by quarter turns, so its voxels line up with the station's.
+/// nose the way the Compas looks, by quarter turns, so its voxels line up with the station's. T: a
+/// drone that fights, whole, in the same way.
+#[allow(clippy::too_many_arguments)]
 fn new_ship(
     keys: Res<ButtonInput<KeyCode>>,
     rig: Res<CameraRig>,
     connection: Option<Res<Connection>>,
     (compas, session): (Res<Compas>, Res<crate::Session>),
+    (time, wallet, mode, mut autopilot): (
+        Res<Time>,
+        Res<crate::market::Wallet>,
+        Res<crate::ghost::Playing>,
+        ResMut<crate::travel::Autopilot>,
+    ),
     feet: Query<&Footing, With<Player>>,
     bodies: Bodies,
 ) {
+    let sentry = keys.just_pressed(SENTRY);
     // (On a ship of one's own, N is a copy of it: `workshop.rs`.)
-    if compas.target.is_some_and(|aim| {
+    if !sentry && compas.target.is_some_and(|aim| {
         (bodies.get(aim.body).ok()).is_some_and(|(_, _, _, s)| {
             s.is_some_and(|s| s.base.is_none() && s.owner == session.name)
         })
     }) {
         return;
     }
-    // (Ships are built at the station, or on Special's platform.)
-    let here = feet.single().map(|f| f.frame).ok().filter(|f| f.has_deck());
-    let Some(here) = here.filter(|_| compas.active && keys.just_pressed(KeyCode::KeyN)) else {
+    // (Ships are built at the station, on Special's platform, or afloat by one's own.)
+    let here = feet.single().map(|f| f.frame).ok();
+    let here = here.filter(|f| !matches!(f, Frame::Ground { .. }));
+    let asked = compas.active && (sentry || keys.just_pressed(KeyCode::KeyN));
+    let Some(here) = here.filter(|_| asked) else {
         return;
     };
     let quarter = std::f32::consts::FRAC_PI_2;
-    let turn = Quat::from_rotation_y((rig.yaw / quarter).round() * quarter);
+    let turn = rig.tilt * Quat::from_rotation_y((rig.yaw / quarter).round() * quarter);
+    let up = rig.tilt * Vec3::Y;
     let ahead = compas.at + look_of(&rig) * Vec3::NEG_Z * 2.0;
     let at = compas
         .target
@@ -962,17 +977,39 @@ fn new_ship(
         .unwrap_or(ahead);
     // (A drone stands on its skids on what is aimed at, not in it.)
     let drone = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let at = if drone {
-        at + Vec3::Y * mmo_protocol::drone::HEIGHT
+    let at = if sentry {
+        // (Out in space, clear of what one looks at.)
+        let clear = if here.has_deck() { 0.0 } else { 2.0 };
+        at + up * (mmo_protocol::drone::SENTRY_HEIGHT + clear)
+    } else if drone {
+        at + up * mmo_protocol::drone::HEIGHT
     } else {
         at
     };
-    if let Some(connection) = &connection {
-        connection.send(ClientMessage::NewShip {
-            place: place_in(&Transform::from_translation(at).with_rotation(turn), here),
-            drone,
-        });
+    let place = place_in(&Transform::from_translation(at).with_rotation(turn), here);
+    let Some(connection) = &connection else {
+        return;
+    };
+    if !sentry {
+        connection.send(ClientMessage::NewShip { place, drone });
+        return;
     }
+    let price = mmo_protocol::modes::SENTRY_PRICE;
+    let poor = mode.0 == mmo_protocol::Mode::Survival && wallet.0.photons < price;
+    let said = if poor {
+        format!(
+            "{} {price} photons",
+            t("A sentry costs", "Une sentinelle coûte")
+        )
+    } else {
+        connection.send(ClientMessage::Sentry { place });
+        t(
+            "A sentry: E on its switch and it goes after your foes",
+            "Une sentinelle : E sur son activateur et elle part à l'assaut de vos ennemis",
+        )
+        .to_string()
+    };
+    autopilot.notice = Some((said, time.elapsed_secs_f64() + 5.0));
 }
 
 /// Others' changes, as the server passes them on.

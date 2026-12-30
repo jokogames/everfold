@@ -21,6 +21,41 @@ impl Galaxy {
         })
     }
 
+    /// Whether a place out in space is by a ship of theirs.
+    pub(super) fn beside_own(&self, name: &str, place: &ShipPlace) -> bool {
+        !matches!(place.frame, Frame::Ground { .. })
+            && self.ships.values().any(|s| {
+                s.owner == name
+                    && s.place.frame == place.frame
+                    && distance(s.place.position, place.position) <= modes::BESIDE
+            })
+    }
+
+    /// A drone that fights, whole, turned off. Its id, unless refused as any new ship is, or too
+    /// dear.
+    pub fn new_sentry(&mut self, name: &str, place: ShipPlace) -> Option<u64> {
+        let free = self.mode(name) != Mode::Survival;
+        let price = if free { 0 } else { modes::SENTRY_PRICE };
+        if self.players.get(name).map_or(0, |r| r.photons) < price {
+            self.tell_purse(name);
+            return None;
+        }
+        let id = self.new_ship(name, place)?;
+        let (voxels, links) = mmo_protocol::drone::sentry();
+        let circuit = Circuit::new(voxels.iter().copied(), links, []);
+        self.circuits.insert(Some(id), circuit);
+        let ship = self.ships.get_mut(&id)?;
+        ship.name = format!("Sentinelle {id} de {name}");
+        ship.voxels = voxels.into_iter().collect();
+        if price > 0
+            && let Some(record) = self.players.get_mut(name)
+        {
+            record.photons -= price;
+            self.tell_purse(name);
+        }
+        Some(id)
+    }
+
     /// A player has a ship of theirs made again, over it. Its id, unless they are far from it, have
     /// too many, or cannot pay.
     pub fn copy_ship(&mut self, presence: u64, name: &str, ship: u64) -> Option<u64> {

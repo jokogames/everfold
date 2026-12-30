@@ -116,6 +116,11 @@ pub enum ClientMessage {
         #[serde(default)]
         drone: bool,
     },
+    /// A drone that fights, whole ([`drone::sentry`]), turned off: where one builds ships, or
+    /// afloat by a ship of one's own.
+    Sentry {
+        place: ShipPlace,
+    },
     /// A ship of the player's made again, in blocks they can change, over the one there: the one
     /// they were given with its weapons ([`arms::fitted`]), or one they built.
     CopyShip {

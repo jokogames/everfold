@@ -100,7 +100,7 @@ fn destination(scenario: &str) -> &str {
 
 /// What to open over the picture (`--show`): `settings:<page>`, `materials:<family>` (build mode,
 /// the catalogue open), `nav:<tab>[,<beacon>]` (0 the system, 1 the bookmarks, 2 the
-/// stars, 3 the players; the beacon picked, else the first bookmark; `MMO_WHO` a player's card), `menu:x,y` or
+/// stars, 3 the players, 4 the war; the beacon picked, else the first bookmark; `MMO_WHO` a player's card), `menu:x,y` or
 /// `infos:x,y` (a right click there), `pause` (the menu of Escape), `market:<0 or 1>` (the
 /// trading post within reach; 1 the auctions), `workshop` (where tools are bettered), `scan` (a pulse of
 /// the scanner).
@@ -837,6 +837,7 @@ fn open_over(
                 1 => View::Kept,
                 2 => View::Stars,
                 3 => View::People,
+                4 => View::War,
                 _ => View::Here,
             };
             places.open = true;

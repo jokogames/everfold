@@ -1350,7 +1350,7 @@ impl Galaxy {
             .filter(|s| s.owner == owner && !s.starter && !s.base)
             .count();
         if !place.is_sane()
-            || !place.frame.has_deck()
+            || !(place.frame.has_deck() || self.beside_own(owner, &place))
             || theirs >= MAX_SHIPS_EACH
             || self.ships.len() >= MAX_SHIPS
         {

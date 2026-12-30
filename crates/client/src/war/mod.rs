@@ -6,8 +6,10 @@
 //! believes it or not. Everything else is only drawn from what the server tells: the others' shots,
 //! the missiles, the voxels torn off, the ends of ships.
 //!
-//! `hud.rs` is what is written over it: how the ship is, whom one aims at, the front's line.
+//! `hud.rs` is what is written over it: how the ship is, whom one aims at, the front's line. `front.rs` is
+//! the page of the war in the navigation.
 
+pub mod front;
 mod hud;
 
 use std::collections::HashMap;
@@ -57,7 +59,7 @@ pub struct WarPlugin;
 impl Plugin for WarPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<War>()
-            .add_plugins(hud::HudPlugin)
+            .add_plugins((hud::HudPlugin, front::FrontPlugin))
             .add_systems(Startup, look)
             .add_systems(OnEnter(Screen::Playing), begin)
             .add_systems(
