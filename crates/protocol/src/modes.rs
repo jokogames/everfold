@@ -1,7 +1,7 @@
 //! How one plays: survival, where building is paid for with ore; creative, where it is free but
 //! nothing is traded; spectator, where one goes anywhere, unseen, and changes nothing.
 //!
-//! Three names are kept for trying the game, with or without a number behind them (`Testing`,
+//! Four names are kept for trying the game, with or without a number behind them (`Testing`,
 //! `Testing7`): whoever takes one is made anew each time they come, and nothing of them is kept.
 
 use serde::{Deserialize, Serialize};
@@ -41,19 +41,24 @@ pub const SPECIAL: &str = "Special";
 /// The name of the player who only looks.
 pub const OBSERVER: &str = "Observer";
 
+/// The name of the player who starts in the new Everlasting Encounter ([`crate::encounter`]), on
+/// trial beside the old one.
+pub const ENCOUNTER: &str = "Encounter";
+
 /// Who a name kept for trying the game stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tester {
     Testing,
     Special,
     Observer,
+    Encounter,
 }
 
 impl Tester {
     /// The mode they start in.
     pub fn mode(self) -> Mode {
         match self {
-            Tester::Testing => Mode::Survival,
+            Tester::Testing | Tester::Encounter => Mode::Survival,
             Tester::Special => Mode::Creative,
             Tester::Observer => Mode::Spectator,
         }
@@ -66,6 +71,7 @@ pub fn tester(name: &str) -> Option<Tester> {
         (TESTING, Tester::Testing),
         (SPECIAL, Tester::Special),
         (OBSERVER, Tester::Observer),
+        (ENCOUNTER, Tester::Encounter),
     ]
     .into_iter()
     .find(|(kept, _)| {
@@ -126,6 +132,7 @@ mod tests {
         assert_eq!(tester("Testing42"), Some(Tester::Testing));
         assert_eq!(tester("Special3"), Some(Tester::Special));
         assert_eq!(tester("Observer"), Some(Tester::Observer));
+        assert_eq!(tester("Encounter"), Some(Tester::Encounter));
         for other in ["Tester", "Testing-1", "TestingBob", "testing", "MySpecial"] {
             assert_eq!(tester(other), None, "{other}");
         }

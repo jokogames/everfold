@@ -10,7 +10,7 @@ use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseSc
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use mmo_protocol::nav::{Frame, Site};
-use mmo_protocol::{ClientMessage, Place, platform};
+use mmo_protocol::{ClientMessage, Place, encounter, platform};
 
 use crate::avatar::{Gait, Limb, OwnArms, Part, Stride, Suited, Swing, spawn_arms, spawn_avatar};
 use crate::graphics::{Graphics, Param};
@@ -717,6 +717,8 @@ fn walk(
     if in_hall && halls.awaited(at) {
         return;
     }
+    // In the new station, what holds and what stops one is written in the protocol.
+    let in_new = footing.frame == Frame::Station && encounter::within(at.to_array());
     let around: Vec<&Solid> = if footing.frame == Frame::Station && !in_hall {
         outside
             .iter()
@@ -745,6 +747,7 @@ fn walk(
                 || digs.in_rock(site, p, RADIUS)
                 || in_ships(p, &ships)
         }
+        None if in_new => encounter::blocked(p.to_array(), RADIUS),
         None if open || in_hall => in_ships(p, &ships),
         None => {
             let (min, max) = (
@@ -760,6 +763,10 @@ fn walk(
             on_ships(&ships, (min, max), from, down_to)
                 .chain((down_to..=from + 0.02).contains(&ground).then_some(ground))
                 .reduce(f32::max)
+        }
+        None if in_new => {
+            let middle = (min + max) / 2.0;
+            encounter::floor_under([middle.x, from, middle.y], RADIUS, from, down_to)
         }
         None if open || in_hall => on_ships(&ships, (min, max), from, down_to).reduce(f32::max),
         None => floor_under(grid, &ships, (min, max), from, down_to)
@@ -1264,6 +1271,8 @@ pub fn follow_camera(
                     let local = place.compute_affine().inverse().transform_point3(at);
                     body.grid.at_point(local) == crate::voxel::AIR
                 })
+        } else if encounter::within(target.to_array()) {
+            encounter::open(at.to_array())
         } else if crate::station::halls::within(target) {
             crate::station::halls::within(at)
                 && caves.iter().all(|(body, place)| {

@@ -24,7 +24,7 @@ use mmo_protocol::{
     GalaxyInfo, MAX_BASE_REACH, MAX_SHIP_REACH, Mode, Place, ServerMessage, Ship, ShipPlace,
     Tester, VoxelEdit, Welcome, quests, tester,
 };
-use mmo_protocol::{city, deck, laser};
+use mmo_protocol::{city, deck, encounter, laser};
 use serde::{Deserialize, Serialize};
 
 use crate::files;
@@ -694,6 +694,17 @@ impl Galaxy {
                 }
             }
             Some(Tester::Special) => told.extend(self.special_comes(name, starter)),
+            // In the new station, their ship on a pad of the old one.
+            Some(Tester::Encounter) => {
+                if let Some(record) = self.players.get_mut(name) {
+                    record.place = Some(Place {
+                        position: encounter::arrival(),
+                        heading: encounter::HEADING,
+                        frame: Frame::Station,
+                        drift: None,
+                    });
+                }
+            }
             Some(Tester::Observer) | None => {}
         }
         if bot
@@ -2107,7 +2118,10 @@ impl Galaxy {
         city::lift_near(here.from)?;
         let place = Place {
             position: to.exit()?,
-            heading: std::f32::consts::PI,
+            heading: match to {
+                city::Stop::Encounter => encounter::HEADING,
+                _ => std::f32::consts::PI,
+            },
             frame: Frame::Station,
             drift: None,
         };

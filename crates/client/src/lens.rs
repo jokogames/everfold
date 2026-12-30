@@ -190,6 +190,10 @@ fn look_at_star(
                 };
                 let back = station.rotation.inverse();
                 let from = back * (eye.translation - station.translation);
+                // (The star is always under the station's floors.)
+                if mmo_protocol::encounter::within(from.to_array()) {
+                    return true;
+                }
                 from.length() < 900.0 && stands(&body.grid, from, back * way, 700.0)
             };
             let behind_a_tower = || {

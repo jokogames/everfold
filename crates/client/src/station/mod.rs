@@ -12,6 +12,7 @@
 
 mod build;
 pub mod deck;
+pub mod encounter;
 mod furniture;
 pub(crate) mod futurist;
 pub mod halls;
@@ -42,7 +43,11 @@ impl Plugin for StationPlugin {
             .init_resource::<life::Sight>()
             .init_resource::<halls::Halls>()
             .init_resource::<lift::Lift>()
-            .add_systems(OnExit(Screen::Playing), (halls::forget, lift::forget))
+            .init_resource::<encounter::Encounter>()
+            .add_systems(
+                OnExit(Screen::Playing),
+                (halls::forget, lift::forget, encounter::forget),
+            )
             .add_systems(
                 Update,
                 (
@@ -50,6 +55,8 @@ impl Plugin for StationPlugin {
                     lift::click,
                     lift::arrive,
                     halls::settle,
+                    encounter::settle,
+                    encounter::turn,
                     lift::veil,
                     lift::build,
                 )

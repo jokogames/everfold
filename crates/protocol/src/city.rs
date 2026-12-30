@@ -10,6 +10,7 @@
 //! Places are metres in the station's frame, its deck at y = 0.
 
 use crate::deck::deck;
+use crate::encounter;
 use crate::procgen::Rng;
 use crate::rules;
 use serde::{Deserialize, Serialize};
@@ -722,6 +723,8 @@ pub enum Stop {
     Storey { building: u16, storey: u16 },
     /// Outside, by its number in [`terraces`].
     Terrace(u16),
+    /// The new station's hall ([`encounter`]), on trial: its lift leads out, none leads there.
+    Encounter,
 }
 
 /// How far from a lift one can call it, metres.
@@ -767,11 +770,15 @@ impl Stop {
                 Some(building.hall_middle(&storey, storey.halls.map(|n| n / 2)))
             }
             Stop::Terrace(i) => terraces().get(i as usize).map(|t| t.at),
+            Stop::Encounter => Some(encounter::lift()),
         }
     }
 
     /// Where one steps out of it.
     pub fn exit(self) -> Option<[f32; 3]> {
+        if self == Stop::Encounter {
+            return Some(encounter::exit());
+        }
         self.at().map(|[x, y, z]| [x, y + 0.05, z + 2.3])
     }
 }
@@ -781,6 +788,10 @@ pub fn lift_near(p: [f32; 3]) -> Option<(Stop, [f32; 3])> {
     let near = |at: &[f32; 3], room: f32| {
         (at[0] - p[0]).hypot(at[2] - p[2]) < REACH && (at[1] - p[1]).abs() < room
     };
+    if encounter::within(p) {
+        let at = encounter::lift();
+        return near(&at, 2.0).then_some((Stop::Encounter, at));
+    }
     if let Some((i, k, hall)) = inside(p) {
         let building = &buildings()[i];
         let storey = building.storey(k)?;
@@ -801,6 +812,9 @@ pub fn lift_near(p: [f32; 3]) -> Option<(Stop, [f32; 3])> {
 
 /// Before the closest lift of the storey a place is in.
 pub fn way_to_lift(p: [f32; 3]) -> Option<[f32; 3]> {
+    if encounter::within(p) {
+        return Some(encounter::exit());
+    }
     let (i, k, hall) = inside(p)?;
     let building = &buildings()[i];
     let storey = building.storey(k)?;

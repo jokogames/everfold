@@ -13,6 +13,7 @@ pub mod deck;
 pub mod dig;
 pub mod drive;
 pub mod drone;
+pub mod encounter;
 pub mod exotic;
 pub mod gas;
 pub mod gear;
@@ -68,7 +69,7 @@ pub fn is_valid_name(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
-pub use modes::{Mode, OBSERVER, SPECIAL, TESTING, Tester, tester};
+pub use modes::{ENCOUNTER, Mode, OBSERVER, SPECIAL, TESTING, Tester, tester};
 use orbit::{Elements, G, State, V3};
 
 /// A rotation as a quaternion `[x, y, z, w]`.

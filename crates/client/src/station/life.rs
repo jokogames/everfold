@@ -407,6 +407,9 @@ pub fn door_names(
 /// rooms. None through a doorway.
 pub fn room_here(deck: &Deck, at: Vec3) -> Option<(&'static str, bool)> {
     if !deck.on_grid(at.x, at.z) {
+        if mmo_protocol::encounter::within(at.to_array()) {
+            return Some((crate::lang::t("Arrivals hall", "Hall des arrivées"), true));
+        }
         // In the giant station round the deck, or on it.
         let name = match mmo_protocol::city::inside(at.to_array()) {
             Some((building, ..)) => {
@@ -550,13 +553,16 @@ pub fn look_round(
 /// the hangar's mouth.
 pub fn hide_outside(
     sight: Res<Sight>,
+    encounter: Res<super::encounter::Encounter>,
     mut outside: Query<&mut Visibility, With<super::outside::Outside>>,
 ) {
-    let open = sight.everything()
-        || rooms()
-            .iter()
-            .enumerate()
-            .any(|(i, room)| room.roof == Roof::Glass && sight.room(i));
+    // (From the new station, the old one is not to be seen.)
+    let open = !encounter.here()
+        && (sight.everything()
+            || rooms()
+                .iter()
+                .enumerate()
+                .any(|(i, room)| room.roof == Roof::Glass && sight.room(i)));
     for mut seen in &mut outside {
         seen.set_if_neq(if open {
             Visibility::Inherited

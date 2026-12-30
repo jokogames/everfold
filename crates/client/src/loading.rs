@@ -390,7 +390,11 @@ fn progress(
     mut loading: ResMut<Loading>,
     mut budget: ResMut<MeshBudget>,
     graphics: Res<crate::graphics::Graphics>,
-    (queue, sky): (Res<MeshQueue>, Res<crate::sky::SkySeen>),
+    (queue, sky, encounter): (
+        Res<MeshQueue>,
+        Res<crate::sky::SkySeen>,
+        Res<crate::station::encounter::Encounter>,
+    ),
     bodies: Query<&VoxelBody>,
     left: Query<Entity, With<Held>>,
     waiting: Res<WaitingPipelines>,
@@ -401,7 +405,8 @@ fn progress(
         return;
     };
     let now = time.elapsed_secs_f64();
-    let work = queue.len() + bodies.iter().map(VoxelBody::dirty_regions).sum::<usize>();
+    let work =
+        queue.len() + encounter.left() + bodies.iter().map(VoxelBody::dirty_regions).sum::<usize>();
     loading.most_work = loading.most_work.max(work);
     loading.frames += 1;
     let given_up = now - loading.started > GIVE_UP_SECONDS;

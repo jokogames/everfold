@@ -625,7 +625,7 @@ fn furnish(grid: &mut Grid, p: &Paints, kind: Kind, lo: Vec2, hi: Vec2, sign: Ve
 
 /// The lights of the deck are out of sight from in there: whether a place is in a hall.
 pub fn within(at: Vec3) -> bool {
-    city::inside(at.to_array()).is_some()
+    mmo_protocol::encounter::within(at.to_array()) || city::inside(at.to_array()).is_some()
 }
 
 #[cfg(test)]

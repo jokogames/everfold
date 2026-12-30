@@ -603,4 +603,12 @@ rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a 
 tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
 bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
 
+Then (2026-12-30, on trial, not compiled when this was written): out of the cubic look. Voxels stay what players build
+with; the station is to be made again in free shapes, the archives and the rest left as they are for now. First place:
+the arrivals hall (`mmo_protocol::encounter`: its outline, floors and what stops a body, as formulas; the client's
+`station/encounter/`: `clay.rs` the shapes, `hall.rs` the pieces, `mod.rs` made when one comes near). It floats apart
+from the old station, which stays the default until the user has judged it; `--name Encounter` starts there, its
+lift leads back. Its meshes hold positions, normals and colours only, drawn with the voxels' materials: no shader more
+for a browser to compile. Corners are darkened in the colours (`hall::light`); few lamps, no shadow but the hull's.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").
