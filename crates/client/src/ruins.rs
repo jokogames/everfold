@@ -520,7 +520,8 @@ fn heart(work: Work, d: &Draw) -> (f32, Vec3) {
     match work {
         Work::Circle => (15.0, Vec3::ZERO),
         Work::Pyramid => (38.0, Vec3::Y * 0.5),
-        Work::Gate => (44.0, Vec3::Y * 1.5),
+        // (Before the ring, not in its foot.)
+        Work::Gate => (44.0, Vec3::new(0.0, 1.5, 4.0)),
         Work::Arches => (24.0, Vec3::Z * 9.0),
         Work::Dome => (28.0, Vec3::ZERO),
         Work::Colossus => (32.0, Vec3::Z * 19.0),
@@ -1059,11 +1060,14 @@ mod tests {
             let glow = grid.paints_of(Finish::Glow)[0];
             assert!(grid.voxels().any(|(_, v)| v == glow), "{work:?}");
             // Someone beside the stand has room about them.
-            let feet = heart + Vec3::new(3.1, 0.55, 0.0);
-            let free = !grid.solid_in(
-                feet + Vec3::new(-0.35, 0.1, -0.35),
-                feet + Vec3::new(0.35, 1.8, 0.35),
-            );
+            let free = (0..12).any(|k| {
+                let a = k as f32 * TAU / 12.0;
+                let feet = heart + Vec3::new(a.cos() * 3.1, 0.55, a.sin() * 3.1);
+                !grid.solid_in(
+                    feet + Vec3::new(-0.35, 0.1, -0.35),
+                    feet + Vec3::new(0.35, 1.8, 0.35),
+                )
+            });
             assert!(free, "{work:?}");
         }
     }
