@@ -16,12 +16,12 @@ on:
 env:
   CARGO_TERM_COLOR: always
   APP: mmo-client
-  FILES: mmo
-  SERVER: mmo-server
+  FILES: everfold
+  SERVER: everfold-server
   GAME_ARGS: -p mmo-client
   SERVER_ARGS: -p mmo-server
   PACK_ID: ProjectMMO
-  PACK_TITLE: MMO
+  PACK_TITLE: Everfold
   VPK_VERSION: 1.3.39-g8d2844f
 
 jobs:

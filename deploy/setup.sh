@@ -1,17 +1,18 @@
 #!/bin/sh
-# Sets a machine up for MMO, once, as root, beside whatever else it serves. Idempotent: run it again and it changes nothing that is
+# Sets a machine up for Everfold, once, as root, beside whatever else it serves. Idempotent: run it again and it changes nothing that is
 # already right. `--dry-run` says what it would do and does nothing.
 #
 # It makes, if missing:
 #   the project-mmo system user and its home       /home/project-mmo (the galaxy's save in data/)
-#   the web directory                               /var/www/html/mmo (the site at /mmo/)
-#   the old web directory, kept empty               /var/www/html/project-mmo (so the site's Rails app,
+#   the web directory                               /var/www/html/everfold (the site at /everfold/)
+#   the old web directories, kept empty             /var/www/html/mmo and project-mmo (so the site's Rails app,
 #                                                   which takes every path without a folder there,
-#                                                   leaves /project-mmo/ to Apache's redirect)
+#                                                   leaves /mmo/ and /project-mmo/ to
+#                                                   Apache's redirect)
 #   the systemd unit, on the loopback, port 8082    /etc/systemd/system/project-mmo.service
 #   the Apache configuration                        /etc/apache2/project-mmo.conf
 #   one Include line in the TLS virtual host, before any `ProxyPass /` of the site's own, which
-#   would otherwise take /mmo
+#   would otherwise take /everfold
 #
 # The virtual host is backed up beside itself first, Apache's configuration is tested before it is
 # reloaded, and put back as it was if the test fails: a broken configuration there would take
@@ -22,9 +23,11 @@ set -eu
 NAME=project-mmo
 PORT=${PORT:-8082}
 HOME_DIR=/home/$NAME
-SLUG=mmo
+SLUG=everfold
+# Where the site was before the game had its name.
+WAS=mmo
 WEB_DIR=/var/www/html/$SLUG
-OLD_DIR=/var/www/html/$NAME
+OLD_DIRS="/var/www/html/$WAS /var/www/html/$NAME"
 UNIT=/etc/systemd/system/$NAME.service
 CONF=/etc/apache2/$NAME.conf
 DRY=false
@@ -61,20 +64,22 @@ if [ ! -d "$WEB_DIR" ]; then
     say "creating $WEB_DIR"
     run install -d -m 755 "$WEB_DIR"
 fi
-if [ ! -d "$OLD_DIR" ]; then
-    say "creating $OLD_DIR"
-    run install -d -m 755 "$OLD_DIR"
-fi
+for old in $OLD_DIRS; do
+    if [ ! -d "$old" ]; then
+        say "creating $old"
+        run install -d -m 755 "$old"
+    fi
+done
 
 unit_text="[Unit]
-Description=MMO galaxy server
+Description=Everfold galaxy server
 After=network.target
 
 [Service]
 User=$NAME
 Group=$NAME
 WorkingDirectory=$HOME_DIR
-ExecStart=$HOME_DIR/mmo-server --host 127.0.0.1 --port $PORT --data $HOME_DIR/data --galaxy-id galaxy-0
+ExecStart=$HOME_DIR/everfold-server --host 127.0.0.1 --port $PORT --data $HOME_DIR/data --galaxy-id galaxy-0
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
@@ -95,18 +100,21 @@ if [ ! -f "$UNIT" ] || [ "$(cat "$UNIT")" != "$(printf '%s' "$unit_text")" ]; th
     fi
 fi
 
-conf_text="# MMO, at /$SLUG/: its landing page, and the game at /$SLUG/play/, served from
-# $WEB_DIR; its server's WebSocket beside the game, at /$SLUG/play/ws. The old address /$NAME/
-# redirects there, but its WebSockets (play/ws, and ws from before the game moved to play/) still
-# reach the server, for the games already installed or open. Included from the :443 virtual host
-# BEFORE the site's own proxy, whose \`ProxyPass /\` would otherwise take it (deploy/setup.sh).
+conf_text="# Everfold, at /$SLUG/: its landing page, and the game at /$SLUG/play/, served from
+# $WEB_DIR; its server's WebSocket beside the game, at /$SLUG/play/ws. The old addresses, /$WAS/
+# and /$NAME/, redirect there, but their WebSockets (play/ws, and ws from before the game moved to
+# play/) still reach the server, for the games already installed or open: keep them. Included from the
+# :443 virtual host BEFORE the site's own proxy, whose \`ProxyPass /\` would otherwise take it
+# (deploy/setup.sh).
 ProxyPass /$SLUG/play/ws http://127.0.0.1:$PORT/ws upgrade=websocket
+ProxyPass /$WAS/play/ws http://127.0.0.1:$PORT/ws upgrade=websocket
 ProxyPass /$NAME/play/ws http://127.0.0.1:$PORT/ws upgrade=websocket
 ProxyPass /$NAME/ws http://127.0.0.1:$PORT/ws upgrade=websocket
 ProxyPass /$SLUG !
+ProxyPass /$WAS !
 ProxyPass /$NAME !
 Alias /$SLUG $WEB_DIR
-RedirectMatch permanent \"^/$NAME(?!/play/ws|/ws)(/.*)?\$\" \"/$SLUG\$1\"
+RedirectMatch permanent \"^/(?:$WAS|$NAME)(?!/play/ws|/ws)(/.*)?\$\" \"/$SLUG\$1\"
 <Directory \"$WEB_DIR\">
 	Options -Indexes
 	AllowOverride None
