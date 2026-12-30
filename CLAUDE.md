@@ -603,4 +603,13 @@ rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a 
 tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
 bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
 
+Then (2026-12-30): every other galaxy, to the edge of what can be observed. `galaxies.rs`: those of the
+catalogues (`stars/galaxies.tsv` by hand, `near.tsv`, `far.tsv`, both written by `mmo-starmap near` then
+`far`; `stars/README.md` has the sources): `Galaxy::Listed(id)`, whose shape is worked out only when asked
+for. `beyond.rs`: those nobody has listed, `Galaxy::Made { cell, index }`, by Schechter's law and gathered in
+threads and voids, never one where a survey would have seen it. Once released, a line of these files and the
+draws of `beyond.rs` NEVER change: players' addresses hang on them. `Galaxy::at` gives a place to the galaxy
+most crowded there, so what moves within another (GARLAND in NGC 3077) is no galaxy of its own. Captures
+`trip:galaxy<id>`, `trip:horizon0` to `2` (1, 23 and 46 billion light years).
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").
