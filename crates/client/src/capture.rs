@@ -43,7 +43,7 @@
 //!
 //! `MMO_EVERY=<seconds>` in the environment, with any of them: a picture (`<file>-<n>.png`) every
 //! so often too, and with `MMO_PRESS=<seconds>:<key>,...`, keys pressed at those moments (F9 for a
-//! right click in the middle of the view; `AIM=<yaw>/<pitch>`; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
+//! right click in the middle of the view; `AIM=<yaw>/<pitch>`; `SPACE` and `LET`, the jump key held and let go; `PUT`, `TAKE` and `BACK`, to build, with `--touch`: no mouse to take).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -548,6 +548,7 @@ fn series(
             "C" => keys.press(KeyCode::KeyC),
             "L" => keys.press(KeyCode::KeyL),
             "U" => keys.press(KeyCode::KeyU),
+            "LET" => keys.release(KeyCode::Space),
             // Three notches of the wheel.
             "IN" | "OUT" => {
                 let Ok((window, _)) = windows_of.single() else {

@@ -316,6 +316,29 @@ impl Digs {
         .fold(f32::NEG_INFINITY, f32::max)
     }
 
+    /// Whether dug rock stands beside someone there, higher than they step.
+    pub fn walled(&self, site: &Site, feet: Vec3, reach: f32) -> bool {
+        (0..8).any(|k| {
+            let (z, x) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            self.density(site, feet + Vec3::new(x * reach, 0.6, z * reach))
+                .is_some_and(|d| d > 0.0)
+        })
+    }
+
+    /// Whether someone there is in a hole they cannot jump out of: rock nearly all round, higher
+    /// than that.
+    pub fn pit(&self, site: &Site, feet: Vec3) -> bool {
+        let shut = (0..8).filter(|k| {
+            let (z, x) = (*k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            (1..=5).any(|far| {
+                let far = far as f32 * 0.4;
+                self.density(site, feet + Vec3::new(x * far, 0.95, z * far))
+                    .is_some_and(|d| d > 0.0)
+            })
+        });
+        shut.count() >= 7
+    }
+
     /// Whether someone standing there has rock at their knees, their chest or their head.
     pub fn in_rock(&self, site: &Site, feet: Vec3, radius: f32) -> bool {
         if self.density(site, feet).is_none() {

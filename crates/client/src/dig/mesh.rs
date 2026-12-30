@@ -181,6 +181,8 @@ pub struct Soup {
     veins: Vec<[f32; 2]>,
     /// Across the ground, metres.
     across: Vec<[f32; 2]>,
+    /// Which cell of the lattice each point is of: those of one cell are at one place.
+    cells: Vec<u32>,
     pub indices: Vec<u32>,
 }
 
@@ -201,15 +203,20 @@ impl Soup {
     /// A hem round the piece, turned into the rock: blocks beside it do not follow its curves, and
     /// what would show between them is closed.
     pub fn hemmed(mut self) -> Self {
-        let mut sides: std::collections::HashMap<(u32, u32), i32> = Default::default();
+        let mut sides: std::collections::HashMap<(u32, u32), (i32, [u32; 2])> = Default::default();
         for of in self.indices.as_chunks::<3>().0 {
             for (a, b) in [(of[0], of[1]), (of[1], of[2]), (of[2], of[0])] {
-                *sides.entry((a.min(b), a.max(b))).or_default() += 1;
+                let [p, q] = [a, b].map(|k| self.cells[k as usize]);
+                let side = sides.entry((p.min(q), p.max(q))).or_default();
+                *side = (side.0 + 1, [a, b]);
             }
         }
         let mut under: std::collections::HashMap<u32, u32> = Default::default();
-        for ((a, b), count) in sides {
-            if count != 1 {
+        for (count, [a, b]) in sides.into_values() {
+            // (Nobody dug there: what is beside it may be blocks. Within what is dug, the next piece goes on
+            // from the same points, and a hem would stick out of thin rock.)
+            let whole = |k: u32| self.veins[k as usize][0].fract() > 0.02;
+            if count != 1 || !(whole(a) || whole(b)) {
                 continue;
             }
             let [c, d] = [a, b].map(|k| {
@@ -222,6 +229,7 @@ impl Soup {
                     self.colors.push(self.colors[k]);
                     self.veins.push(self.veins[k]);
                     self.across.push(self.across[k]);
+                    self.cells.push(self.cells[k]);
                     self.positions.len() as u32 - 1
                 })
             });
@@ -239,6 +247,7 @@ impl Soup {
         self.veins
             .push([mineral as f32 + spot.whole * 0.9, spot.within]);
         self.across.push(spot.across);
+        self.cells.push(0);
         self.positions.len() as u32 - 1
     }
 }
@@ -257,6 +266,9 @@ struct Spot {
 
 /// The grain of the rock comes round again every so many metres (`ore.wgsl`).
 const AGAIN: f64 = 64.0;
+
+/// How much darker the sides of the blocks are than their tops.
+const SIDE: f32 = 0.82;
 
 /// Where a point is for the rock's grain.
 fn grain(skin: &Skin, across: [f64; 2], height: f64) -> ([f32; 2], f32) {
@@ -376,24 +388,26 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
                         edges += 1.0;
                     }
                 }
-                let p = sum / edges;
+                let mut p = sum / edges;
                 let slope = |bit: usize| -> f32 {
                     (0..8)
                         .map(|c| if c & bit == 0 { -of[c] } else { of[c] })
                         .sum()
                 };
                 let normal = -(over_a * slope(1) + over_b * slope(2) + over_h * slope(4));
-                let out = across(i as f64 + f64::from(p.x), j as f64 + f64::from(p.y));
-                let high = height(k as f64 + f64::from(p.z));
-                let point = rock.point(out, high);
+                let place = |p: Vec3| {
+                    let out = across(i as f64 + f64::from(p.x), j as f64 + f64::from(p.y));
+                    (out, rock.point(out, height(k as f64 + f64::from(p.z))))
+                };
+                let (out, mut point) = place(p);
                 let spot = look(dug, skin, out, &point);
-                let mut normal = normal.normalize_or(Vec3::Y);
-                if skin.per > 2 {
-                    // (Steps as small as the lattice's cells: their slopes are only splinters of light,
-                    // so the ground nobody touched is lit nearly as if it were flat.)
-                    let up = over_h.normalize_or(Vec3::Y);
-                    normal = normal.lerp(up, spot.whole * 0.75).normalize_or(up);
+                if spot.whole > 0.0 {
+                    // (The blocks' faces, edges and corners all go through the middle of the lattice's
+                    // cells: what nobody dug keeps them sharp, right where the blocks beside have them.)
+                    p = p.lerp(Vec3::splat(0.5), spot.whole);
+                    point = place(p).1;
                 }
+                let normal = normal.normalize_or(Vec3::Y);
                 found[cube(i, j, k)] = Some((vec3(point.at), normal, spot));
             }
         }
@@ -401,7 +415,8 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
 
     // A square across each edge of the lattice that goes from rock to air.
     let mut soup = Soup::default();
-    let mut made: std::collections::HashMap<(usize, usize), u32> = Default::default();
+    let mut made: std::collections::HashMap<(usize, usize, usize), u32> = Default::default();
+    let faces = [over_a, over_b, over_h].map(|n| n.normalize_or(Vec3::Y));
     for k in 0..=CELLS {
         for j in 0..=CELLS {
             for i in 0..=CELLS {
@@ -438,9 +453,27 @@ pub fn build(dug: &Dug, skin: &Skin, piece: Piece) -> Option<Soup> {
                             // (Where two veins touch, one gives way to the other.)
                             spot.within = 0.02;
                         }
-                        of[n] = *made
-                            .entry((c, best))
-                            .or_insert_with(|| soup.point(at, normal, &spot, best));
+                        // (What nobody dug is lit as the blocks it is made of, face by face, for the
+                        // same wall to look the same where both are drawn.)
+                        let side = if spot.whole > 0.0 {
+                            axis * 2 + usize::from(from)
+                        } else {
+                            6
+                        };
+                        of[n] = *made.entry((c, best, side)).or_insert_with(|| {
+                            let mut lit = normal;
+                            if side < 6 {
+                                let out = if from { faces[axis] } else { -faces[axis] };
+                                lit = normal.lerp(out, spot.whole).normalize_or(out);
+                                if axis < 2 {
+                                    let dark = 1.0 - (1.0 - SIDE) * spot.whole;
+                                    spot.color = spot.color.map(|c| c * dark);
+                                }
+                            }
+                            let k = soup.point(at, lit, &spot, best);
+                            soup.cells[k as usize] = c as u32;
+                            k
+                        });
                     }
                     // Counter-clockwise seen from the air.
                     if from == (turns > 0.0) {
@@ -573,7 +606,7 @@ pub fn blocks(rock: &Rock, skin: &Skin, smooth: &[bool; PATCHES * PATCHES]) -> S
                     if turned {
                         out = -out;
                     }
-                    quad(of, out, color.map(|c| c * 0.82));
+                    quad(of, out, color.map(|c| c * SIDE));
                 }
                 // (Nor is there a slit where the smooth rock rounds off a block it meets.)
                 let met = !edge && {
@@ -664,6 +697,37 @@ mod tests {
             })
             .count();
         assert_eq!(open, 0, "of {}", edges.len());
+    }
+
+    #[test]
+    fn what_nobody_dug_is_drawn_right_where_its_blocks_are() {
+        let (terrain, rock) = plot();
+        let skin = Skin::new(&terrain, &rock);
+        let mounds = skin.mounds(&rock);
+        let dug = Dug::new(rock, |_| None);
+        let (mut points, mut sides) = (0, 0);
+        for k in 0..(PATCHES * PATCHES) as i32 {
+            let patch = [k % PATCHES as i32, k / PATCHES as i32];
+            if mounds.contains(&patch) {
+                continue;
+            }
+            for piece in skin.surface(&dug.rock, patch) {
+                let Some(soup) = build(&dug, &skin, piece) else {
+                    continue;
+                };
+                for (at, normal) in soup.positions.iter().zip(&soup.normals) {
+                    let p = dug.rock.locate(at.map(f64::from));
+                    let off = (p.height / LATTICE - (p.height / LATTICE).round()).abs();
+                    assert!(off < 0.02, "{off}");
+                    points += 1;
+                    // Lit as a face of a block: from above, or from one of its four sides.
+                    let up = normal[1].abs();
+                    assert!(!(0.2..0.97).contains(&up), "{normal:?}");
+                    sides += usize::from(up < 0.2);
+                }
+            }
+        }
+        assert!(points > 1_000 && sides > 0, "{points} {sides}");
     }
 
     #[test]

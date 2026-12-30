@@ -206,6 +206,25 @@ pub(super) fn start(
         },
         children![
             (
+                Up,
+                Pickable::IGNORE,
+                Node {
+                    display: Display::None,
+                    ..ui::panel(UiRect::axes(Val::Px(12.0), Val::Px(5.0)))
+                },
+                ui::veil(BRIGHT),
+                children![ui::label(
+                    if crate::touch::on() {
+                        t("Hold Jump: up and out", "Maintenir Sauter : remonter")
+                    } else {
+                        t("Hold Space  ·  up and out", "Maintenir Espace  ·  remonter")
+                    },
+                    13.0,
+                    600,
+                    BRIGHT,
+                )],
+            ),
+            (
                 Digging,
                 Pickable::IGNORE,
                 Node {
@@ -261,6 +280,9 @@ pub(super) struct Panel;
 pub(super) struct Digging;
 #[derive(Component)]
 struct Says;
+/// How one gets out of the hole one is in.
+#[derive(Component)]
+struct Up;
 #[derive(Component)]
 struct Got;
 #[derive(Component)]
@@ -439,6 +461,7 @@ pub(super) fn dust(
         Tool::Pick => 9,
         Tool::Laser => 2,
         Tool::Ship => 14,
+        Tool::Fallen => 6,
     };
     hands.0.extend_from_slice(&fresh);
     for (at, stroke, _) in fresh.into_iter().take(room / 9) {
@@ -606,16 +629,19 @@ pub fn name(tool: Tool) -> &'static str {
         Tool::Pick => t("Pick", "Pioche"),
         Tool::Laser => t("Hand laser", "Laser à main"),
         Tool::Ship => t("Ship's laser", "Laser du vaisseau"),
+        Tool::Fallen => "",
     }
 }
 
 /// What is in hand, what is before it, and what one got.
+#[allow(clippy::too_many_arguments)]
 fn say(
     time: Res<Time>,
     mouse: Res<Mouse>,
     kit: ResMut<Kit>,
     mut panels: Query<&mut Visibility, With<Panel>>,
-    mut parts: Query<&mut Node, With<Digging>>,
+    mut parts: Query<&mut Node, (With<Digging>, Without<Up>)>,
+    (players, mut ups): (Query<&Player>, Query<&mut Node, With<Up>>),
     mut says: Query<&mut Text, (With<Says>, Without<Got>)>,
     mut gots: Query<&mut Text, (With<Got>, Without<Says>)>,
 ) {
@@ -629,6 +655,13 @@ fn say(
     for mut part in &mut parts {
         if part.display != display {
             part.display = display;
+        }
+    }
+    let sunk = players.iter().any(|p| p.sunk) && kit.down;
+    let display = if sunk { Display::Flex } else { Display::None };
+    for mut up in &mut ups {
+        if up.display != display {
+            up.display = display;
         }
     }
     if !kit.can && kit.got.is_empty() && kit.fresh.is_empty() {

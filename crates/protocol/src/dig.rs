@@ -116,6 +116,8 @@ pub enum Tool {
     Laser,
     /// A ship's, from over an asteroid or a comet: most of what it digs goes up in vapour.
     Ship,
+    /// Nobody's: what nothing holds any more comes down.
+    Fallen,
 }
 
 impl Tool {
@@ -125,6 +127,7 @@ impl Tool {
             Tool::Pick => 0.45,
             Tool::Laser => 0.3,
             Tool::Ship => 1.5,
+            Tool::Fallen => 0.22,
         }
     }
 
@@ -139,6 +142,7 @@ impl Tool {
             Tool::Pick => 3.6,
             Tool::Laser => 9.0,
             Tool::Ship => crate::rules::MINING_RANGE,
+            Tool::Fallen => 0.0,
         }
     }
 
@@ -148,13 +152,14 @@ impl Tool {
             Tool::Pick => 0.45,
             Tool::Laser => 0.14,
             Tool::Ship => 0.3,
+            Tool::Fallen => 0.0,
         }
     }
 
     /// Of so many points of rock dug, one is kept.
     pub fn waste(self) -> u32 {
         match self {
-            Tool::Pick | Tool::Laser => 1,
+            Tool::Pick | Tool::Laser | Tool::Fallen => 1,
             Tool::Ship => 20,
         }
     }
@@ -894,6 +899,180 @@ impl Rock {
     }
 }
 
+/// Rock with nothing dug so far from a stroke holds, whatever else was dug: metres.
+const HELD: f64 = 5.0;
+/// A piece of more points of the lattice than this stays where it is, held or not (some twenty
+/// cubic metres).
+const HEAVIEST: usize = 10_000;
+/// Rock no farther than this from the air holds nothing: a thread of it breaks.
+const FIRM: f64 = 0.05;
+
+/// The rock about some strokes, point by point of the lattice (the very ones that are drawn): what
+/// is solid, and which piece it is of.
+struct Pieces<'a> {
+    dug: &'a mut Dug,
+    solid: HashMap<[i64; 3], f64>,
+    /// Which search met a point.
+    of: HashMap<[i64; 3], usize>,
+    /// Whether the piece each search went through is held by the ground.
+    held: Vec<bool>,
+}
+
+impl Pieces<'_> {
+    fn point(&self, k: [i64; 3]) -> Point {
+        let per = BLOCK / LATTICE;
+        let across = [k[0], k[1]].map(|k| (k as f64 + 0.5) / per);
+        self.dug.rock.point(across, (k[2] as f64 + 0.5) * LATTICE)
+    }
+
+    fn density(&mut self, k: [i64; 3]) -> f64 {
+        if let Some(d) = self.solid.get(&k) {
+            return *d;
+        }
+        let p = self.point(k);
+        let top = self.dug.top(p.fine);
+        let d = self.dug.density(&p, top);
+        self.solid.insert(k, d);
+        d
+    }
+
+    /// The solid points about a stroke that no search met yet, each searched from: the pieces nothing
+    /// holds.
+    fn about(&mut self, at: V3, tool: Tool) -> Vec<Vec<[i64; 3]>> {
+        let reach = tool.felt() + 1.5 * LATTICE;
+        let per = BLOCK / LATTICE;
+        let p = self.dug.rock.locate(at);
+        let out = self.dug.rock.from_centre(at);
+        let (_, s, t) = face_of(orbit::scale(out, 1.0 / orbit::length(out)));
+        let n = f64::from(Terrain::columns(self.dug.rock.terrain.deepest()));
+        let across = [s, t].map(|k| (k + 1.0) * 0.5 * n);
+        // (Columns are narrower away from the middle of a face: more of them are within reach.)
+        let wide = self.dug.rock.fits(across, p.height).max(0.3);
+        let middle = across.map(|k| (k * per).floor() as i64);
+        let middle = [middle[0], middle[1], (p.height / LATTICE).floor() as i64];
+        let up = (reach / LATTICE).ceil() as i64;
+        let side = (reach / LATTICE / wide).ceil() as i64;
+        let (mut seeds, mut loose) = (Vec::new(), Vec::new());
+        for i in -side..=side {
+            for j in -side..=side {
+                for k in -up..=up {
+                    let k = [middle[0] + i, middle[1] + j, middle[2] + k];
+                    if self.of.contains_key(&k) {
+                        continue;
+                    }
+                    let far = orbit::length(orbit::sub(self.point(k).at, at));
+                    if far > reach || far < tool.radius() * 0.6 {
+                        continue;
+                    }
+                    let d = self.density(k);
+                    if d > 0.0 {
+                        seeds.push((d <= FIRM, k));
+                    }
+                }
+            }
+        }
+        // (From the firm ones first: what is thin goes with them.)
+        seeds.sort_by_key(|(thin, _)| *thin);
+        for (thin, k) in seeds {
+            if !self.of.contains_key(&k)
+                && let Some(piece) = self.search(k, at, thin)
+            {
+                loose.push(piece);
+            }
+        }
+        loose
+    }
+
+    /// The whole of the piece a point is of, unless the ground holds it: looked for outwards first,
+    /// which is where the ground soon is.
+    fn search(&mut self, from: [i64; 3], at: V3, thin: bool) -> Option<Vec<[i64; 3]>> {
+        let search = self.held.len();
+        let mut next = std::collections::BinaryHeap::from([(0u64, from)]);
+        let mut piece = Vec::new();
+        self.of.insert(from, search);
+        let mut held = false;
+        'all: while let Some((_, k)) = next.pop() {
+            piece.push(k);
+            if piece.len() > HEAVIEST {
+                held = true;
+                break;
+            }
+            if !thin && self.density(k) <= FIRM {
+                continue;
+            }
+            for axis in 0..3 {
+                for way in [-1, 1] {
+                    let mut beside = k;
+                    beside[axis] += way;
+                    let d = self.density(beside);
+                    if d <= 0.0 {
+                        continue;
+                    }
+                    match self.of.get(&beside) {
+                        Some(other) if *other == search => continue,
+                        Some(other) => {
+                            if d > FIRM && self.held[*other] {
+                                held = true;
+                                break 'all;
+                            }
+                            continue;
+                        }
+                        None => {}
+                    }
+                    let far = orbit::length(orbit::sub(self.point(beside).at, at));
+                    if far > HELD {
+                        held = true;
+                        break 'all;
+                    }
+                    self.of.insert(beside, search);
+                    next.push(((far * 64.0) as u64, beside));
+                }
+            }
+        }
+        self.held.push(held);
+        (!held).then_some(piece)
+    }
+
+    /// The balls that take a whole piece away.
+    fn cover(&mut self, piece: &[[i64; 3]]) -> Vec<(V3, Tool)> {
+        let mut left: std::collections::BTreeSet<[i64; 3]> = piece.iter().copied().collect();
+        let mut found = Vec::new();
+        let off = |k: [i64; 3], by: [i64; 3]| [k[0] + by[0], k[1] + by[1], k[2] + by[2]];
+        let ball = |cells: i64, most: i64| -> Vec<[i64; 3]> {
+            let side = 2 * cells + 1;
+            (0..side * side * side)
+                .map(|n| [n % side, n / side % side, n / (side * side)].map(|k| k - cells))
+                .filter(|k| k.iter().map(|v| v * v).sum::<i64>() <= most)
+                .collect()
+        };
+        // Its inside, in balls as wide as the laser's, then what is left, in small ones.
+        let (wide, small) = (ball(2, 4), ball(1, 2));
+        for k in piece {
+            if wide.iter().all(|by| left.contains(&off(*k, *by))) {
+                found.push((self.point(*k).at, Tool::Laser));
+                for by in &wide {
+                    left.remove(&off(*k, *by));
+                }
+            }
+        }
+        while let Some(&first) = left.first() {
+            let takes = |left: &std::collections::BTreeSet<[i64; 3]>, k: [i64; 3]| {
+                let of = small.iter().filter(|by| left.contains(&off(k, **by)));
+                of.count()
+            };
+            let best = small
+                .iter()
+                .map(|by| off(first, *by))
+                .max_by_key(|k| takes(&left, *k))
+                .unwrap_or(first);
+            found.push((self.point(best).at, Tool::Fallen));
+            for by in &small {
+                left.remove(&off(best, *by));
+            }
+        }
+        found
+    }
+}
 /// A plot as it is now: its rock, and what was dug of it and by its edges.
 pub struct Dug {
     pub rock: Rock,
@@ -995,7 +1174,7 @@ impl Dug {
                 continue;
             }
             let radius = match tool {
-                Tool::Laser | Tool::Ship => radius,
+                Tool::Laser | Tool::Ship | Tool::Fallen => radius,
                 Tool::Pick => {
                     let rough = *rough.get_or_insert_with(|| {
                         let out = self.rock.from_centre(at);
@@ -1078,6 +1257,36 @@ impl Dug {
             }
         }
         opened
+    }
+
+    /// What nothing holds any more about some strokes (of this plot): the strokes that take it away,
+    /// each with the plot it is of.
+    pub fn loose(&mut self, strokes: &[Stroke]) -> Vec<(Plot, Stroke)> {
+        let mut pieces = Pieces {
+            dug: self,
+            solid: HashMap::new(),
+            of: HashMap::new(),
+            held: Vec::new(),
+        };
+        let mut balls = Vec::new();
+        for stroke in strokes {
+            for piece in pieces.about(stroke.at(), stroke.3) {
+                balls.extend(pieces.cover(&piece));
+            }
+        }
+        let rock = &self.rock;
+        (balls.into_iter())
+            .filter_map(|(at, tool)| {
+                let plot = rock.plot_under(at);
+                let at = if plot == rock.plot {
+                    at
+                } else {
+                    let (foot, turn) = Site::new(rock.terrain, plot.frame()).placed();
+                    rotate(conjugate(turn), orbit::sub(rock.from_centre(at), foot))
+                };
+                Some((plot, Stroke::new(at, tool)?))
+            })
+            .collect()
     }
 
     /// A stroke of this plot taken: how many points of the lattice of each mineral went with it, and

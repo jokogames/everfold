@@ -588,4 +588,12 @@ waits out of sight (`loading::hold_back`, browser only) until its shader is comp
 each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
 the arrival goes the same way.
 
+Then (0.24.0, protocol 38, 2026-12-30): what nothing holds comes down. After each stroke the server looks
+through the lattice for pieces the ground no longer holds (`Dug::loose`: as far as 5 m, a thread thinner than
+10 cm holds nothing) and takes them away by strokes of its own (`Tool::Fallen`, never a player's), given to who
+dug; a tile asked for is looked through once (`Mining::sweep`), for galaxies dug before. Space held lifts one out
+of any hole (`Player::lifted`), the autopilot does it by itself; a hint says so in a pit (`Digs::pit`). Ground
+nobody dug, in a patch drawn smooth, keeps its blocks exactly (`mesh.rs`: points in the middle of the cells,
+each face lit as a block's), or the same wall drawn twice shows. `MMO_PRESS` has `SPACE` and `LET`.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

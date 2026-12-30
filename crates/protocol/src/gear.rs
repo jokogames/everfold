@@ -53,7 +53,7 @@ impl Gear {
         let level = match tool {
             Tool::Pick => self.pick,
             Tool::Laser => self.laser,
-            Tool::Ship => 0,
+            Tool::Ship | Tool::Fallen => 0,
         };
         tool.pace() * [1.0, 0.84, 0.7, 0.58][usize::from(level.min(MOST))]
     }
