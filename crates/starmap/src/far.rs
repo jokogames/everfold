@@ -1,6 +1,6 @@
 //! The galaxies beyond the near ones: from the 2MASS Redshift Survey (Huchra et al. 2012, ApJS 199,
-//! 26; VizieR J/ApJS/199/26, table 3), 44 600 of them over the whole sky but for the Milky Way's own
-//! band, where its dust hides them.
+//! 26; VizieR J/ApJS/199/26, table 3), 43 370 of them kept, over the whole sky but for the
+//! Milky Way's own band, where its dust hides them.
 
 use std::collections::HashMap;
 use std::fmt::Write;

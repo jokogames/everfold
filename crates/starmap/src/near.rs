@@ -119,6 +119,10 @@ pub fn lines(table: &Path, listed: &[Entry]) -> Result<String> {
             known.push(name);
             continue;
         }
+        // (No galaxy, but what NGC 3077 lost to its two great neighbours.)
+        if name == "GARLAND" {
+            continue;
+        }
         let (Some(distance), Some(blue)) = (number("Dist"), number("Bmag")) else {
             unmeasured.push(name);
             continue;

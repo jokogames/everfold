@@ -513,7 +513,8 @@ mod tests {
 
     #[test]
     fn one_can_go_to_each() {
-        let (mut none, since) = (Vec::new(), std::time::Instant::now());
+        let (mut none, mut elsewhere) = (Vec::new(), Vec::new());
+        let since = std::time::Instant::now();
         // (All the near ones, and some of the far.)
         let some = |(i, e): &(usize, &Entry)| e.id < 20_000_000 || i % 100 == 0;
         let mut tried = 0;
@@ -526,17 +527,16 @@ mod tests {
             let address = crate::universe::address(system).unwrap();
             assert_eq!(address.galaxy, Galaxy::Listed(e.id));
             let place = address.place().unwrap();
-            assert_eq!(
-                Galaxy::at(place).map(|g| g.name(false)),
-                Some(e.en),
-                "{}",
-                e.id
-            );
+            let there = Galaxy::at(place);
+            if there != Some(Galaxy::Listed(e.id)) {
+                elsewhere.push((e.en, there.map(|g| g.name(false))));
+            }
             assert!((length(place) / e.distance - 1.0).abs() < 0.3, "{}", e.en);
             assert_eq!(address.to_string().parse(), Ok(address));
         }
         println!("{:?} for {tried} galaxies", since.elapsed());
         assert!(none.is_empty(), "no way to {}: {none:?}", none.len());
+        assert!(elsewhere.is_empty(), "in another: {elsewhere:?}");
     }
 
     /// The Triangle leans as was measured, some 54° from the sky's plane.

@@ -59,7 +59,7 @@ fn gathered(p: [f64; 3]) -> f64 {
         (-0.5 * there * there).exp()
     };
     let [a, b, c] = [0xB161, 0xB162, 0xB163].map(field);
-    0.03 + 0.7 * a + 4.0 * a * b + 7.0 * a * b * c
+    (0.03 + 0.7 * a + 4.0 * a * b + 7.0 * a * b * c) / 0.78
 }
 
 /// One star's worth of Schechter's law: the magnitude at so much of the way through all of them.

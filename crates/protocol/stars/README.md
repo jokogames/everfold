@@ -11,7 +11,7 @@ not code: they keep the licences of their sources.
 - `planets.tsv`: the known planets of other stars, by the catalogue id of their star.
 - `galaxies.tsv`: thirteen great near galaxies, by their PGC number, read on their pages of Wikipedia
   (CC BY-SA 4.0), then set against RC3 and the catalogue below.
-- `near.tsv`: the other near galaxies (849), from the Updated Nearby Galaxy Catalog.
+- `near.tsv`: the other near galaxies (848), from the Updated Nearby Galaxy Catalog.
 - `far.tsv`: the galaxies beyond, from the 2MASS Redshift Survey: placed by their redshift, those of the
   great clusters at the clusters' distances. Types and shapes nobody measured are drawn at random.
 
