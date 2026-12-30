@@ -4,7 +4,7 @@
 //! browser speak it alike), tells each who else is aboard and where they walk, and remembers, in `data/<galaxy id>.json`, where each one stands aboard
 //! Everlasting Encounter and which quests they have done.
 //!
-//!     mmo-server [--host 0.0.0.0] [--port 7777] [--galaxy-id milky-0] [--seed 1234] [--data data]
+//!     everfold-server [--host 0.0.0.0] [--port 7777] [--galaxy-id milky-0] [--seed 1234] [--data data]
 //!                [--bots 72]
 //!
 //! What whoever runs it may set is in `data/server.properties`, written the first time: the smallest
@@ -14,7 +14,7 @@
 //! connecting to it over its WebSocket like anyone else and held to the same rules (`mmo-bots`).
 //!
 //! Deployed, it listens on the loopback only (`--host 127.0.0.1`), behind Apache, which carries
-//! `wss://<host>/mmo/play/ws` to it (docs/deploy.md).
+//! `wss://<host>/everfold/play/ws` to it (docs/deploy.md).
 
 use std::net::SocketAddr;
 use std::path::PathBuf;

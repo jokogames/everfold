@@ -1,5 +1,5 @@
 # The Android app: the game's native library for 64-bit ARM phones, then the APK, kept as the run's
-# artifact. CI calls it on a tag and puts the APK in the release as mmo-android.apk, the name the
+# artifact. CI calls it on a tag and puts the APK in the release as everfold-android.apk, the name the
 # download links use. Started by hand, it only builds: a try.
 name: Build Android app
 
@@ -69,6 +69,6 @@ jobs:
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: mmo-android
-          path: target/android/mmo-android.apk
+          name: everfold-android
+          path: target/android/everfold-android.apk
           if-no-files-found: error

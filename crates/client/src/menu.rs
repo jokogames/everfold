@@ -225,10 +225,10 @@ pub fn poster(line: &str) -> impl Bundle {
                 Node {
                     position_type: PositionType::Absolute,
                     left: Val::Px(6.0),
-                    top: Val::Px(98.0),
+                    top: Val::Px(110.0),
                     ..default()
                 },
-                crate::ui::label("MMO", 92.0, 800, TEXT),
+                crate::ui::label("Everfold", 76.0, 800, TEXT),
             ),
             (
                 Node {

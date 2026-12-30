@@ -20,7 +20,8 @@ online = [
 ]
 
 [[bin]]
-name = "mmo-server"
+name = "everfold-server"
+path = "src/main.rs"
 required-features = ["online"]
 
 [dependencies]
