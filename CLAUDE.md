@@ -612,4 +612,8 @@ rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a 
 tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
 bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
 
+The user's decisions of 2026-12-30: the drawn style (pastel, ink) is given up and gone; and voxels stay
+possible, but cubes are no longer the look nor the way of the game: new things are made of free shapes. What is
+there stays until it is made again.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

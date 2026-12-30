@@ -170,14 +170,6 @@ settings! {
         ("Frames a second while another window has the focus.", "Images par seconde quand une autre fenêtre est devant."),
         [("No limit", "Sans limite"), ("60", "60"), ("30", "30"), ("10", "10")];
 
-    Style Image true 0 None, ("Style", "Style"),
-        ("Drawn: light in steps, pastel colours. The sky stays as it is.",
-         "Dessiné : lumière en paliers, couleurs pastel. Le ciel reste tel quel."),
-        [("Realistic", "Réaliste"), ("Pastel", "Pastel"), ("Pastel and ink", "Pastel et encre")];
-    Ink Image true 2 None, ("Ink's thickness", "Épaisseur du trait"),
-        ("Of the outlines, in the style with ink. Finer on what is far.",
-         "Celle des contours, dans le style avec encre. Plus fin au loin."),
-        [("Fine", "Fin"), ("Medium", "Moyen"), ("Thick", "Épais"), ("Very thick", "Très épais")];
     Smoothing Image true 0 Some([0, 1, 1, 3]), ("Antialiasing", "Anticrénelage"),
         ("Smooths the steps along edges. FXAA costs little; MSAA is cleaner and costs more.",
          "Lisse les marches des contours. FXAA coûte peu ; MSAA est plus net et coûte plus."),
@@ -627,12 +619,7 @@ fn view(
             view.fov = degrees.to_radians();
         }
         bloom.intensity = graphics.pick(Param::Bloom, &[0.0, 0.05, 0.1, 0.2]);
-        // The drawn style reads the depth, one to a pixel: no MSAA with it. (Nor FXAA unasked: it
-        // would wipe the faintest stars out.)
-        let smoothing = match graphics.get(Param::Style) {
-            0 => graphics.get(Param::Smoothing),
-            _ => graphics.get(Param::Smoothing) % 2,
-        };
+        let smoothing = graphics.get(Param::Smoothing);
         msaa.set_if_neq(if smoothing >= 2 {
             Msaa::Sample4
         } else {
@@ -916,6 +903,14 @@ fn pace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Kept by a version that had the drawn style, gone since: the rest is read all the same.
+    #[test]
+    fn settings_no_longer_there_are_left_out() {
+        let all = Graphics::read("Style=2;Ink=3;Bloom=3");
+        assert_eq!(all.get(Param::Bloom), 3);
+        assert_eq!(all.written(), Graphics::read("Bloom=3").written());
+    }
 
     #[test]
     fn every_setting_has_its_choices_and_is_read_back() {

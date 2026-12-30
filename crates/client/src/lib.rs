@@ -63,7 +63,6 @@ mod suit;
 mod system;
 mod terrain;
 mod tips;
-mod toon;
 mod touch;
 mod town;
 mod trail;
@@ -326,7 +325,7 @@ pub fn main() {
                 capture: silent,
             },
             settings::SettingsPlugin,
-            (lens::LensPlugin, toon::ToonPlugin, lamps::LampsPlugin),
+            (lens::LensPlugin, lamps::LampsPlugin),
             context::ContextPlugin,
             (
                 fauna::FaunaPlugin,
