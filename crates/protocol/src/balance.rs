@@ -499,9 +499,8 @@ mod tests {
         let ((quick, small), (heavy, big)) = (both(few), both(one));
         let (mut theirs, mut its) = (vec![Vitals::full(&small); count], Vitals::full(&big));
         // How often a gun that looks ahead bears on the other: as well as it turns.
-        let bears = |by: &Build, on: &Build| {
-            (0.45 * by.turns(0.0)[1] / on.turns(0.0)[1]).clamp(0.05, 0.45)
-        };
+        let bears =
+            |by: &Build, on: &Build| (0.45 * by.turns(0.0)[1] / on.turns(0.0)[1]).clamp(0.05, 0.45);
         let dt = 0.1;
         let mut owed = [0.0f32; 4];
         let mut time = 0.0;

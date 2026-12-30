@@ -83,7 +83,10 @@ fn copy(
     let said = if survives && ship.starter && wallet.0.photons < modes::HULL_PRICE {
         format!(
             "{} {} photons",
-            t("A copy of this hull costs", "Une copie de cette coque coûte"),
+            t(
+                "A copy of this hull costs",
+                "Une copie de cette coque coûte"
+            ),
             modes::HULL_PRICE
         )
     } else {
@@ -108,13 +111,15 @@ fn weigh(compas: Res<Compas>, mut bench: ResMut<Bench>, ships: Query<(&Ship, &Vo
         return;
     }
     let aimed = compas.aimed().map(|aim| aim.body);
-    let on = aimed.or(bench.ship).and_then(|e| Some((e, ships.get(e).ok()?)));
+    let on = aimed
+        .or(bench.ship)
+        .and_then(|e| Some((e, ships.get(e).ok()?)));
     let Some((entity, (ship, body))) = on.filter(|(_, (s, _))| s.base.is_none()) else {
         // (Something else is aimed at: the panel goes.)
-        if aimed.is_some() || bench.ship.is_some_and(|e| !ships.contains(e)) {
-            if bench.ship.take().is_some() {
-                bench.changed = true;
-            }
+        if (aimed.is_some() || bench.ship.is_some_and(|e| !ships.contains(e)))
+            && bench.ship.take().is_some()
+        {
+            bench.changed = true;
         }
         return;
     };
@@ -335,11 +340,7 @@ fn show(
     let profile = Profile::of(build, of).name(french());
     for (says, mut text) in &mut texts {
         let said = match says {
-            Says::Name => format!(
-                "{profile}  ·  {} {}",
-                ship.count,
-                t("blocks", "blocs")
-            ),
+            Says::Name => format!("{profile}  ·  {} {}", ship.count, t("blocks", "blocs")),
             Says::Goes => format!(
                 "{} {:.0} m/s²  ·  {} {:.0}  ·  {} {:.0}",
                 t("Ahead", "Poussée"),

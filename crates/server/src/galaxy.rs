@@ -2446,7 +2446,7 @@ mod tests {
         }));
         assert!(!galaxy.edit(VoxelEdit {
             at: [0, 0, 0],
-            voxel: 200,
+            voxel: 253,
             ship: None,
         }));
         galaxy.save().unwrap();

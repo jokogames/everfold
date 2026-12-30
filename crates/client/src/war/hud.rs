@@ -14,8 +14,8 @@ use crate::sky::MainCamera;
 use crate::space::{Cosmos, distance_text};
 use crate::tips::Tip;
 use crate::ui::{
-    self, ACCENT, BRIGHT, GO, Gauge, Icon, Icons, SOFT, WARM, floating, icon, kicker, label,
-    panel, paper, set_text, shown,
+    self, ACCENT, BRIGHT, GO, Gauge, Icon, Icons, SOFT, WARM, floating, icon, kicker, label, panel,
+    paper, set_text, shown,
 };
 use crate::voxel::VoxelBody;
 use crate::{InGame, Screen};
@@ -410,7 +410,10 @@ fn own(
     let hint = match (helm.armed, crate::touch::on()) {
         (true, _) => t("Put the weapons away", "Ranger les armes"),
         (false, false) => t("Draw the weapons", "Sortir les armes"),
-        (false, true) => t("Weapons: the button on the right", "Armes : le bouton à droite"),
+        (false, true) => t(
+            "Weapons: the button on the right",
+            "Armes : le bouton à droite",
+        ),
     };
     say(&mut texts, Says::Hint, hint);
     let line = front.and_then(|f| Some((f, war.lines.get(f)?)));
@@ -450,12 +453,8 @@ fn own(
     }
 }
 
-type OnView<'w, 's, T> = Query<
-    'w,
-    's,
-    (&'static mut Node, &'static mut Visibility),
-    (With<T>, Without<Ship>),
->;
+type OnView<'w, 's, T> =
+    Query<'w, 's, (&'static mut Node, &'static mut Visibility), (With<T>, Without<Ship>)>;
 
 /// Round the target, and the rings.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -513,7 +512,9 @@ fn frame(
     };
     // Where the nose looks: as far as the target is, else as far as the guns are good.
     let target = war.target.and_then(|e| ships.get(e).ok());
-    let far = target.map_or(700.0, |(.., at)| at.translation.distance(own_at.translation));
+    let far = target.map_or(700.0, |(.., at)| {
+        at.translation.distance(own_at.translation)
+    });
     let nose = own_seen.translation() + own_seen.rotation() * Vec3::NEG_Z * far;
     for (mut node, mut seen) in &mut nodes.p3() {
         let at = on_view(nose).map(|p| p - NOSE / 2.0);
@@ -526,7 +527,10 @@ fn frame(
         color.set_if_neq(BorderColor::all(wanted));
     }
     // Where to shoot, given in the frame the ships are in.
-    let into = hangs.single().ok().and_then(|p| parents.get(p.parent()).ok());
+    let into = hangs
+        .single()
+        .ok()
+        .and_then(|p| parents.get(p.parent()).ok());
     let lead = (war.lead.zip(into))
         .filter(|_| far < Arm::Cannon.shot().reach * 1.2)
         .and_then(|(lead, into)| on_view(into.transform_point(lead)))
@@ -629,7 +633,7 @@ fn marks(
 }
 
 /// An arrow round the middle of the screen, toward whoever struck.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn blows(
     time: Res<Time>,
     scale: Res<UiScale>,
@@ -647,7 +651,10 @@ fn blows(
     )>,
 ) {
     let now = time.elapsed_secs_f64();
-    let into = hangs.single().ok().and_then(|p| parents.get(p.parent()).ok());
+    let into = hangs
+        .single()
+        .ok()
+        .and_then(|p| parents.get(p.parent()).ok());
     let (Ok(window), Ok(eye)) = (windows.single(), camera.single()) else {
         return;
     };
@@ -700,4 +707,3 @@ fn ended(
     );
     say(&mut texts, Says::Back, &said);
 }
-

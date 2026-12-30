@@ -125,10 +125,7 @@ pub fn page(rows: &mut ChildSpawnerCommands, nav: &Nav, icons: &Icons, war: &War
                 t("merit to", "de mérite avant"),
                 if french() { fr } else { en }
             ),
-            (Some(_), None) => format!(
-                "{photons} {}",
-                t("photons a ship", "photons par vaisseau")
-            ),
+            (Some(_), None) => format!("{photons} {}", t("photons a ship", "photons par vaisseau")),
         };
         card.spawn(ui::label(said, 12.5, 500, SOFT));
         card.spawn(Node {
@@ -202,34 +199,35 @@ pub fn page(rows: &mut ChildSpawnerCommands, nav: &Nav, icons: &Icons, war: &War
             BorderColor::all(Color::NONE),
         ))
         .with_children(|row| {
-            row.spawn((Pickable::IGNORE, line_of(9.0))).with_children(|top| {
-                let sign = if ours { WARM } else { SOFT };
-                top.spawn((Pickable::IGNORE, ui::icon(icons, Icon::Target, 16.0, sign)));
-                let name = beacon.name(french()).to_string();
-                top.spawn((Pickable::IGNORE, ui::label(name, 15.0, 700, BRIGHT)));
-                if ours {
-                    let said = t("your side fights here", "votre camp s'y bat");
-                    top.spawn((Pickable::IGNORE, ui::label(said, 11.5, 600, GO)));
-                }
-                top.spawn((
-                    Pickable::IGNORE,
-                    ui::label(
-                        format!(
-                            "{} {:.0} %  ·  {}",
-                            holder.power().name(french()),
-                            line.held * 100.0,
-                            attacker.power().name(french())
+            row.spawn((Pickable::IGNORE, line_of(9.0)))
+                .with_children(|top| {
+                    let sign = if ours { WARM } else { SOFT };
+                    top.spawn((Pickable::IGNORE, ui::icon(icons, Icon::Target, 16.0, sign)));
+                    let name = beacon.name(french()).to_string();
+                    top.spawn((Pickable::IGNORE, ui::label(name, 15.0, 700, BRIGHT)));
+                    if ours {
+                        let said = t("your side fights here", "votre camp s'y bat");
+                        top.spawn((Pickable::IGNORE, ui::label(said, 11.5, 600, GO)));
+                    }
+                    top.spawn((
+                        Pickable::IGNORE,
+                        ui::label(
+                            format!(
+                                "{} {:.0} %  ·  {}",
+                                holder.power().name(french()),
+                                line.held * 100.0,
+                                attacker.power().name(french())
+                            ),
+                            12.0,
+                            600,
+                            SOFT,
                         ),
-                        12.0,
-                        600,
-                        SOFT,
-                    ),
-                    Node {
-                        margin: UiRect::left(Val::Auto),
-                        ..default()
-                    },
-                ));
-            });
+                        Node {
+                            margin: UiRect::left(Val::Auto),
+                            ..default()
+                        },
+                    ));
+                });
             row.spawn((
                 Pickable::IGNORE,
                 Node {

@@ -872,9 +872,8 @@ fn offer(
         afloat: suit.on && !compas.active,
         digs: kit.can,
         tool: kit.tool.is_some(),
-        arms: ship.is_some_and(|(s, _)| {
-            (war.known.get(&s.id)).is_some_and(|known| known.of.is_armed())
-        }),
+        arms: ship
+            .is_some_and(|(s, _)| (war.known.get(&s.id)).is_some_and(|known| known.of.is_armed())),
         armed: helm.armed,
     };
     for (pad, mut seen, mut color) in &mut pads {

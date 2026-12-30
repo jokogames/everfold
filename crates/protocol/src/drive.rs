@@ -37,9 +37,11 @@ pub const BESIDE: f32 = 10.0;
 pub const FOE_SIGHT: f32 = 6_000.0;
 pub const FOE_STAND: f32 = 260.0;
 
-/// The acceleration `count` thrusters looking the same way give a ship that weighs so much ([`crate::balance`]).
-pub fn acceleration(count: usize, mass: f32) -> f32 {
-    (count as f32 * THRUST / mass.max(LEAST_MASS)).min(CRUISE_ACCELERATION)
+/// The acceleration `count` thrusters looking the same way give a ship that weighs so much, helped by
+/// its core, which pushes so hard that way (as it does with a pilot: [`crate::balance`]).
+pub fn acceleration(count: usize, core: f32, mass: f32) -> f32 {
+    let push = if count == 0 { 0.0 } else { core };
+    ((count as f32 * THRUST + push) / mass.max(LEAST_MASS)).min(CRUISE_ACCELERATION)
 }
 
 /// How far a rangefinder sees on a ship going its way at `speed`: farther, for it to brake.

@@ -448,8 +448,7 @@ fn draw(icon: Icon) -> Image {
 fn gate(kind: Kind, p: Vec2) -> bool {
     const W: f32 = 0.06;
     // (The tall ones a little smaller, to stay in the tile.)
-    let tall =
-        kind == Kind::Beacon || kind.is_sensor() || kind.is_drive() || kind.is_weapon();
+    let tall = kind == Kind::Beacon || kind.is_sensor() || kind.is_drive() || kind.is_weapon();
     let p = if tall { p / 0.9 } else { p };
     let line = |a: [f32; 2], b: [f32; 2]| {
         let (a, b) = (Vec2::from(a), Vec2::from(b));
@@ -580,7 +579,8 @@ fn gate(kind: Kind, p: Vec2) -> bool {
             ]) || (p.x.abs() < 0.22 && p.y.abs() < 0.22)
         }
         Kind::Cannon => {
-            path(&[[0.0, -0.62], [0.2, -0.62], [0.2, 0.16]]) || line([0.0, 0.32], [0.0, 0.7])
+            path(&[[0.0, -0.66], [0.24, -0.66], [0.24, 0.16], [0.0, 0.16]])
+                || line([0.0, 0.32], [0.0, 0.7])
         }
         Kind::Lance => {
             let ring = p.distance(Vec2::new(0.0, -0.4)) - 0.26;

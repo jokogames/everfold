@@ -198,7 +198,12 @@ mod tests {
         assert_eq!(links.len(), 12);
         let of = crate::arms::Loadout::of(voxels.iter().copied());
         assert_eq!(of.arms, [0, 0, 0, 3]);
-        let count = |kind| voxels.iter().filter(|(_, v)| Kind::of(*v) == Some(kind)).count();
+        let count = |kind| {
+            voxels
+                .iter()
+                .filter(|(_, v)| Kind::of(*v) == Some(kind))
+                .count()
+        };
         assert_eq!((count(Kind::SeekFoe), count(Kind::Thruster)), (6, 6));
         // It pushes the way it looks.
         for (from, to) in links.iter().filter(|(from, _)| *from != SENTRY_SWITCH) {

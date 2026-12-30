@@ -323,8 +323,8 @@ pub fn fitted(design: Option<Design>) -> Vec<(Cell, u8)> {
     }
     for k in 0..arms[Arm::Turret.index()] {
         let along = [-6, 8, 1, 14][k as usize % 4];
-        let place = (backs.keys().copied())
-            .min_by_key(|(x, z)| (x.abs() * 3 + (z - along).abs(), *x, *z));
+        let place =
+            (backs.keys().copied()).min_by_key(|(x, z)| (x.abs() * 3 + (z - along).abs(), *x, *z));
         if let Some((x, z)) = place
             && let Some(y) = backs.remove(&(x, z))
         {
@@ -570,7 +570,10 @@ mod tests {
         assert!(now.take(Arm::Cannon, 1) > 14.0);
         // A lance is better against a shield, a missile against a hull.
         let hurt = |arm: Arm, shield: f32| {
-            let mut v = Vitals { shield, ..Vitals::full(&of) };
+            let mut v = Vitals {
+                shield,
+                ..Vitals::full(&of)
+            };
             v.take(arm, 1);
             (shield - v.shield, of.hull - v.hull)
         };
@@ -592,7 +595,11 @@ mod tests {
         for a in 0..14 {
             for b in 0..14 {
                 let of = |model| {
-                    let design = Design { model, livery: 0, seed: 1 };
+                    let design = Design {
+                        model,
+                        livery: 0,
+                        seed: 1,
+                    };
                     Loadout::given(Some(design), design.voxels().len())
                 };
                 let (a, b) = (of(a), of(b));

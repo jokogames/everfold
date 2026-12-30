@@ -85,9 +85,7 @@ pub fn beacons(nav: &Nav) -> &'static [Option<u32>] {
     AT.get_or_init(|| {
         FRONTS
             .iter()
-            .map(|f| {
-                (nav.beacons.iter().position(|b| b.en == f.beacon)).map(|i| i as u32)
-            })
+            .map(|f| (nav.beacons.iter().position(|b| b.en == f.beacon)).map(|i| i as u32))
             .collect()
     })
 }
@@ -194,9 +192,9 @@ pub fn foes(of: Side, other: Option<Side>, front: Option<usize>) -> bool {
         Some(other) if other == of => false,
         _ if of == Side::Torn => true,
         Some(Side::Torn) => true,
-        Some(other) => front.is_some_and(|f| {
-            FRONTS[f].sides.contains(&of) && FRONTS[f].sides.contains(&other)
-        }),
+        Some(other) => {
+            front.is_some_and(|f| FRONTS[f].sides.contains(&of) && FRONTS[f].sides.contains(&other))
+        }
         None => false,
     }
 }
@@ -234,12 +232,12 @@ mod tests {
 
     #[test]
     fn the_war_goes_on_by_itself_and_never_runs_away() {
-        for front in 0..FRONTS.len() {
+        for (front, place) in FRONTS.iter().enumerate() {
             let mut line = Line::default();
             let mut turns = 0;
             for minute in 0..60 * 24 * 7 {
                 let push = tide(front, f64::from(minute) * 60.0) * 60.0;
-                let side = FRONTS[front].sides[usize::from(push < 0.0)];
+                let side = place.sides[usize::from(push < 0.0)];
                 turns += i32::from(line.push(front, side, push.abs()));
             }
             assert!((1..80).contains(&turns), "front {front}: {turns} in a week");

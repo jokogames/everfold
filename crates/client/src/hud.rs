@@ -1889,7 +1889,10 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 vec![t("Shift", "Maj"), "N"],
                 t("Mining drone (station)", "Drone mineur (station)"),
             ),
-            (vec!["T"], t("Sentry, a war drone", "Sentinelle, drone de guerre")),
+            (
+                vec!["T"],
+                t("Sentry, a war drone", "Sentinelle, drone de guerre"),
+            ),
             (vec!["B"], t("Put the Compass away", "Ranger le Compas")),
         ],
     }

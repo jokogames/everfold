@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use mmo_protocol::arms::{self, Arm, Loadout, SIDES, Side, Vitals, Zone};
+use mmo_protocol::arms::{self, Arm, Loadout, Side, Vitals, Zone};
 use mmo_protocol::balance::{self, Build};
 use mmo_protocol::fronts::{self, FRONTS, Line};
 use mmo_protocol::logic::{Cell, Kind, RATE, Spot, way_of};
@@ -704,10 +704,12 @@ impl Galaxy {
     }
 
     pub(super) fn service(&self, name: &str) -> Service {
-        self.players.get(name).map_or_else(Service::default, |r| Service {
-            side: r.side,
-            merit: r.merit,
-        })
+        self.players
+            .get(name)
+            .map_or_else(Service::default, |r| Service {
+                side: r.side,
+                merit: r.merit,
+            })
     }
 
     /// A player fights for a side from now on. The Torn take no one; who changes sides starts
@@ -741,7 +743,7 @@ impl Galaxy {
         told.extend(self.tick_npcs(now, dt));
         told.extend(self.tick_turrets());
         told.extend(self.tick_blocks());
-        if self.war.tick % 5 == 0 {
+        if self.war.tick.is_multiple_of(5) {
             told.extend(self.tick_wrecks(now));
         }
         told
@@ -759,7 +761,7 @@ impl Galaxy {
             }
             moved |= (self.war.lines[front].held - self.war.told_lines[front]).abs() > 0.01;
         }
-        if moved && self.war.tick % 50 == 0 {
+        if moved && self.war.tick.is_multiple_of(50) {
             self.war.told_lines = self.war.lines.iter().map(|l| l.held).collect();
             told.push(self.war.fronts(None));
         }
@@ -769,7 +771,7 @@ impl Galaxy {
     /// The fighters get their breath back, and those destroyed their ship.
     fn tick_fights(&mut self, now: f64, dt: f32) -> Vec<ServerMessage> {
         let mut told = Vec::new();
-        let tell = self.war.tick % 5 == 0;
+        let tell = self.war.tick.is_multiple_of(5);
         let mut whole = Vec::new();
         let mut back = Vec::new();
         for (id, fight) in &mut self.war.fights {
@@ -781,7 +783,9 @@ impl Galaxy {
             }
             let speed = self.flights.get(id).map_or(0.0, |f| f.speed);
             let boosting = speed > rules::CRUISE_SPEED * rules::BOOSTING_ABOVE;
-            fight.now.rest(&fight.of, (now - fight.hit) as f32, boosting, dt);
+            fight
+                .now
+                .rest(&fight.of, (now - fight.hit) as f32, boosting, dt);
             let (is, was) = (&fight.now, &fight.told);
             let far = |a: f32, b: f32| (a - b).abs() > 1.0;
             let full = *is == Vitals::full(&fight.of);
@@ -817,11 +821,12 @@ impl Galaxy {
             told.extend(self.come_back(id, now));
         }
         // Who has had nothing to do with it for long is forgotten.
-        if self.war.tick % 100 == 0 {
+        if self.war.tick.is_multiple_of(100) {
             let ships = &self.ships;
             self.war.fights.retain(|id, f| {
                 ships.contains_key(id)
                     && (f.dead.is_some()
+                        || now < f.spared
                         || !f.torn.is_empty()
                         || f.now != Vitals::full(&f.of)
                         || now - f.hit < 60.0)
@@ -877,7 +882,11 @@ impl Galaxy {
                 continue;
             };
             let step = arms::MISSILE_SPEED * dt;
-            m.way = turned_to(m.way, way(sub(there.position, m.at)), arms::MISSILE_TURN * dt);
+            m.way = turned_to(
+                m.way,
+                way(sub(there.position, m.at)),
+                arms::MISSILE_TURN * dt,
+            );
             let to = sub(there.position, m.at);
             // (The nearest it comes in this step.)
             let foot = dot(to, m.way).clamp(0.0, step);
@@ -893,7 +902,7 @@ impl Galaxy {
                 continue;
             }
             // The turrets of who it goes after may bring it down.
-            if near < arms::FLAK_REACH && self.war.tick % 4 == 0 {
+            if near < arms::FLAK_REACH && self.war.tick.is_multiple_of(4) {
                 let guns = self.fight(m.target).map_or(0, |f| f.of.has(Arm::Turret));
                 if self.war.rng.unit() < arms::FLAK_LUCK * guns as f32 {
                     let to = way(sub(m.at, there.position));
@@ -936,7 +945,7 @@ impl Galaxy {
 
     /// The ships of the war come where a player is, and go when nobody is there any more.
     fn tick_fronts(&mut self, now: f64) -> Vec<ServerMessage> {
-        if self.war.tick % 10 != 0 {
+        if !self.war.tick.is_multiple_of(10) {
             return Vec::new();
         }
         let mut told = Vec::new();
@@ -948,7 +957,8 @@ impl Galaxy {
             if bots.contains(name.as_str()) || !self.adrift(*id) {
                 continue;
             }
-            if let Some(front) = (self.ships.get(id)).and_then(|s| fronts::at(&self.nav, s.place.frame))
+            if let Some(front) =
+                (self.ships.get(id)).and_then(|s| fronts::at(&self.nav, s.place.frame))
             {
                 *there.entry(front).or_default() += 1;
             }
@@ -1104,14 +1114,15 @@ impl Galaxy {
                     npc.looks = now + 6.0;
                 }
             }
-            let (Some(place), Some(npc)) = (
-                self.ships.get(&id).map(|s| s.place),
-                self.war.npcs.get(&id),
-            ) else {
+            let (Some(place), Some(npc)) =
+                (self.ships.get(&id).map(|s| s.place), self.war.npcs.get(&id))
+            else {
                 continue;
             };
             let here = place.position;
-            let target = npc.target.and_then(|t| Some((t, self.ships.get(&t)?.place.position)));
+            let target = npc
+                .target
+                .and_then(|t| Some((t, self.ships.get(&t)?.place.position)));
             let mut away = npc.away.filter(|(_, until)| now < *until);
             // Round the battle when there is nobody to shoot at.
             let wander = {
@@ -1160,7 +1171,7 @@ impl Galaxy {
                 ship.place = place;
             }
             // (Five times a second: the games fill in.)
-            if (self.war.tick + id) % 2 == 0 {
+            if (self.war.tick + id).is_multiple_of(2) {
                 told.push(ServerMessage::ShipMoved { ship: id, place });
             }
             if let Some((target, _)) = shoots {
@@ -1231,7 +1242,7 @@ impl Galaxy {
     /// The turrets of the ships that have some shoot at the nearest foe.
     fn tick_turrets(&mut self) -> Vec<ServerMessage> {
         let mut told = Vec::new();
-        if self.war.tick % 2 != 0 {
+        if !self.war.tick.is_multiple_of(2) {
             return told;
         }
         // (Only where there is someone to fight: on the fronts, and round those in a fight.)
@@ -1444,20 +1455,41 @@ mod tests {
         let b = flying(&mut g, "Beta", there, [0.0, 0.0, -400.0]);
         g.ships.get_mut(&b).unwrap().hold = 40.0;
         // A hit that was never shot is nothing, nor one from too far, nor beside the ship.
-        assert!(g.shot_landed("Alpha", a, Arm::Cannon, b, [0.0; 3], 5).is_empty());
-        assert_eq!(g.fire("Alpha", a, Arm::Cannon, [0.0, 0.0, -1.0], None).len(), 1);
-        assert!(g.shot_landed("Alpha", a, Arm::Cannon, b, [90.0, 0.0, 0.0], 1).is_empty());
-        assert!(g.shot_landed("Beta", a, Arm::Cannon, b, [0.0; 3], 1).is_empty());
+        assert!(
+            g.shot_landed("Alpha", a, Arm::Cannon, b, [0.0; 3], 5)
+                .is_empty()
+        );
+        assert_eq!(
+            g.fire("Alpha", a, Arm::Cannon, [0.0, 0.0, -1.0], None)
+                .len(),
+            1
+        );
+        assert!(
+            g.shot_landed("Alpha", a, Arm::Cannon, b, [90.0, 0.0, 0.0], 1)
+                .is_empty()
+        );
+        assert!(
+            g.shot_landed("Beta", a, Arm::Cannon, b, [0.0; 3], 1)
+                .is_empty()
+        );
         // Nor may one shoot faster than one's guns.
-        assert!((0..20).all(|_| g.fire("Alpha", a, Arm::Cannon, [0.0, 0.0, -1.0], None).len() <= 1));
+        assert!((0..20).all(|_| {
+            g.fire("Alpha", a, Arm::Cannon, [0.0, 0.0, -1.0], None)
+                .len()
+                <= 1
+        }));
         let told = shoot_down(&mut g, "Alpha", a, b);
-        let Some(ServerMessage::Wrecked { by, back, .. }) =
-            told.iter().find(|m| matches!(m, ServerMessage::Wrecked { .. }))
+        let Some(ServerMessage::Wrecked { by, back, .. }) = told
+            .iter()
+            .find(|m| matches!(m, ServerMessage::Wrecked { .. }))
         else {
             panic!("nobody was shot down");
         };
         assert_eq!((by.as_deref(), *back), (Some("Alpha"), Some(arms::BACK)));
-        assert!(told.iter().any(|m| matches!(m, ServerMessage::Struck { torn, .. } if !torn.is_empty())));
+        assert!(
+            told.iter()
+                .any(|m| matches!(m, ServerMessage::Struck { torn, .. } if !torn.is_empty()))
+        );
         assert!(!g.ship(b).unwrap().torn.is_empty());
         // Half the hold is out there, for who comes.
         assert_eq!(g.war.wrecks[0].0.ore, 20);
@@ -1470,7 +1502,10 @@ mod tests {
         assert!(!g.may_hurt(a, b));
         g.war.fights.get_mut(&b).unwrap().dead = Some(now);
         let told = g.tick_fights(now, 0.1);
-        assert!(told.iter().any(|m| matches!(m, ServerMessage::ShipPlaced { ship, .. } if *ship == b)));
+        assert!(
+            told.iter()
+                .any(|m| matches!(m, ServerMessage::ShipPlaced { ship, .. } if *ship == b))
+        );
         assert!(g.ship(b).unwrap().torn.is_empty());
         assert!(distance(g.ships[&b].place.position, [0.0, 0.0, -400.0]) > 1_000.0);
         assert!(!g.may_hurt(a, b), "a moment of grace");
@@ -1487,7 +1522,10 @@ mod tests {
         for id in [a, b] {
             g.ships.get_mut(&id).unwrap().place.frame = there;
         }
-        assert!(g.may_hurt(a, b) && !g.is_foe(a, b), "turrets leave the peaceful alone");
+        assert!(
+            g.may_hurt(a, b) && !g.is_foe(a, b),
+            "turrets leave the peaceful alone"
+        );
         g.set_mode("Beta", Mode::Creative);
         assert!(!g.may_hurt(a, b) && !g.may_hurt(b, a));
         g.set_mode("Beta", Mode::Survival);
@@ -1515,12 +1553,14 @@ mod tests {
         }
         let added = |m: &&ServerMessage| matches!(m, ServerMessage::ShipAdded { ship } if ship.side.is_some());
         assert!(told.iter().filter(added).count() >= 6);
-        assert!(told.iter().any(|m| matches!(m, ServerMessage::ShipMoved { .. })));
+        assert!(
+            told.iter()
+                .any(|m| matches!(m, ServerMessage::ShipMoved { .. }))
+        );
         // The Torn shoot at anyone, the soldiers of Sol at none who did nothing to them.
         g.ships.get_mut(&a).unwrap().place.position = fronts::MIDDLE;
-        let of = |g: &Galaxy, side: Side| {
-            *(g.war.npcs.iter().find(|(_, n)| n.side == side).unwrap().0)
-        };
+        let of =
+            |g: &Galaxy, side: Side| *(g.war.npcs.iter().find(|(_, n)| n.side == side).unwrap().0);
         let (torn, sol) = (of(&g, Side::Torn), of(&g, Side::Sol));
         assert!(g.may_hurt(torn, a) && g.may_hurt(a, torn));
         assert!(!g.may_hurt(sol, a) && !g.may_hurt(a, sol));
@@ -1562,7 +1602,9 @@ mod tests {
                 g.ships.get_mut(&b).unwrap().place.position[2] -= speed * 0.1;
                 told.extend(g.tick_missiles(now + f64::from(k) * 0.1, 0.1));
             }
-            let hit = told.iter().any(|m| matches!(m, ServerMessage::Struck { .. }));
+            let hit = told
+                .iter()
+                .any(|m| matches!(m, ServerMessage::Struck { .. }));
             assert_eq!(hit, caught, "{speed}");
         }
     }

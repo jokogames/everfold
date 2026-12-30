@@ -65,9 +65,7 @@ impl Plugin for WarPlugin {
             .add_systems(OnEnter(Screen::Playing), begin)
             .add_systems(
                 Update,
-                (
-                    hear, stand, aim, shoot, bolts, rockets, fade, salvage,
-                )
+                (hear, stand, aim, shoot, bolts, rockets, fade, salvage)
                     .chain()
                     .after(Step::Physics)
                     .run_if(in_state(Screen::Playing)),
@@ -302,8 +300,14 @@ fn look(
         })
     };
     let metal = matter(Color::srgb(0.5, 0.52, 0.58), LinearRgba::BLACK);
-    let smoke = matter(Color::srgb(0.75, 0.74, 0.8), LinearRgba::rgb(0.05, 0.05, 0.06));
-    let crate_ = matter(Color::srgb(0.95, 0.75, 0.4), LinearRgba::rgb(0.5, 0.3, 0.08));
+    let smoke = matter(
+        Color::srgb(0.75, 0.74, 0.8),
+        LinearRgba::rgb(0.05, 0.05, 0.06),
+    );
+    let crate_ = matter(
+        Color::srgb(0.95, 0.75, 0.4),
+        LinearRgba::rgb(0.5, 0.3, 0.08),
+    );
     commands.insert_resource(Look {
         // (All a metre long, or wide.)
         bolt: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
@@ -361,9 +365,8 @@ fn begin(session: Res<Session>, mut war: ResMut<War>) {
 
 /// What a side, or a player, is called: the server's names for the sides are its own.
 fn called(name: &str) -> String {
-    (SIDES.iter().find(|s| s.owner() == name)).map_or(name.to_string(), |s| {
-        s.power().name(french()).to_string()
-    })
+    (SIDES.iter().find(|s| s.owner() == name))
+        .map_or(name.to_string(), |s| s.power().name(french()).to_string())
 }
 
 /// The colour of a side.
@@ -508,7 +511,13 @@ fn hear(
     mut helm: ResMut<Helm>,
     mut autopilot: ResMut<Autopilot>,
     mut toasts: ResMut<Toasts>,
-    mut ships: Query<(Entity, &mut Ship, &mut VoxelBody, &Transform, Option<&ChildOf>)>,
+    mut ships: Query<(
+        Entity,
+        &mut Ship,
+        &mut VoxelBody,
+        &Transform,
+        Option<&ChildOf>,
+    )>,
     flying: Query<(Entity, &Rocket, &Transform), Without<Ship>>,
     (shooting, bits): (Query<(), With<Bolt>>, Query<(), With<Bit>>),
 ) {
@@ -779,7 +788,8 @@ fn hear(
                         title: if paid > 0 {
                             format!("+{paid} photons")
                         } else {
-                            t("Nobody pays for that one", "Personne ne paie pour celui-là").to_string()
+                            t("Nobody pays for that one", "Personne ne paie pour celui-là")
+                                .to_string()
                         },
                         color: GO,
                     });
@@ -801,7 +811,8 @@ fn hear(
         commands.entity(entity).try_despawn();
     }
     let known = session.welcome.fronts.len();
-    war.lines.resize(known.max(fronts::FRONTS.len()), Line::default());
+    war.lines
+        .resize(known.max(fronts::FRONTS.len()), Line::default());
 }
 
 /// Whether a ship is a foe of the player's, for sure: one of the war against theirs.
@@ -888,7 +899,9 @@ fn stand(
         (_, Zone::War) => {
             helm.armed = armed;
             if let Some(front) = fronts::at(&cosmos.nav, ship.frame) {
-                let [a, b] = fronts::FRONTS[front].sides.map(|s| s.power().name(french()));
+                let [a, b] = fronts::FRONTS[front]
+                    .sides
+                    .map(|s| s.power().name(french()));
                 toasts.say(Toast {
                     icon: Icon::Target,
                     kicker: t("FRONT LINE", "LIGNE DE FRONT"),
@@ -979,7 +992,11 @@ fn aim(
         let mut off = near.clamp(-1.0, 1.0).acos() + 0.03;
         off *= if foe { 1.0 } else { 3.0 } * (1.0 + far / SIGHT);
         // (Not from one to the other at each breath.)
-        off *= if war.target == Some(entity) { 0.55 } else { 1.0 };
+        off *= if war.target == Some(entity) {
+            0.55
+        } else {
+            1.0
+        };
         if best.is_none_or(|(_, least)| off < least) {
             best = Some((entity, off));
         }
@@ -1049,10 +1066,7 @@ type Seen<'w, 's> = Query<
 fn bodies<'a>(ships: &'a Seen, focus: Option<Entity>) -> Vec<Body<'a>> {
     (ships.iter())
         .filter(|(_, s, _, _, parent)| {
-            focus.is_some()
-                && parent.map(|p| p.parent()) == focus
-                && s.warp.is_none()
-                && !s.wrecked
+            focus.is_some() && parent.map(|p| p.parent()) == focus && s.warp.is_none() && !s.wrecked
         })
         .map(|(entity, s, at, voxels, _)| Body {
             entity,
@@ -1392,7 +1406,11 @@ fn fade(
         }
         let (from, to) = flash.size;
         at.scale = Vec3::splat(from + (to - from) * share.sqrt());
-        let of = if flash.shield { &look.shield } else { &look.fire };
+        let of = if flash.shield {
+            &look.shield
+        } else {
+            &look.fire
+        };
         let wanted = &of[((share * FADES as f32) as usize).min(FADES - 1)];
         if material.0 != *wanted {
             material.0 = wanted.clone();
@@ -1457,7 +1475,11 @@ fn salvage(
                 for (k, size) in [2.2, 1.4, 1.0, 1.6].into_iter().enumerate() {
                     let (s, c) = (k as f32 * 2.1).sin_cos();
                     let off = Vec3::new(c, s * 0.7, s * c) * if k == 0 { 0.0 } else { 3.4 };
-                    let material = if k % 2 == 0 { &look.crate_ } else { &look.metal };
+                    let material = if k % 2 == 0 {
+                        &look.crate_
+                    } else {
+                        &look.metal
+                    };
                     pile.spawn((
                         Mesh3d(look.cube.clone()),
                         MeshMaterial3d(material.clone()),

@@ -661,13 +661,21 @@ enum Ask {
 fn laid(paint: Voxel, ship: bool, normal: IVec3) -> Voxel {
     use mmo_protocol::arms::AHEAD;
     let weapon = Kind::of(paint).is_some_and(Kind::is_weapon);
-    let way = if ship && weapon { AHEAD } else { normal.to_array() };
+    let way = if ship && weapon {
+        AHEAD
+    } else {
+        normal.to_array()
+    };
     mmo_protocol::logic::turned(paint, way)
 }
 
 /// The corner of a volume a click is: the cell aimed at, or the one before its face.
 fn corner_of(aim: &Aim, fills: bool) -> IVec3 {
-    if fills { aim.cell + aim.normal } else { aim.cell }
+    if fills {
+        aim.cell + aim.normal
+    } else {
+        aim.cell
+    }
 }
 
 /// Left click takes the voxel aimed at off, right click sets one against it, the middle button
@@ -961,11 +969,13 @@ fn new_ship(
 ) {
     let sentry = keys.just_pressed(SENTRY);
     // (On a ship of one's own, N is a copy of it: `workshop.rs`.)
-    if !sentry && compas.target.is_some_and(|aim| {
-        (bodies.get(aim.body).ok()).is_some_and(|(_, _, _, s)| {
-            s.is_some_and(|s| s.base.is_none() && s.owner == session.name)
+    if !sentry
+        && compas.target.is_some_and(|aim| {
+            (bodies.get(aim.body).ok()).is_some_and(|(_, _, _, s)| {
+                s.is_some_and(|s| s.base.is_none() && s.owner == session.name)
+            })
         })
-    }) {
+    {
         return;
     }
     // (Ships are built at the station, on Special's platform, or afloat by one's own.)

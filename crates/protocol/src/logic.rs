@@ -1033,9 +1033,9 @@ impl Circuit {
                     was ^ (coming && !self.settling)
                 }
                 // (Its ports speak for it.)
-                Some(
-                    Kind::World | Kind::Shield | Kind::Reactor | Kind::Armour | Kind::Crate,
-                ) => false,
+                Some(Kind::World | Kind::Shield | Kind::Reactor | Kind::Armour | Kind::Crate) => {
+                    false
+                }
                 None => lit > 0,
             };
             if now != was {

@@ -431,9 +431,7 @@ pub fn blast() -> Clip {
     tape.noise(124, 0.9, false, |t| {
         (900.0 / (1.0 + 2.4 * t), struck(t, 0.004, 1.7))
     });
-    tape.noise(125, 0.7, true, |t| {
-        (2_700.0, struck(t, 0.002, 9.0) * 0.4)
-    });
+    tape.noise(125, 0.7, true, |t| (2_700.0, struck(t, 0.002, 9.0) * 0.4));
     tape.done(0.8)
 }
 

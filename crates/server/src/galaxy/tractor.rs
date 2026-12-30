@@ -477,8 +477,7 @@ impl Galaxy {
                 let far = distance(at, place.position);
                 (far > drive::FOE_STAND + 1.0).then(|| {
                     let share = (far - drive::FOE_STAND) / far;
-                    [0, 1, 2]
-                        .map(|i| place.position[i] + (at[i] - place.position[i]) * share)
+                    [0, 1, 2].map(|i| place.position[i] + (at[i] - place.position[i]) * share)
                 })
             }),
             _ => None,
@@ -567,7 +566,12 @@ impl Galaxy {
         let mass = balance::mass(ship.voxels.values().copied()) + ship.hold * balance::ORE_WEIGHT;
         let speed = [0, 1, 2].map(|i| {
             let wanted = push[i].signum() as f32 * top + lasers[i];
-            let gather = drive::acceleration(push[i].unsigned_abs() as usize, mass);
+            let core = if i == 2 && push[i] < 0 {
+                balance::CORE_AHEAD
+            } else {
+                balance::CORE_ASIDE
+            };
+            let gather = drive::acceleration(push[i].unsigned_abs() as usize, core, mass);
             // Faster already, or going the other way: it brakes.
             let slowing = was[i] * wanted <= 0.0 || was[i].abs() > wanted.abs();
             let rate = if push[i] == 0 || slowing {
