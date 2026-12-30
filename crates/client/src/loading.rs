@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{ExtractSchedule, MainWorld, RenderApp};
 use std::f32::consts::TAU;
+use std::time::Duration;
 
 use crate::Screen;
 use crate::menu::{ACCENT, FAINT};
@@ -37,6 +38,13 @@ const FADE_SECONDS: f64 = 0.8;
 const WORKS_SHARE: f32 = 0.55;
 const BUILD_SHARE: f32 = 0.7;
 const SWEEP_SHARE: f32 = 0.25;
+
+/// How long the heavy work done a piece at a time may hold a frame (a browser has one thread for
+/// all). In play nobody must notice; behind the loading screen the bar need only move now and then,
+/// and much shorter pieces would make one wait longer, each frame costing its own time as well.
+pub fn a_piece(loading: bool) -> Duration {
+    Duration::from_millis(if loading { 150 } else { 25 })
+}
 
 pub struct LoadingPlugin;
 
@@ -164,6 +172,7 @@ fn hold_back(
 /// been, all those of its kind appear.
 fn unveil(
     mut commands: Commands,
+    loading: Res<Loading>,
     mut compiled: ResMut<Compiled>,
     held: Query<(Entity, &Held, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
     specks: Query<Entity, With<Speck>>,
@@ -174,7 +183,8 @@ fn unveil(
         commands.entity(speck).despawn();
         shown = true;
     }
-    if shown {
+    // (The first frames already have the world to set up.)
+    if shown || loading.frames < 3 {
         return;
     }
     let mut next = None;

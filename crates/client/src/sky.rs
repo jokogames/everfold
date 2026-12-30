@@ -3,8 +3,6 @@
 //! sphere that travels with the camera so it never gets closer. No picture of the sky: the
 //! stars are drawn again only when the player changes system, and cost one draw call.
 
-use std::time::Duration;
-
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -736,9 +734,6 @@ impl SkySeen {
     }
 }
 
-/// Looking for the stars of another galaxy takes seconds in a browser: this much of a frame.
-const LOOKING: Duration = Duration::from_millis(25);
-
 /// The stars a click on the sky can pick: their way from the viewer (the game's frame, which is
 /// the scene's), how bright they look, their catalogue id
 /// or, in another galaxy, their beacon ([`universe::BEACONS`] and on); the viewer, light years from
@@ -783,6 +778,7 @@ fn draw_stars(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StarsMaterial>>,
     old: Query<Entity, With<CataloguedStars>>,
+    loading: Option<Res<crate::loading::Loading>>,
 ) {
     let viewer = nav::catalog_position(cosmos.shown);
     if seen.from != Some(cosmos.shown) {
@@ -799,9 +795,10 @@ fn draw_stars(
     }
     let mut made = None;
     if let Some((_, looking)) = &mut seen.looking {
-        let since = Instant::now();
+        // (Seconds of work in a browser.)
+        let (since, long) = (Instant::now(), crate::loading::a_piece(loading.is_some()));
         while !looking.go_on() {
-            if since.elapsed() > LOOKING {
+            if since.elapsed() > long {
                 return;
             }
         }

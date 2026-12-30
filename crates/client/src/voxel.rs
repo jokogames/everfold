@@ -8,7 +8,6 @@
 //! for the giant station seen from afar.
 
 use std::collections::VecDeque;
-use std::time::Duration;
 
 // (Faster to hash than the standard ones: the station is millions of voxels.)
 use bevy::platform::collections::{HashMap, HashSet};
@@ -1026,9 +1025,6 @@ fn release_meshes(
     }
 }
 
-/// No other region is drawn again in a frame after this long: a browser has one thread for all.
-const DRAWING: Duration = Duration::from_millis(25);
-
 /// Draws again the regions of voxel bodies that changed (all of a body's on its first frames),
 /// a frame's worth of triangles, and of time, at once.
 pub fn redraw_bodies(
@@ -1037,9 +1033,10 @@ pub fn redraw_bodies(
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Res<VoxelMaterials>,
     most: Res<MeshBudget>,
+    loading: Option<Res<crate::loading::Loading>>,
 ) {
     let mut budget = most.0;
-    let since = Instant::now();
+    let (since, long) = (Instant::now(), crate::loading::a_piece(loading.is_some()));
     for (entity, mut body) in &mut bodies {
         // (Left untouched, so that what follows its changes does not run every frame.)
         if budget == 0 || (body.dirty.is_empty() && body.screens.is_empty()) {
@@ -1090,7 +1087,7 @@ pub fn redraw_bodies(
             if !parts.is_empty() {
                 body.drawn.insert(region, parts);
             }
-            if since.elapsed() > DRAWING {
+            if since.elapsed() > long {
                 budget = 0;
             }
         }

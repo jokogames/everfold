@@ -574,4 +574,11 @@ shape, and the places one can go to first. `afar.rs`: the light of a galaxy, fro
 its rows by latitude but for the Milky Way's) and from outside (`Portrait`, `galaxy.wgsl`); `eye`
 dims the sky where all of it shines. In a file of `views:`, `gaze:<beacon>` looks along the sky's axes.
 
+Then (0.24.0, 2026-12-30): nothing holds the browser for long at the arrival. Behind the loading
+screen `station/works.rs` builds the station and its people a piece at a time (`Screen::Loading`),
+`redraw_bodies` and `universe::Looking` stop after `loading::a_piece`, and what the lit materials draw
+waits out of sight (`loading::hold_back`, browser only) until its shader is compiled, one kind at a time:
+each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
+the arrival goes the same way.
+
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").
