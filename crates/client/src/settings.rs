@@ -7,7 +7,8 @@ use bevy::prelude::*;
 use crate::Screen;
 use crate::graphics::{Graphics, PRESETS, Param, SPECS, TABS, Tab};
 use crate::lang::t;
-use crate::ui::{self, ACCENT, BRIGHT, Icon, Icons, Lights, SOFT};
+use crate::sound::{Choice, Heard};
+use crate::ui::{self, ACCENT, BRIGHT, Icon, Icons, Lights, SOFT, WARM};
 
 pub struct SettingsPlugin;
 
@@ -58,6 +59,8 @@ enum Does {
     Page(Tab),
     Preset(usize),
     Step(Param, i8),
+    /// What is heard: the same choice as M.
+    Hear(Choice),
     Reset,
 }
 /// The row of a setting, or a button of it: the hint is about the one under the mouse.
@@ -69,6 +72,9 @@ struct Value(Param);
 struct Dot(Param, usize);
 #[derive(Component)]
 struct Hint;
+/// What is heard at the moment, in words.
+#[derive(Component)]
+struct HeardSays;
 
 const REST: Color = ui::REST;
 const LIT: Color = ui::LIT;
@@ -93,6 +99,7 @@ fn click(
     pressed: Query<(&Interaction, &Does), Changed<Interaction>>,
     mut settings: ResMut<Settings>,
     mut graphics: ResMut<Graphics>,
+    mut heard: ResMut<Heard>,
 ) {
     for (interaction, does) in &pressed {
         if *interaction != Interaction::Pressed {
@@ -106,9 +113,26 @@ fn click(
                 let most = SPECS[param as usize].choices.len() as i32;
                 let next = (graphics.get(param) as i32 + i32::from(by)).rem_euclid(most);
                 graphics.set(param, next as usize);
+                // Who changes a volume wants to hear it.
+                if music_or_not(param).is_some_and(|music| heard.off(music)) {
+                    heard.choose(Choice::All);
+                }
             }
-            Does::Reset => *graphics = Graphics::default(),
+            Does::Hear(choice) => heard.choose(choice),
+            Does::Reset => {
+                *graphics = Graphics::default();
+                heard.choose(Choice::All);
+            }
         }
+    }
+}
+
+/// For a volume, whether it is the music's.
+fn music_or_not(param: Param) -> Option<bool> {
+    match param {
+        Param::MusicVolume => Some(true),
+        Param::SoundVolume => Some(false),
+        _ => None,
     }
 }
 
@@ -283,10 +307,44 @@ fn fill(
                     }
                 });
             }
-            for spec in SPECS
+            // Whether anything is heard comes first, with the volumes under it.
+            if settings.tab == Tab::Play {
+                list.spawn(Node {
+                    min_height: Val::Px(40.0),
+                    flex_shrink: 0.0,
+                    flex_wrap: FlexWrap::Wrap,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(6.0),
+                    row_gap: Val::Px(4.0),
+                    padding: UiRect::horizontal(Val::Px(10.0)),
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn(ui::label(t("Sound", "Son"), 15.0, 600, BRIGHT));
+                    row.spawn(ui::key("M"));
+                    row.spawn((
+                        HeardSays,
+                        ui::label("", 14.0, 600, ACCENT),
+                        Node {
+                            flex_grow: 1.0,
+                            ..default()
+                        },
+                    ));
+                    for (choice, en, fr) in [
+                        (Choice::All, "All on", "Tout"),
+                        (Choice::NoMusic, "No music", "Sans musique"),
+                        (Choice::Nothing, "All off", "Tout couper"),
+                    ] {
+                        row.spawn(small_button(Does::Hear(choice), t(en, fr), Val::Auto));
+                    }
+                });
+            }
+            let mut specs: Vec<_> = SPECS
                 .iter()
                 .filter(|s| s.tab == settings.tab && s.offered())
-            {
+                .collect();
+            specs.sort_by_key(|s| music_or_not(s.param).is_none());
+            for spec in specs {
                 list.spawn((
                     About(spec.param),
                     Interaction::default(),
@@ -353,11 +411,13 @@ fn fill(
         });
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn show(
     settings: Res<Settings>,
     graphics: Res<Graphics>,
-    mut values: Query<(&Value, &mut Text), Without<Hint>>,
+    heard: Res<Heard>,
+    mut values: Query<(&Value, &mut Text, &mut TextColor), (Without<Hint>, Without<HeardSays>)>,
+    mut says: Query<(&mut Text, &mut TextColor), (With<HeardSays>, Without<Hint>)>,
     mut dots: Query<(&Dot, &mut BackgroundColor)>,
     mut buttons: Query<(&Does, &mut Lights)>,
     about: Query<(&Interaction, &About)>,
@@ -366,9 +426,28 @@ fn show(
     if !settings.open {
         return;
     }
-    for (value, mut text) in &mut values {
-        let (en, fr) = SPECS[value.0 as usize].choices[graphics.get(value.0)];
+    for (value, mut text, mut color) in &mut values {
+        // A volume turned off says so, not how loud it would be.
+        let off = music_or_not(value.0).is_some_and(|music| heard.off(music));
+        let (en, fr) = if off {
+            ("Off", "Coupé")
+        } else {
+            SPECS[value.0 as usize].choices[graphics.get(value.0)]
+        };
         ui::set_text(&mut text, t(en, fr));
+        color.set_if_neq(TextColor(if off { WARM } else { ACCENT }));
+    }
+    for (mut text, mut color) in &mut says {
+        let (words, light) = match heard.choice() {
+            Choice::All => (
+                t("Sound and music are on", "Son et musique activés"),
+                ACCENT,
+            ),
+            Choice::NoMusic => (t("The music is off", "La musique est coupée"), WARM),
+            Choice::Nothing => (t("All sound is off", "Tout le son est coupé"), WARM),
+        };
+        ui::set_text(&mut text, words);
+        color.set_if_neq(TextColor(light));
     }
     for (dot, mut color) in &mut dots {
         let here = graphics.get(dot.0) == dot.1;
@@ -383,6 +462,7 @@ fn show(
         let on = match does {
             Does::Page(tab) => *tab == settings.tab,
             Does::Preset(k) => preset == Some(*k),
+            Does::Hear(choice) => *choice == heard.choice(),
             _ => continue,
         };
         lights.set_if_neq(if on {
@@ -422,5 +502,50 @@ fn scroll(
         };
         let most = (node.content_size().y - node.size().y).max(0.0) * node.inverse_scale_factor();
         at.y = (at.y - lines).clamp(0.0, most);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_show_and_change_what_is_heard() {
+        crate::memory::turn_off();
+        let mut heard = Heard::default();
+        heard.choose(Choice::Nothing);
+        let mut app = App::new();
+        app.insert_resource(Settings {
+            open: true,
+            tab: Tab::Play,
+        })
+        .init_resource::<Graphics>()
+        .insert_resource(heard)
+        .add_systems(Update, (click, show).chain());
+        let world = app.world_mut();
+        let value = world
+            .spawn((Value(Param::SoundVolume), Text::default(), TextColor::WHITE))
+            .id();
+        let says = world
+            .spawn((HeardSays, Text::default(), TextColor::WHITE))
+            .id();
+        world.spawn((Hint, Text::default()));
+        let press = |app: &mut App, does| {
+            app.world_mut().spawn((Interaction::Pressed, does));
+            app.update();
+        };
+        app.update();
+        let color = |app: &App, e| app.world().get::<TextColor>(e).unwrap().0;
+        // Turned off, a volume at 100 % does not claim to be heard.
+        assert_eq!(color(&app, value), WARM);
+        assert_eq!(color(&app, says), WARM);
+        press(&mut app, Does::Hear(Choice::NoMusic));
+        assert_eq!(color(&app, value), ACCENT);
+        assert!(app.world().resource::<Heard>().off(true));
+        press(&mut app, Does::Hear(Choice::Nothing));
+        assert_eq!(color(&app, value), WARM);
+        press(&mut app, Does::Step(Param::SoundVolume, 1));
+        assert!(app.world().resource::<Heard>().choice() == Choice::All);
+        assert_eq!(color(&app, says), ACCENT);
     }
 }

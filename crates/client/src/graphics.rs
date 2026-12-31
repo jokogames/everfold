@@ -123,7 +123,7 @@ settings! {
         ("Mouse forward: look down.", "Souris vers l'avant : regarder en bas."),
         [("No", "Non"), ("Yes", "Oui")];
     MusicVolume Play true 4 None, ("Music", "Musique"),
-        ("M turns it off and on too.", "M la coupe et la remet aussi."), LOUDNESS;
+        ("M turns the music off, then all sound, then all back on.", "M coupe la musique, puis tout le son, puis remet tout."), LOUDNESS;
     SoundVolume Play true 4 None, ("Sounds", "Sons"),
         ("Engines, steps, the station, the interface.", "Moteurs, pas, station, interface."), LOUDNESS;
     Ui Play true 4 None, ("Interface size", "Taille de l'interface"),
