@@ -14,8 +14,10 @@ const OLD_COLOR: [f64; 3] = [0.55, 0.8, 1.0];
 /// Magnitudes in a depth of one.
 const MAGNITUDES: f64 = 1.085_7;
 
-/// How far from its middle a galaxy is seen from afar, light years.
-const SEEN: f64 = 62_000.0;
+/// Galaxies that look smaller than this are not drawn (half their square, against the distance): a
+/// few points of a screen. Nor more of them than this, the widest first.
+const SMALLEST: f64 = 0.0015;
+const MOST: usize = 16;
 
 fn emission(galaxy: Galaxy, shape: &Shape, p: [f64; 3]) -> [f64; 3] {
     if galaxy == Galaxy::MilkyWay {
@@ -170,15 +172,29 @@ pub struct Portrait {
     from: [f64; 3],
 }
 
-/// The galaxies one sees whole from `viewer`: those it is not in.
+/// The galaxies one sees whole from `viewer`: those it is not in, the widest last.
 pub fn portraits(viewer: [f64; 3]) -> Vec<Portrait> {
-    [Galaxy::MilkyWay, Galaxy::Andromeda]
+    // (Only what may be wide enough is looked at more closely: there are tens of thousands.)
+    let wide = |e: &&crate::galaxies::Entry| {
+        let to = [0, 1, 2].map(|k| e.centre[k] - viewer[k]);
+        e.seen() >= SMALLEST * length(to)
+    };
+    let listed = crate::galaxies::all().iter().filter(wide);
+    let made = crate::beyond::around(viewer, crate::beyond::SEEN)
+        .filter(|s| {
+            let to = [0, 1, 2].map(|k| s.at[k] - viewer[k]);
+            s.radius * 1.35 >= SMALLEST * length(to)
+        })
+        .map(|s| s.galaxy);
+    let mut seen: Vec<Portrait> = [Galaxy::MilkyWay, Galaxy::Andromeda]
         .into_iter()
+        .chain(listed.map(|e| Galaxy::Listed(e.id)))
+        .chain(made)
         .filter_map(|galaxy| {
             let shape = galaxy.shape()?;
             let to = [0, 1, 2].map(|k| shape.centre[k] - viewer[k]);
             let distance = length(to);
-            if distance < shape.reach {
+            if distance < shape.reach || shape.seen / distance < SMALLEST {
                 return None;
             }
             let way = to.map(|c| c / distance);
@@ -195,11 +211,37 @@ pub fn portraits(viewer: [f64; 3]) -> Vec<Portrait> {
                 way,
                 right,
                 up: cross(right, way),
-                half: SEEN / distance,
+                half: shape.seen / distance,
                 from: shape.within(viewer),
             })
         })
-        .collect()
+        .collect();
+    seen.sort_by(|a, b| a.half.total_cmp(&b.half));
+    seen.split_off(seen.len().saturating_sub(MOST))
+}
+
+/// The galaxies too small on the sky for a portrait, but bright enough to be a point of it: the way to
+/// each (a unit vector of the game's frame), its apparent magnitude and its colour (B−V).
+pub fn specks(viewer: [f64; 3], faintest: f64) -> Vec<([f64; 3], f64, f64)> {
+    let drawn: Vec<Galaxy> = portraits(viewer).iter().map(|p| p.galaxy).collect();
+    let point = |galaxy: Galaxy, at: [f64; 3], absolute: f64, stage: f64, reach: f64| {
+        let to = [0, 1, 2].map(|k| at[k] - viewer[k]);
+        let distance = length(to);
+        let magnitude = crate::stars::apparent_magnitude(absolute, distance);
+        if distance < reach || magnitude > faintest || drawn.contains(&galaxy) {
+            return None;
+        }
+        // The old ones are yellow, those that make stars are blue.
+        let color = 0.9 - 0.05 * (stage + 1.0).clamp(0.0, 10.0);
+        Some((to.map(|c| c / distance), magnitude, color))
+    };
+    let listed = (crate::galaxies::all().iter()).filter_map(|e| {
+        let galaxy = Galaxy::Listed(e.id);
+        point(galaxy, e.centre, e.absolute(), e.stage, e.reach())
+    });
+    let made = crate::beyond::around(viewer, crate::beyond::SEEN)
+        .filter_map(|s| point(s.galaxy, s.at, s.absolute, s.stage, s.radius * 2.2));
+    listed.chain(made).collect()
 }
 
 impl Portrait {
@@ -219,7 +261,7 @@ impl Portrait {
             map.push(shown(self.through(
                 shape,
                 way.map(|c| c / long),
-                2.0 * SEEN / size as f64,
+                2.0 * shape.seen / size as f64,
             )));
         }
     }
@@ -228,12 +270,14 @@ impl Portrait {
     fn through(&self, shape: &Shape, way: [f64; 3], finest: f64) -> [f64; 3] {
         let nearest = -dot(self.from, way);
         let aside = [0, 1, 2].map(|k| self.from[k] + way[k] * nearest);
-        let half = SEEN * SEEN - dot(aside, aside);
+        let half = shape.seen * shape.seen - dot(aside, aside);
         let mut light = [0.0; 3];
         if half <= 0.0 {
             return light;
         }
         let half = half.sqrt();
+        // (Finer steps in a smaller one.)
+        let scale = (shape.seen / 62_000.0).min(1.0);
         let mut depth: f64 = 0.0;
         let mut s = -half;
         while s < half && depth < 14.0 {
@@ -241,7 +285,9 @@ impl Portrait {
             let at = |s: f64| [0, 1, 2].map(|k| aside[k] + way[k] * s);
             let p = at(s);
             let to_plane = (p[2] / way[2].abs().max(1e-3)).abs();
-            let step = (to_plane * 0.3).min(length(p) * 0.15).clamp(60.0, 1_500.0);
+            let step = (to_plane * 0.3)
+                .min(length(p) * 0.15)
+                .clamp(60.0 * scale, 1_500.0 * scale);
             let p = at(s + step * 0.5);
             let opaque = opacity(shape, p, finest);
             let e = emission(self.galaxy, shape, p);
@@ -288,9 +334,7 @@ mod tests {
     #[test]
     fn andromeda_looks_as_we_see_it() {
         let seen = portraits([0.0; 3]);
-        assert_eq!(seen.len(), 1);
-        let p = &seen[0];
-        assert_eq!(p.galaxy, Galaxy::Andromeda);
+        let p = (seen.iter().find(|p| p.galaxy == Galaxy::Andromeda)).unwrap();
         assert!((2.5..3.5).contains(&(2.0 * p.half).to_degrees()));
         let size = 33;
         let map = picture(p, size);
@@ -340,8 +384,9 @@ mod tests {
             .unwrap()
             .out([-14_000.0, 9_000.0, 17_000.0]);
         let seen = portraits(there);
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].galaxy, Galaxy::MilkyWay);
+        // (Only what turns round Andromeda looks wider.)
+        let milky_way = seen.iter().find(|p| p.galaxy == Galaxy::MilkyWay);
+        assert!(milky_way.is_some_and(|p| p.half > 0.02), "{milky_way:?}");
         // Its own glow is all on one side from over the disc.
         let (w, h) = (16, 8);
         let map = sky_map(there, w, h);
@@ -359,6 +404,9 @@ mod tests {
         // Between the two, night.
         let between = there.map(|c| c * 0.5);
         assert!(sky_map(between, 4, 2).iter().all(|c| *c == [0.0; 3]));
-        assert_eq!(portraits(between).len(), 2);
+        let whole = portraits(between);
+        for galaxy in [Galaxy::MilkyWay, Galaxy::Andromeda] {
+            assert!(whole.iter().any(|p| p.galaxy == galaxy));
+        }
     }
 }

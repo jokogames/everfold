@@ -649,6 +649,16 @@ Then (2026-12-31, the user's choice): on foot one stays in one's own eyes; the w
 Compas). Only the settings ("View") put the view behind the player: a key for it may come later. At a ship's controls
 the wheel still draws the view nearer and farther. This replaces what is said above of the wheel on foot and of V.
 
+Then (protocol 41, 2026-12-30): every other galaxy, to the edge of what can be observed. `galaxies.rs`: those of the
+catalogues (`stars/galaxies.tsv` by hand, `near.tsv`, `far.tsv`, both written by `mmo-starmap near` then
+`far`; `stars/README.md` has the sources): `Galaxy::Listed(id)`, whose shape is worked out only when asked
+for. `beyond.rs`: those nobody has listed, `Galaxy::Made { cell, index }`, by Schechter's law and gathered in
+threads and voids, never one where a survey would have seen it. Once released, a line of these files and the
+draws of `beyond.rs` NEVER change: players' addresses hang on them. `Galaxy::at` gives a place to the galaxy
+most crowded there, so what moves within another (GARLAND in NGC 3077) is no galaxy of its own. Captures
+`trip:galaxy<id>`, `trip:horizon0` to `2` (1, 23 and 46 billion light years). `known.rs` (`stars/known.tsv`, by `mmo-starmap known`): the
+stars and clusters of Andromeda and the Triangle seen one by one (`Address::known`); of a cluster, the stars are made.
+
 The user's decisions of 2026-12-30: the drawn style (pastel, ink) is given up and gone; and voxels stay
 possible, but cubes are no longer the look nor the way of the game: new things are made of free shapes. What is
 there stays until it is made again.

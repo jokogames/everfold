@@ -28,7 +28,8 @@
 //!   once the autopilot is off.
 //!   `trip:<beacon>` goes to another place (`trip:0` home, from a world's ground), by its number
 //!   or a part of its English name.
-//!   `trip:andromeda0` and on: the places of Andromeda the navigation proposes.
+//!   `trip:andromeda0` and on: the places of Andromeda the navigation proposes;
+//!   `trip:galaxy5818`, the one of a near galaxy, by its number.
 //! - `platform` (`--name Special`): Special's platform: a picture (`<file>-<step>.png`) from where
 //!   one arrives, from over it, and at each experiment, its activators turned.
 //! - `views:<file>`: one picture (`<file>-<name>.png`) from each view a file lists (see `views`).
@@ -1141,8 +1142,18 @@ fn spacewalk(
     }
 }
 
-/// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons.
+/// `andromeda0` and on: the places of Andromeda the navigation proposes, as beacons; `galaxy5818`:
+/// the one of a near galaxy, by its number; `horizon0` to 2: those beyond all catalogues.
 fn landfall(cosmos: &crate::space::Cosmos, name: &str) -> Option<u32> {
+    if let Some(id) = name.strip_prefix("galaxy") {
+        let galaxy = mmo_protocol::universe::Galaxy::Listed(id.parse().ok()?);
+        let system = mmo_protocol::universe::landfall(galaxy)?;
+        return cosmos.nav.star_beacon(system);
+    }
+    if let Some(k) = name.strip_prefix("horizon") {
+        let place = mmo_protocol::universe::horizons().get(k.parse::<usize>().ok()?)?;
+        return cosmos.nav.star_beacon(place.system);
+    }
     let k: usize = name.strip_prefix("andromeda")?.parse().ok()?;
     let landfall = mmo_protocol::universe::landfalls().get(k)?;
     cosmos.nav.star_beacon(landfall.system)
@@ -1689,7 +1700,7 @@ pub fn views(
         let hangs = camera.rotation() * look.inverse();
         let way = hangs.inverse() * Vec3::new(*x, *y, *z).normalize_or(Vec3::X);
         rig.tilt = Quat::IDENTITY;
-        (rig.yaw, rig.pitch) = ((-way.x).atan2(-way.z), way.y.asin());
+        (rig.yaw, rig.pitch) = ((-way.x).atan2(-way.z), way.y.clamp(-1.0, 1.0).asin());
     }
     // Another way of playing asked for, and nothing else.
     if let Some(mode) = how.strip_prefix("mode:")

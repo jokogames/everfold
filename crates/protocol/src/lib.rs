@@ -8,6 +8,7 @@ pub mod afar;
 pub mod andromeda;
 pub mod arms;
 pub mod balance;
+pub mod beyond;
 pub mod caves;
 pub mod city;
 pub mod computer;
@@ -18,9 +19,11 @@ pub mod drone;
 pub mod exotic;
 pub mod flora;
 pub mod fronts;
+pub mod galaxies;
 pub mod gas;
 pub mod gear;
 pub mod givers;
+pub mod known;
 pub mod laser;
 pub mod logic;
 pub mod market;
@@ -56,7 +59,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 40;
+pub const PROTOCOL_VERSION: u32 = 41;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;

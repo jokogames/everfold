@@ -580,6 +580,13 @@ const PORTRAIT: usize = if cfg!(target_arch = "wasm32") {
 } else {
     256
 };
+/// The points across the picture of one that looks so wide (half its square, against its distance):
+/// about two for a point of the screen, none wasted on the small ones.
+fn points(half: f64) -> usize {
+    ((half / 0.000_3) as usize)
+        .next_power_of_two()
+        .clamp(32, PORTRAIT)
+}
 /// Farther than this from where they were drawn, light years, galaxies are drawn anew.
 const ANOTHER_VIEW: f64 = 2_000.0;
 
@@ -622,7 +629,8 @@ fn draw_galaxies(
         far.making = afar::portraits(viewer)
             .into_iter()
             .map(|portrait| {
-                let task = in_rows(PORTRAIT, move |j, light| portrait.row(PORTRAIT, j, light));
+                let size = points(portrait.half);
+                let task = in_rows(size, move |j, light| portrait.row(size, j, light));
                 (portrait, Vec::new(), task)
             })
             .collect();
@@ -630,17 +638,18 @@ fn draw_galaxies(
     let Some((portrait, light, task)) = far.making.last_mut() else {
         return;
     };
+    let size = points(portrait.half);
     match task {
         Some(task) => match block_on(future::poll_once(task)) {
             Some(done) => *light = done,
             None => return,
         },
-        None => portrait.row(PORTRAIT, light.len() / PORTRAIT, light),
+        None => portrait.row(size, light.len() / size, light),
     }
-    if light.len() < PORTRAIT * PORTRAIT {
+    if light.len() < size * size {
         return;
     }
-    let picture = GlowMap::from_light(light, PORTRAIT).image();
+    let picture = GlowMap::from_light(light, size).image();
     let [way, right, up] = [portrait.way, portrait.right, portrait.up].map(DVec3::from_array);
     let half = portrait.half;
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
@@ -808,12 +817,13 @@ fn draw_stars(
     let catalog = stars::Catalog::parse(stars::BRIGHT).expect("the shipped catalogue is sound");
     let left_out = &nav::drawn_stars(cosmos.shown);
     pickable.viewer = viewer;
-    let mesh = if let Some(made) = made {
+    let mut squares = if let Some(made) = made {
         // Another galaxy: its stars are worked out from its shape, each at its address.
         let mut squares = Squares::default();
+        let used = eye_used_to(made.iter().map(|s| s.magnitude));
         for star in made {
             let way = DVec3::from_array(star.way).normalize();
-            squares.add(way, star.color, star.magnitude as f32);
+            squares.add(way, star.color, (star.magnitude + used) as f32);
             if star.magnitude <= PICKED
                 && let Some(system) = universe::number(star.address)
             {
@@ -823,7 +833,7 @@ fn draw_stars(
                     .push((way.as_vec3(), star.magnitude as f32, id));
             }
         }
-        squares.mesh()
+        squares
     } else {
         pickable.stars = catalog
             .stars()
@@ -836,8 +846,13 @@ fn draw_stars(
                     .then(|| (way.normalize().as_vec3(), magnitude as f32, s.id))
             })
             .collect();
-        star_mesh(&catalog, viewer, left_out)
+        star_squares(&catalog, viewer, left_out)
     };
+    for (way, magnitude, color) in afar::specks(viewer, FAINTEST) {
+        let way = DVec3::from_array(way);
+        squares.add(way, stars::bv_color(color), magnitude as f32);
+    }
+    let mesh = squares.mesh();
     commands.spawn((
         Sky,
         CataloguedStars,
@@ -861,10 +876,20 @@ fn made_sky(viewer: [f64; 3]) -> bool {
 #[derive(Component)]
 struct CataloguedStars;
 
+/// How many magnitudes fainter the stars look to an eye used to so bright a sky: none but within a
+/// great cluster, where thousands of them shine more than Venus and would all look alike.
+fn eye_used_to(magnitudes: impl Iterator<Item = f64>) -> f64 {
+    /// As bright as all the stars of a sky may be before the eye minds.
+    const EASE: f64 = -7.5;
+    let light: f64 = magnitudes.map(|m| 10f64.powf(-0.4 * m)).sum();
+    let whole = -2.5 * light.max(1e-9).log10();
+    0.75 * (EASE - whole).max(0.0)
+}
+
 /// The squares of the stars seen from `viewer` (light years from the Sun), but those `left_out`:
 /// four corners each, all at the star's place on the sky, its colour and apparent magnitude in
 /// their colour.
-fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Mesh {
+fn star_squares(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Squares {
     let mut squares = Squares::default();
     for star in catalog.stars() {
         if left_out.contains(&star.id) {
@@ -881,7 +906,7 @@ fn star_mesh(catalog: &stars::Catalog, viewer: [f64; 3], left_out: &[u32]) -> Me
         }
         squares.add(way.normalize(), star.color(), magnitude as f32);
     }
-    squares.mesh()
+    squares
 }
 
 /// As bright as the player wants the sky, and as a ship near the speed of light sees it.
@@ -948,14 +973,24 @@ mod tests {
     #[test]
     fn the_sky_leaves_out_the_stars_the_system_draws() {
         let catalog = stars::Catalog::parse(stars::BRIGHT).unwrap();
-        let count = |mesh: &Mesh| mesh.count_vertices() / 4;
-        let all = star_mesh(&catalog, [0.0; 3], &[]);
-        let without_sun = star_mesh(&catalog, [0.0; 3], &nav::drawn_stars(nav::SOL));
+        let count = |squares: &Squares| squares.positions.len() / 4;
+        let all = star_squares(&catalog, [0.0; 3], &[]);
+        assert_eq!(
+            eye_used_to(
+                catalog
+                    .stars()
+                    .map(|s| s.magnitude_from([0.0; 3]))
+                    .filter(|m| *m > -5.0)
+            ),
+            0.0
+        );
+        assert!((1.0..5.0).contains(&eye_used_to([-2.0; 5_000].into_iter())));
+        let without_sun = star_squares(&catalog, [0.0; 3], &nav::drawn_stars(nav::SOL));
         // The Sun is in the catalogue, at the viewer: never on the sky's sphere.
         assert_eq!(count(&all), count(&without_sun));
         let proxima = nav::catalog_position(nav::PROXIMA);
-        let there = star_mesh(&catalog, proxima, &nav::drawn_stars(nav::PROXIMA));
-        let everything = star_mesh(&catalog, proxima, &[stars::PROXIMA_CENTAURI]);
+        let there = star_squares(&catalog, proxima, &nav::drawn_stars(nav::PROXIMA));
+        let everything = star_squares(&catalog, proxima, &[stars::PROXIMA_CENTAURI]);
         assert_eq!(count(&there) + 3, count(&everything));
         // Thousands of stars, as on a dark night and a little more.
         assert!(count(&all) > 20_000, "{}", count(&all));

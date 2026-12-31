@@ -16,7 +16,7 @@ use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use mmo_protocol::nav::{self, Anchor, Frame, LIGHT_YEAR, Leg, PORTALS, SOL};
-use mmo_protocol::{ClientMessage, andromeda, universe};
+use mmo_protocol::{ClientMessage, andromeda, galaxies, known, universe};
 
 use crate::join::Join;
 use crate::lang::{french, t};
@@ -460,6 +460,23 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
     if system == SOL {
         return t("Solar system", "Système solaire").to_string();
     }
+    let named = |l: &&universe::Landfall| l.system == system;
+    if universe::address(system).is_some()
+        && let Some(place) = (universe::landfalls().iter().find(named))
+            .or_else(|| universe::horizons().iter().find(named))
+    {
+        return t(place.en, place.fr).to_string();
+    }
+    // (The place to start from in a galaxy goes by the name of the galaxy.)
+    if let Some(universe::Address { galaxy, .. }) = universe::address(system)
+        && !matches!(
+            galaxy,
+            universe::Galaxy::MilkyWay | universe::Galaxy::Andromeda
+        )
+        && universe::landfall(galaxy) == Some(system)
+    {
+        return galaxy.name(french()).to_string();
+    }
     star_of(nav, system)
         .and_then(|id| nav.beacon(id))
         .map_or_else(
@@ -467,6 +484,11 @@ fn system_name(nav: &nav::Nav, system: usize) -> String {
             |b| b.name(french()).to_string(),
         )
 }
+
+/// So many galaxies are listed, the nearest to where one is of those that shine as much as so many
+/// Suns; the others are found by their names.
+const GALAXIES: usize = 24;
+const GREAT: f64 = 1e9;
 
 /// Whether a search finds a system, by its name in either language.
 fn system_found(nav: &nav::Nav, system: usize, searched: &str) -> bool {
@@ -916,15 +938,31 @@ fn fill(
             let galaxy = ["Andromeda galaxy", "Galaxie d'Andromède", "M31"];
             let whole = galaxy.iter().any(|name| matches(name, &searched));
             if whole
-                || andromeda::LANDFALLS
-                    .iter()
-                    .any(|(en, fr, _)| found([en, fr], &searched))
+                || (andromeda::LANDFALLS.iter().map(|l| [l.0, l.1]))
+                    .chain(andromeda::SEEN.iter().map(|l| [l.0, l.1]))
+                    .any(|names| found(names, &searched))
             {
                 systems.extend(
                     universe::landfalls()
                         .iter()
                         .filter(|l| whole || found([l.en, l.fr], &searched))
                         .map(|l| l.system),
+                );
+            }
+            // Its stars and clusters seen one by one, and those of the Triangle.
+            if searched.chars().count() > 2 {
+                systems.extend(
+                    known::named(GALAXIES, |name| matches(name, &searched))
+                        .filter_map(|k| universe::number(universe::Address::known(k, 0))),
+                );
+            }
+            // (Tens of thousands of galaxies: a letter or two would find too many to be of use.)
+            if searched.chars().count() > 2 {
+                systems.extend(
+                    (galaxies::all().iter())
+                        .filter(|g| [g.en, g.fr, g.sign].iter().any(|n| matches(n, &searched)))
+                        .take(GALAXIES)
+                        .filter_map(|g| universe::landfall(universe::Galaxy::Listed(g.id))),
                 );
             }
             systems
@@ -1031,6 +1069,25 @@ fn fill(
                 )));
                 for landfall in universe::landfalls() {
                     rows.spawn(system_row(nav, landfall.system, here));
+                }
+                rows.spawn(heading(t("NEAR GALAXIES", "GALAXIES PROCHES")));
+                let from = nav::catalog_position(here);
+                for (galaxy, _) in universe::great_round(from, GALAXIES, GREAT) {
+                    // (Andromeda has its own places over these; the Milky Way is gone back to.)
+                    let system = match galaxy {
+                        universe::Galaxy::MilkyWay => Some(SOL),
+                        _ => universe::landfall(galaxy),
+                    };
+                    if let Some(system) = system {
+                        rows.spawn(system_row(nav, system, here));
+                    }
+                }
+                rows.spawn(heading(t(
+                    "BEYOND ALL CATALOGUES",
+                    "AU-DELÀ DE TOUS LES CATALOGUES",
+                )));
+                for place in universe::horizons() {
+                    rows.spawn(system_row(nav, place.system, here));
                 }
                 rows.spawn(heading(t(
                     "PULSARS, BLACK HOLES AND OTHER RARE THINGS",
