@@ -714,9 +714,10 @@ struct Now {
     /// The ground here may be dug; a tool is in hand.
     digs: bool,
     tool: bool,
-    /// The ship has weapons; they are out.
+    /// The ship has weapons; they are out; missiles are among them.
     arms: bool,
     armed: bool,
+    missiles: bool,
 }
 
 fn offered(does: Does, now: Now) -> bool {
@@ -757,7 +758,8 @@ fn offered(does: Does, now: Now) -> bool {
         Does::Up | Does::Down => free,
         Does::Laser => free && now.mines && !now.armed,
         Does::Weapons => free && (now.arms || now.armed),
-        Does::Shoot | Does::Missile => free && now.armed,
+        Does::Shoot => free && now.armed,
+        Does::Missile => free && now.armed && now.missiles,
         Does::Drift => free && !now.steered,
         Does::Stop => !now.building && (now.warping || now.steered),
         Does::Pilot => !now.building && !now.warping && !now.steered,
@@ -855,6 +857,9 @@ fn offer(
     let busy = !on() || mouse.open || contact.open();
     let ship = flown.single().ok();
     let asked = |key: KeyCode| asking.iter().any(|(a, seen)| a.0 == key && seen.get());
+    let fights = ship
+        .and_then(|(s, _)| war.known.get(&s.id))
+        .map(|known| &known.of);
     let now = Now {
         building: compas.active,
         flying: helm.ship.is_some(),
@@ -872,9 +877,9 @@ fn offer(
         afloat: suit.on && !compas.active,
         digs: kit.can,
         tool: kit.tool.is_some(),
-        arms: ship
-            .is_some_and(|(s, _)| (war.known.get(&s.id)).is_some_and(|known| known.of.is_armed())),
+        arms: fights.is_some_and(|of| of.is_armed()),
         armed: helm.armed,
+        missiles: fights.is_some_and(|of| of.has(mmo_protocol::arms::Arm::Missile) > 0),
     };
     for (pad, mut seen, mut color) in &mut pads {
         seen.set_if_neq(ui::shown(!busy && offered(pad.does, now)));
@@ -978,6 +983,7 @@ mod tests {
                 tool: bit(11),
                 arms: bit(13) && bit(1),
                 armed: bit(14) && bit(1),
+                missiles: true,
             };
             if now.building && now.flying {
                 continue;
