@@ -8,9 +8,10 @@ use anyhow::Result;
 use mmo_protocol::logic::Kind;
 use mmo_protocol::nav::Frame;
 use mmo_protocol::small::{Packed, SPLIT};
-use mmo_protocol::{ClientMessage, Mode, ServerMessage, Tester, VoxelEdit, modes, tester};
+use mmo_protocol::{ClientMessage, Mode, ServerMessage, Tester, VoxelEdit, balance, modes, tester};
 
 use super::carving::Was;
+use super::gear::spent;
 use super::platform::{is_toy, is_toys};
 use super::{Galaxy, Saved, ShipEdit};
 
@@ -129,6 +130,28 @@ impl Galaxy {
         }
     }
 
+    /// Whether a player has what a voxel costs: so much ore, and the minerals a good module asks
+    /// for ([`balance::goods`]). (What costs no ore costs nothing.)
+    pub(super) fn may_set(&self, name: &str, voxel: u8, ore: u64) -> bool {
+        self.may_pay(name, ore)
+            && (ore == 0
+                || Kind::of(voxel).and_then(balance::goods).is_none_or(|ask| {
+                    (self.players.get(name)).is_some_and(|r| spent(&r.goods, &[ask]).is_some())
+                }))
+    }
+
+    pub(super) fn pay_for(&mut self, name: &str, voxel: u8, ore: u64) {
+        self.pay(name, ore);
+        if ore > 0
+            && let Some(ask) = Kind::of(voxel).and_then(balance::goods)
+            && let Some(record) = self.players.get_mut(name)
+            && let Some(goods) = spent(&record.goods, &[ask])
+        {
+            record.goods = goods;
+            self.tell_purse(name);
+        }
+    }
+
     /// A player changes a voxel of the station, paying for it: `Err` with what is there still when
     /// they cannot, or it was refused.
     pub fn edit_as(&mut self, name: &str, edit: VoxelEdit) -> Result<(), Option<VoxelEdit>> {
@@ -143,7 +166,7 @@ impl Galaxy {
             let whole = before.is_some_and(|(there, _)| there == voxel);
             return Err(whole.then_some(VoxelEdit { voxel, ..edit }));
         }
-        if !self.may_pay(name, ore) {
+        if !self.may_set(name, edit.voxel, ore) {
             self.tell_purse(name);
             // (Of what was never changed, the server knows nothing; but one places in the air.)
             let voxel = before.map_or(0, |(voxel, _)| voxel);
@@ -154,7 +177,7 @@ impl Galaxy {
         if !self.edit(edit) {
             return Err(None);
         }
-        self.pay(name, ore);
+        self.pay_for(name, edit.voxel, ore);
         self.borrow(name, edit.at, before);
         Ok(())
     }
@@ -185,7 +208,7 @@ impl Galaxy {
         edit: VoxelEdit,
     ) -> Result<ShipEdit, Option<VoxelEdit>> {
         let ore = self.costs(name, edit.ship, edit.at, edit.voxel);
-        if !self.may_pay(name, ore) {
+        if !self.may_set(name, edit.voxel, ore) || !self.may_rebuild(name, edit.ship) {
             self.tell_purse(name);
             let voxel = self.voxel(edit.ship, edit.at);
             let voxel = if voxel == SPLIT { 0 } else { voxel };
@@ -193,7 +216,7 @@ impl Galaxy {
         }
         let outcome = self.edit_ship(edit);
         if outcome == ShipEdit::Taken {
-            self.pay(name, ore);
+            self.pay_for(name, edit.voxel, ore);
         }
         Ok(outcome)
     }
@@ -208,12 +231,12 @@ impl Galaxy {
         height: f32,
     ) -> Option<u64> {
         let ore = self.costs(name, None, [i32::MAX; 3], voxel);
-        if !self.may_pay(name, ore) {
+        if !self.may_set(name, voxel, ore) {
             self.tell_purse(name);
             return None;
         }
         let id = self.found(presence, name, frame, voxel, height)?;
-        self.pay(name, ore);
+        self.pay_for(name, voxel, ore);
         self.achieve(name, mmo_protocol::quests::FIRST_BASE);
         Some(id)
     }

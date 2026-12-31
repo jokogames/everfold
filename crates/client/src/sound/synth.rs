@@ -357,6 +357,95 @@ pub fn ping() -> Clip {
     tape.done(0.45)
 }
 
+/// A cannon: a dry thump with a bright edge that falls at once.
+pub fn gun() -> Clip {
+    let mut tape = Tape::new(0.32);
+    tape.add(0.0, 0.3, 0.0, |t| {
+        sine(150.0 - 260.0 * t.min(0.3), t) * struck(t, 0.002, 19.0)
+    });
+    tape.add(0.0, 0.2, 0.0, |t| {
+        sine(900.0 - 2_600.0 * t.min(0.2), t) * struck(t, 0.001, 34.0) * 0.45
+    });
+    tape.noise(120, 0.7, true, |t| (2_400.0, struck(t, 0.001, 38.0) * 0.6));
+    tape.done(0.5)
+}
+
+/// A lance: a hum that opens and shuts.
+pub fn beam() -> Clip {
+    let mut tape = Tape::new(0.34);
+    for (k, hertz) in [330.0, 497.0, 991.0].into_iter().enumerate() {
+        tape.add(0.0, 0.34, k as f32 * 0.4 - 0.4, |t| {
+            sine(hertz + 90.0 * t, t) * struck(t, 0.02, 9.0) / (1.0 + k as f32)
+        });
+    }
+    tape.noise(121, 0.4, true, |t| (3_100.0, struck(t, 0.01, 14.0) * 0.25));
+    tape.done(0.4)
+}
+
+/// A missile leaving: a knock, then its breath going away.
+pub fn missile() -> Clip {
+    let mut tape = Tape::new(1.5);
+    tape.add(0.0, 0.3, 0.0, |t| {
+        sine(95.0 - 90.0 * t, t) * struck(t, 0.003, 13.0)
+    });
+    tape.noise(122, 0.8, true, |t| {
+        (1_900.0 - 900.0 * t.min(1.5), struck(t, 0.06, 3.0) * 0.8)
+    });
+    tape.done(0.6)
+}
+
+/// A shield takes a blow: glass that bends and does not break.
+pub fn on_shield() -> Clip {
+    let mut tape = Tape::new(0.6);
+    for (k, hertz) in [523.0, 787.0, 1_310.0].into_iter().enumerate() {
+        tape.add(0.0, 0.6, k as f32 * 0.4 - 0.4, |t| {
+            sine(hertz * (1.0 + 0.012 * sine(17.0, t)), t) * struck(t, 0.004, 8.0 + 4.0 * k as f32)
+                / (1.0 + k as f32)
+        });
+    }
+    tape.done(0.45)
+}
+
+/// A hull does: metal struck, and bits of it falling.
+pub fn on_hull() -> Clip {
+    let mut tape = Tape::new(0.6);
+    tape.add(0.0, 0.4, 0.0, |t| {
+        sine(110.0 - 80.0 * t, t) * struck(t, 0.002, 14.0)
+    });
+    for (k, hertz) in [412.0, 683.0, 1_127.0].into_iter().enumerate() {
+        tape.add(0.0, 0.5, 0.5 - k as f32 * 0.5, |t| {
+            sine(hertz, t) * struck(t, 0.001, 16.0 + 6.0 * k as f32) * 0.3
+        });
+    }
+    tape.noise(123, 0.7, true, |t| {
+        let falls = struck((t - 0.09).max(0.0), 0.02, 13.0);
+        (1_600.0, struck(t, 0.001, 30.0) * 0.7 + falls * 0.25)
+    });
+    tape.done(0.6)
+}
+
+/// A ship's end: a blow in the chest, then a long roll.
+pub fn blast() -> Clip {
+    let mut tape = Tape::new(3.2);
+    tape.add(0.0, 1.4, 0.0, |t| {
+        sine(58.0 - 18.0 * t, t) * struck(t, 0.004, 3.4)
+    });
+    tape.noise(124, 0.9, false, |t| {
+        (900.0 / (1.0 + 2.4 * t), struck(t, 0.004, 1.7))
+    });
+    tape.noise(125, 0.7, true, |t| (2_700.0, struck(t, 0.002, 9.0) * 0.4));
+    tape.done(0.8)
+}
+
+/// A missile's eye has its target: two quick notes, going up.
+pub fn locked() -> Clip {
+    let mut tape = Tape::new(0.34);
+    for (at, hertz) in [(0.0, 880.0), (0.09, 1_174.0)] {
+        tape.add(at, 0.24, 0.0, |t| sine(hertz, t) * struck(t, 0.003, 17.0));
+    }
+    tape.done(0.4)
+}
+
 /// Feet back on the ground after a jump.
 pub fn landing() -> Clip {
     let mut tape = Tape::new(0.4);

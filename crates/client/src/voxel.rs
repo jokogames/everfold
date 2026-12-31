@@ -173,6 +173,13 @@ impl Grid {
         (self.palette.len() - 1) as Voxel
     }
 
+    /// Another look for one of its paints, everywhere it is.
+    pub fn repaint(&mut self, voxel: Voxel, color: [f32; 4], finish: Finish) {
+        if let Some(paint) = self.palette.get_mut(usize::from(voxel)) {
+            *paint = Paint { color, finish };
+        }
+    }
+
     /// One more paint, though the grid may have the same already: what tells them apart is not
     /// how they are painted.
     pub fn add_paint(&mut self, color: [f32; 3], finish: Finish) {

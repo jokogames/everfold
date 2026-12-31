@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
-use mmo_protocol::logic::{Kind, Spot, WAYS};
+use mmo_protocol::logic::{FIRST, Kind, LAST, Spot, WAYS};
 use mmo_protocol::small::{Divided, SPLIT};
 use mmo_protocol::world::{GalaxyIn, Id, World as Held, bare};
 use mmo_protocol::{ClientMessage, ServerMessage};
@@ -769,16 +769,20 @@ fn region_grid(world: &Held, like: &Grid, station: Option<&Grid>, placed: &Place
         .iter()
         .filter(|(_, v)| Kind::of(*v).is_some())
         .count();
-    let lights = (n > 1 || gates > MACHINES)
-        .then(|| COLORS.map(|[r, g, b]| grid.paint_rgba(bright([r, g, b]), Finish::Glow)));
-    let look = |voxel: Voxel| match (&lights, Kind::of(voxel)) {
-        (Some(lights), Some(kind)) => lights[kind.index()],
-        _ => voxel,
-    };
+    // Too many machines, or too small: what they are painted with only shines. (Their own paints
+    // are changed for it: a palette has no room for as many again.)
+    let lights = n > 1 || gates > MACHINES;
+    if lights {
+        for paint in FIRST..=LAST {
+            if let Some(kind) = Kind::of(paint) {
+                grid.repaint(paint, bright(COLORS[kind.index()]), Finish::Glow);
+            }
+        }
+    }
     let put = |grid: &mut Grid, at: IVec3, voxel: Voxel| {
         let at = at / n;
         if voxel != AIR && voxel != SPLIT && grid.get(at) == AIR {
-            grid.set(at, look(voxel));
+            grid.set(at, voxel);
         }
     };
     if let (Some(low), Some(station)) = (world.station, station) {
@@ -797,7 +801,7 @@ fn region_grid(world: &Held, like: &Grid, station: Option<&Grid>, placed: &Place
         let cell = IVec3::from_array(*at);
         let node = small.get(*at).filter(|_| *voxel == SPLIT);
         match node {
-            Some(node) if n == 1 && lights.is_none() => grid.divide(cell, bare(node)),
+            Some(node) if !lights => grid.divide(cell, bare(node)),
             Some(node) => {
                 let first = bare(node).leaves().into_iter().find(|(_, v)| *v != AIR);
                 put(&mut grid, cell, first.map_or(AIR, |(_, v)| v));

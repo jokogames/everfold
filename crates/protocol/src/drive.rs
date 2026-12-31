@@ -20,8 +20,8 @@ use crate::rules::{
 
 /// What a thruster pushes, in voxels moved at a metre a second squared, and the least a ship
 /// weighs, in voxels.
-pub const THRUST: f32 = 12_000.0;
-pub const LEAST_MASS: usize = 200;
+pub use crate::balance::THRUST;
+pub const LEAST_MASS: f32 = 200.0;
 /// How hard a ship brakes the ways nothing pushes it, metres a second squared.
 pub const BRAKE: f32 = 40.0;
 /// How fast gyroscopes turn a ship, and how quickly they get there, radians a second (squared).
@@ -33,10 +33,15 @@ pub const SIGHT: f32 = 30.0;
 pub const DRILL: f32 = 250.0;
 /// A ship going to a beacon stops this far from it, metres.
 pub const BESIDE: f32 = 10.0;
+/// How far a ship sees a foe to go to, and how far off it stands to shoot at it, metres.
+pub const FOE_SIGHT: f32 = 6_000.0;
+pub const FOE_STAND: f32 = 260.0;
 
-/// The acceleration `count` thrusters looking the same way give a ship of so many voxels.
-pub fn acceleration(count: usize, voxels: usize) -> f32 {
-    (count as f32 * THRUST / voxels.max(LEAST_MASS) as f32).min(CRUISE_ACCELERATION)
+/// The acceleration `count` thrusters looking the same way give a ship that weighs so much, helped by
+/// its core, which pushes so hard that way (as it does with a pilot: [`crate::balance`]).
+pub fn acceleration(count: usize, core: f32, mass: f32) -> f32 {
+    let push = if count == 0 { 0.0 } else { core };
+    ((count as f32 * THRUST + push) / mass.max(LEAST_MASS)).min(CRUISE_ACCELERATION)
 }
 
 /// How far a rangefinder sees on a ship going its way at `speed`: farther, for it to brake.

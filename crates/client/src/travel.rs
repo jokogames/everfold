@@ -199,6 +199,15 @@ pub struct Autopilot {
     stuck_since: f64,
     /// A line said for a moment (arrived, refused), and until when.
     pub notice: Option<(String, f64)>,
+    /// How the ship flown brakes and turns, told by who flies it (`ship::fly`).
+    pub handles: Option<Handles>,
+}
+
+/// How a ship brakes, metres a second squared, and turns, radians a second.
+#[derive(Clone, Copy, Debug)]
+pub struct Handles {
+    pub brakes: f32,
+    pub turns: f32,
 }
 
 /// A passage through a portal, as the pilot sees it: the view covered, the tunnel, the view
@@ -332,6 +341,16 @@ fn pursue(at: Vec3, waypoints: &[Vec3], end: Option<Vec3>) -> Option<Vec3> {
 }
 
 impl Autopilot {
+    /// How hard it counts on braking, as twice the metres a second squared: well under what the
+    /// ship can do, and never more than so much.
+    fn slows(&self, most: f32) -> f32 {
+        self.handles.map_or(most, |h| (h.brakes * 0.7).min(most))
+    }
+
+    fn nimble(&self) -> f32 {
+        self.handles.map_or(TURN, |h| h.turns.min(TURN))
+    }
+
     pub fn engaged(&self) -> bool {
         self.phase != Phase::Idle
     }
@@ -735,13 +754,14 @@ impl Autopilot {
         dodging: &Cell<Option<Vec3>>,
     ) -> Option<(Vec3, Quat, bool)> {
         let ahead = Vec3::NEG_Z;
+        let nimble = self.nimble();
         let face = |dir: Vec3| {
             let wanted = Transform::default()
                 .looking_to(round(dir.normalize_or(Vec3::NEG_Z)), Vec3::Y)
                 .rotation;
             let angle = at.rotation.angle_between(wanted);
             // Into the turn little by little, and out of it as the way comes ahead.
-            let rate = was + (TURN.min(angle * 2.0) - was) * (1.0 - (-3.5 * dt).exp());
+            let rate = was + (nimble.min(angle * 2.0) - was) * (1.0 - (-3.5 * dt).exp());
             turning.set(rate);
             let k = if angle > 1e-4 {
                 (rate * dt / angle).min(1.0)
@@ -882,7 +902,7 @@ impl Autopilot {
                     // Near what moves: with it, and closing in; followed, back when too near.
                     let pace = chase.pace;
                     let closing = if left > 0.0 {
-                        (left * 60.0).sqrt().min(left * 0.6)
+                        (left * self.slows(60.0)).sqrt().min(left * 0.6)
                     } else if chase.keep {
                         (left * 0.3).max(-30.0)
                     } else {
@@ -916,14 +936,17 @@ impl Autopilot {
                     return None;
                 }
                 // Fast from afar, and slower as it comes near: it stops there, not beyond.
-                let share = ((left * 90.0).sqrt() / rules::CRUISE_SPEED).clamp(0.04, 1.0);
+                let slows = self.slows(90.0);
+                let share = ((left * slows).sqrt() / rules::CRUISE_SPEED).clamp(0.04, 1.0);
                 let share = if last { share } else { share.min(0.3) };
                 // Gently round something.
                 let dodges = dodging.get().is_some();
                 let share = if dodges { share.min(0.5) } else { share };
                 // Thrust eases in as the nose comes round: it curves there, never stops to turn.
                 let thrust = ahead * share * angle.cos().max(0.0).powi(2);
-                let full = last && left > 3_000.0 && angle < 0.1 && !dodges;
+                // (A heavy ship lets go of its boost sooner.)
+                let far = left > (100_000.0 / slows).max(3_000.0);
+                let full = last && far && angle < 0.1 && !dodges;
                 Some((thrust, turned, full))
             }
             (Phase::Round, _) => {

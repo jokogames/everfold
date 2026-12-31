@@ -573,7 +573,7 @@ pub fn float(
                 tilt.normalize()
             };
         }
-        let busy = compas.is_some_and(|c| c.active)
+        let busy = compas.as_ref().is_some_and(|c| c.active)
             || activator.0
             || lift.near.is_some()
             || helm.asked.is_some()
@@ -597,6 +597,17 @@ pub fn float(
             suit.back = Some(Back::begun(now));
             player.grounded = false;
         }
+        return;
+    }
+
+    // (One builds: the suit comes to rest, and the view is the Compas's.)
+    if compas.is_some_and(|c| c.active) {
+        suit.velocity = Vec3::ZERO;
+        suit.push = Vec3::ZERO;
+        suit.thrust = 0.0;
+        suit.back = None;
+        suit.offer = Offer::Nothing;
+        player.velocity = Vec3::ZERO;
         return;
     }
 

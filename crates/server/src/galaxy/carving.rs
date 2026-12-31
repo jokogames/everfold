@@ -90,15 +90,15 @@ impl Galaxy {
         } else {
             0
         };
-        if !self.may_pay(name, ore) {
+        if !self.may_set(name, edit.voxel, ore) {
             self.tell_purse(name);
             return Carving::Refused(self.still(&edit));
         }
         let was = edit.ship.is_none().then(|| self.was(edit.at));
-        if !self.may_carve(&edit) {
+        if !self.may_carve(&edit) || !self.may_rebuild(name, edit.ship) {
             return Carving::Refused(self.still(&edit));
         }
-        self.pay(name, ore);
+        self.pay_for(name, edit.voxel, ore);
         if let Some(was) = was {
             self.borrow(name, edit.at, was);
         }
@@ -188,6 +188,7 @@ impl Galaxy {
             return Carving::Refused(Vec::new());
         };
         self.hulls.remove(&id);
+        self.war.rebuilt(id, at);
         let was = record.voxels.get(&at).copied().unwrap_or(0);
         match record.small.set(at, small, voxel, was) {
             0 => record.voxels.remove(&at),

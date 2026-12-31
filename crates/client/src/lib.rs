@@ -72,12 +72,14 @@ mod ui;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod update;
 mod voxel;
+mod war;
 mod way;
 #[cfg(any(target_arch = "wasm32", test))]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod web;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod window_icon;
+mod workshop;
 mod worlds;
 mod yard;
 
@@ -337,6 +339,7 @@ pub fn main() {
             (logic::LogicPlugin, laser::LaserPlugin, worlds::WorldsPlugin),
         ))
         .add_plugins((travel::TravelPlugin, pilot::PilotPlugin))
+        .add_plugins((war::WarPlugin, workshop::WorkshopPlugin))
         .add_plugins(sound::SoundPlugin { silent })
         .add_plugins((
             ui::UiPlugin,

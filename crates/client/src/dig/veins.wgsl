@@ -13,6 +13,12 @@ struct Seen {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    // The veil before the eye: all the rest goes dark, so that what is lit stands out on any ground, in
+    // full sun too.
+    if (in.color.a < 0.0) {
+        let dark = 0.62 * seen.how.z * smoothstep(0.0, 0.7, seen.how.w);
+        return vec4(vec3(0.012, 0.010, 0.030) * dark, dark);
+    }
     // (How far from where the pulse left, in the alpha of the colour.)
     let far = in.color.a * 100.0;
     let past = seen.how.x - far;
