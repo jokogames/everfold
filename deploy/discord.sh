@@ -43,6 +43,15 @@ message=$(jq -n --arg title "Everfold $version is out" --arg url "$site" --arg t
     '{embeds: [{title: $title, url: $url, description: $text, color: 5793266}], allowed_mentions: {parse: []}}')
 jq . <<< "$message"
 
+# Typed or pasted by hand: spaces, line ends and quotes around it are dropped. What is left must look
+# like a webhook; if not, only what is wrong with it is said.
+webhook=$(printf '%s' "$webhook" | tr -d '[:space:][:cntrl:]"'"'"'')
+if [[ -n "$webhook" && ! "$webhook" =~ ^https://(canary\.|ptb\.)?discord(app)?\.com/api/(v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]]; then
+    starts=no; [[ "$webhook" == https://* ]] && starts=yes
+    hooks=no; [[ "$webhook" == */api/webhooks/* ]] && hooks=yes
+    echo "::error::DISCORD_WEBHOOK_URL is not a webhook address (${#webhook} characters, https at the start: $starts, /api/webhooks/ inside: $hooks)"
+    exit 1
+fi
 if [[ -z "$webhook" ]]; then
     echo "::warning::no DISCORD_WEBHOOK_URL secret: nothing is announced"
     exit 0
