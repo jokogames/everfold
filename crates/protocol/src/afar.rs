@@ -72,9 +72,10 @@ pub fn latitude_row(latitude: f64) -> f64 {
 /// How bright a sky is on the whole: the mean over the sphere of a map seen from `viewer`.
 pub fn mean(viewer: [f64; 3], light: &[[f32; 3]], width: usize) -> f32 {
     let height = light.len() / width;
+    let by_latitude = by_latitude(viewer);
     let up = |j: usize| {
         let v = j as f64 / height as f64;
-        if by_latitude(viewer) {
+        if by_latitude {
             (latitude(v) * std::f64::consts::FRAC_PI_2).sin()
         } else {
             milkyway::map_direction(0.5, v)[2]

@@ -448,9 +448,11 @@ fn look_around(
             return;
         }
         eye = afar::eye(afar::mean(viewer, &making.light, width));
+        // (Asked once: which galaxy a place is in takes a while to find, and there are 262,144 points.)
+        let by_latitude = afar::by_latitude(viewer);
         for c in &mut making.light {
             *c = c.map(|c| c * eye);
-            if afar::by_latitude(viewer) {
+            if by_latitude {
                 afar::soften(c);
             }
         }
