@@ -1,0 +1,41 @@
+name: Discord
+
+# A short message on the Discord server for each version, once it is online (deploy/discord.sh).
+#
+# CI calls it last, when the release and the deployment went well. "Run workflow" is for the latest
+# release: by default it only looks (is the version online, does the webhook answer) and sends
+# nothing. Without the DISCORD_WEBHOOK_URL secret it warns and does nothing. Nothing waits for it.
+# "Re-run all jobs" on a version already announced announces it again.
+#
+# Secrets: DISCORD_WEBHOOK_URL, DEPLOY_HOST.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      only_look:
+        description: "Only check and show the message, send nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    name: Announce
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check it is online, then announce it
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SITE: https://${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}/everfold/
+          MODE: ${{ inputs.only_look && 'look' || 'send' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          [[ "$GITHUB_REF" == refs/tags/v* ]] || tag=$(gh release view --json tagName --jq .tagName)
+          bash deploy/discord.sh "$MODE" "${tag#v}"
