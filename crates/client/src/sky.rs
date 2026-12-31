@@ -820,9 +820,10 @@ fn draw_stars(
     let mut squares = if let Some(made) = made {
         // Another galaxy: its stars are worked out from its shape, each at its address.
         let mut squares = Squares::default();
+        let used = eye_used_to(made.iter().map(|s| s.magnitude));
         for star in made {
             let way = DVec3::from_array(star.way).normalize();
-            squares.add(way, star.color, star.magnitude as f32);
+            squares.add(way, star.color, (star.magnitude + used) as f32);
             if star.magnitude <= PICKED
                 && let Some(system) = universe::number(star.address)
             {
@@ -874,6 +875,16 @@ fn made_sky(viewer: [f64; 3]) -> bool {
 /// The stars drawn one by one.
 #[derive(Component)]
 struct CataloguedStars;
+
+/// How many magnitudes fainter the stars look to an eye used to so bright a sky: none but within a
+/// great cluster, where thousands of them shine more than Venus and would all look alike.
+fn eye_used_to(magnitudes: impl Iterator<Item = f64>) -> f64 {
+    /// As bright as all the stars of a sky may be before the eye minds.
+    const EASE: f64 = -7.5;
+    let light: f64 = magnitudes.map(|m| 10f64.powf(-0.4 * m)).sum();
+    let whole = -2.5 * light.max(1e-9).log10();
+    0.75 * (EASE - whole).max(0.0)
+}
 
 /// The squares of the stars seen from `viewer` (light years from the Sun), but those `left_out`:
 /// four corners each, all at the star's place on the sky, its colour and apparent magnitude in
@@ -964,6 +975,16 @@ mod tests {
         let catalog = stars::Catalog::parse(stars::BRIGHT).unwrap();
         let count = |squares: &Squares| squares.positions.len() / 4;
         let all = star_squares(&catalog, [0.0; 3], &[]);
+        assert_eq!(
+            eye_used_to(
+                catalog
+                    .stars()
+                    .map(|s| s.magnitude_from([0.0; 3]))
+                    .filter(|m| *m > -5.0)
+            ),
+            0.0
+        );
+        assert!((1.0..5.0).contains(&eye_used_to([-2.0; 5_000].into_iter())));
         let without_sun = star_squares(&catalog, [0.0; 3], &nav::drawn_stars(nav::SOL));
         // The Sun is in the catalogue, at the viewer: never on the sky's sphere.
         assert_eq!(count(&all), count(&without_sun));
