@@ -316,6 +316,7 @@ fn ask(
 fn show(
     time: Res<Time>,
     yard: Res<Yard>,
+    help: Res<crate::hud::Help>,
     mut cards: Query<&mut Visibility, With<Card>>,
     mut lines: Query<(&Line, &mut Text), Without<Words>>,
     mut words: Query<(&Words, &mut Text), Without<Line>>,
@@ -324,7 +325,9 @@ fn show(
     let Ok(mut seen) = cards.single_mut() else {
         return;
     };
-    seen.set_if_neq(ui::shown(yard.offer != Offer::Nothing));
+    // (On a computer the card of the keys takes that place first, a few seconds.)
+    let free = crate::touch::on() || !help.is_open();
+    seen.set_if_neq(ui::shown(yard.offer != Offer::Nothing && free));
     let sure = time.elapsed_secs_f64() < yard.sure;
     let (kicker, title, about) = match yard.offer {
         Offer::Nothing => return,

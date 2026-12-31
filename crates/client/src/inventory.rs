@@ -979,7 +979,7 @@ fn spawn_catalogue(mut commands: Commands, icons: Res<Icons>) {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(50.0),
                 margin: UiRect::left(Val::Px(-430.0)),
-                bottom: ui::by(108.0, 122.0),
+                bottom: Val::Px(122.0),
                 width: Val::Px(860.0),
                 height: Val::Px(470.0),
                 flex_direction: FlexDirection::Column,
