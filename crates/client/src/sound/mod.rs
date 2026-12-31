@@ -50,7 +50,13 @@ impl Plugin for SoundPlugin {
                     .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
             )
             .add_systems(OnEnter(Screen::Playing), spawn_mute)
-            .add_systems(Update, say_mute.run_if(in_state(Screen::Playing)))
+            .add_systems(
+                Update,
+                (
+                    say_mute.run_if(in_state(Screen::Playing)),
+                    warn_mute.run_if(resource_added::<crate::loading::Arrived>),
+                ),
+            )
             .add_systems(PostUpdate, level);
     }
 }
@@ -434,7 +440,7 @@ fn spawn_mute(mut commands: Commands) {
         Mute,
         Visibility::Hidden,
         Pickable::IGNORE,
-        crate::ui::label("", 12.0, 600, crate::ui::WARM),
+        crate::ui::label("", 16.0, 700, crate::ui::WARM),
         Node {
             position_type: PositionType::Absolute,
             left: Val::Px(74.0),
@@ -444,24 +450,48 @@ fn spawn_mute(mut commands: Commands) {
     ));
 }
 
+/// Why nothing at all is heard, when that is so.
+fn nothing_heard(heard: &Heard, graphics: &crate::graphics::Graphics) -> Option<&'static str> {
+    if heard.choice == Choice::Nothing {
+        // (No M on a phone.)
+        Some(if crate::touch::on() {
+            t("Sound off", "Son coupé")
+        } else {
+            t("Sound off (M)", "Son coupé (M)")
+        })
+    } else if [false, true].map(|music| graphics.loudness(music)) == [0.0; 2] {
+        Some(t("Volume at zero: settings", "Volume à zéro : paramètres"))
+    } else {
+        None
+    }
+}
+
+/// Said on arrival too: the choice was made in another game, and is easily forgotten.
+fn warn_mute(
+    heard: Res<Heard>,
+    graphics: Res<crate::graphics::Graphics>,
+    toasts: Option<ResMut<Toasts>>,
+) {
+    if let (Some(words), Some(mut toasts)) = (nothing_heard(&heard, &graphics), toasts) {
+        toasts.say(Toast {
+            icon: Icon::Keys,
+            kicker: t("SOUND", "SON"),
+            title: if heard.choice == Choice::Nothing && !crate::touch::on() {
+                t("Sound off: M turns it back on", "Son coupé : M le remet").into()
+            } else {
+                words.into()
+            },
+            color: crate::ui::WARM,
+        });
+    }
+}
+
 fn say_mute(
     heard: Res<Heard>,
     graphics: Res<crate::graphics::Graphics>,
     mut signs: Query<(&mut Text, &mut Visibility), With<Mute>>,
 ) {
-    let volumes = [false, true].map(|music| graphics.loudness(music));
-    let words = if heard.choice == Choice::Nothing {
-        // (No M on a phone.)
-        if crate::touch::on() {
-            Some(t("Sound off", "Son coupé"))
-        } else {
-            Some(t("Sound off (M)", "Son coupé (M)"))
-        }
-    } else if volumes == [0.0; 2] {
-        Some(t("Volume at zero: settings", "Volume à zéro : paramètres"))
-    } else {
-        None
-    };
+    let words = nothing_heard(&heard, &graphics);
     for (mut text, mut seen) in &mut signs {
         seen.set_if_neq(match words {
             Some(_) => Visibility::Inherited,
@@ -478,6 +508,7 @@ fn say_mute(
 /// M, as it is written on the keyboard.
 fn choose(
     keys: Res<ButtonInput<Key>>,
+    typing: Res<crate::typing::Typing>,
     screen: Res<State<Screen>>,
     mut heard: ResMut<Heard>,
     mut sounds: ResMut<Sounds>,
@@ -494,7 +525,8 @@ fn choose(
         return;
     }
     let pressed = |m: &str| keys.just_pressed(Key::Character(m.into()));
-    if !pressed("m") && !pressed("M") {
+    // (An m typed in a search is only a letter.)
+    if typing.0.is_some() || !pressed("m") && !pressed("M") {
         return;
     }
     let (choice, kept, said) = match heard.choice {
@@ -805,5 +837,39 @@ fn events(
     // The hold unloaded.
     if was.hold > 0 && is.hold == 0 && is.flying && was.flying {
         player.play(Chime, 0.5);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::state::app::StatesPlugin;
+
+    use super::*;
+
+    #[test]
+    fn an_m_typed_in_a_search_leaves_the_sound_alone() {
+        memory::turn_off();
+        let mut app = App::new();
+        app.add_plugins(StatesPlugin)
+            .insert_state(Screen::Playing)
+            .insert_resource(Heard {
+                silent: true,
+                choice: Choice::All,
+            })
+            .init_resource::<Sounds>()
+            .init_resource::<ButtonInput<Key>>()
+            .init_resource::<crate::typing::Typing>()
+            .add_systems(Update, choose);
+        let field = app.world_mut().spawn_empty().id();
+        app.world_mut()
+            .resource_mut::<ButtonInput<Key>>()
+            .press(Key::Character("m".into()));
+        app.world_mut().resource_mut::<crate::typing::Typing>().0 = Some(field);
+        app.update();
+        assert!(app.world().resource::<Heard>().choice == Choice::All);
+        // The same key, with no field open, is the game's.
+        app.world_mut().resource_mut::<crate::typing::Typing>().0 = None;
+        app.update();
+        assert!(app.world().resource::<Heard>().choice == Choice::NoMusic);
     }
 }
