@@ -45,6 +45,8 @@ impl Plugin for VeinsPlugin {
 pub struct VeinsMaterial {
     #[uniform(0)]
     how: Vec4,
+    /// What darkens all the rest, drawn before the veins.
+    veil: bool,
 }
 
 impl Material for VeinsMaterial {
@@ -54,6 +56,11 @@ impl Material for VeinsMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Premultiplied
+    }
+
+    fn depth_bias(&self) -> f32 {
+        // (After the sky and the air, before the veins.)
+        if self.veil { -400.0 } else { 0.0 }
     }
 
     fn enable_prepass() -> bool {
@@ -159,7 +166,7 @@ pub struct Lit {
     /// What waits to be drawn, a little at a time while more comes.
     pending: usize,
     drawn: Vec<Entity>,
-    material: Option<Handle<VeinsMaterial>>,
+    material: Option<[Handle<VeinsMaterial>; 2]>,
     /// How far the pulse is and hears, how much is left of it (0 to 1), and since when.
     pub how: Vec4,
 }
@@ -501,6 +508,7 @@ fn shape(
     lit: ResMut<Lit>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<VeinsMaterial>>,
+    cameras: Query<Entity, With<crate::sky::MainCamera>>,
 ) {
     let lit = lit.into_inner();
     let Some(seat) = lit.seat else {
@@ -511,12 +519,40 @@ fn shape(
         lit.clear(&mut commands);
         return;
     }
-    let material = lit
+    let how = lit.how;
+    let [material, veil] = lit
         .material
-        .get_or_insert_with(|| materials.add(VeinsMaterial { how: lit.how }))
+        .get_or_insert_with(|| [false, true].map(|veil| materials.add(VeinsMaterial { how, veil })))
         .clone();
-    if let Some(mut material) = materials.get_mut(&material) {
-        material.how = lit.how;
+    for of in [&material, &veil] {
+        if let Some(mut material) = materials.get_mut(of) {
+            material.how = how;
+        }
+    }
+    if lit.drawn.is_empty()
+        && let Ok(eye) = cameras.single()
+    {
+        // (A ball round the eye, seen from within.)
+        let mut ball = Mesh::from(Sphere::new(2.0))
+            .with_inverted_winding()
+            .expect("triangles");
+        let points = ball.count_vertices();
+        ball.insert_attribute(
+            Mesh::ATTRIBUTE_COLOR,
+            vec![[0.0, 0.0, 0.0, -1.0f32]; points],
+        );
+        let ball = commands
+            .spawn((
+                ChildOf(eye),
+                Mesh3d(meshes.add(ball)),
+                MeshMaterial3d(veil),
+                Transform::default(),
+                Visibility::default(),
+                NotShadowCaster,
+                NotShadowReceiver,
+            ))
+            .id();
+        lit.drawn.push(ball);
     }
     let mut come = Vec::new();
     lit.plots.retain_mut(|task| {

@@ -866,10 +866,18 @@ impl Nav {
     }
 
     pub fn body_terrain(&self, system: usize, body: Body) -> Terrain {
-        match body {
-            Body::Planet(i) => Terrain::of(&self.system(system).planets[i]),
-            Body::Moon(i) => Terrain::of_moon(i, &self.moons(system)[i]),
-        }
+        let (mut terrain, name): (Terrain, &str) = match body {
+            Body::Planet(i) => {
+                let planet = &self.system(system).planets[i];
+                (Terrain::of(planet), &planet.name)
+            }
+            Body::Moon(i) => {
+                let moon = &self.moons(system)[i];
+                (Terrain::of_moon(i, moon), moon.en)
+            }
+        };
+        terrain.life = crate::flora::life_of(system == SOL, name, &terrain);
+        terrain
     }
 
     /// The body of a beacon, its system and its ground; none for a beacon that is not a body's.
@@ -1651,6 +1659,10 @@ fn site_about(
         }
         // Not in a cave's hollow, nor on its hill.
         if crate::caves::near_a_cave(terrain, spot, 20.0) {
+            continue;
+        }
+        // Nor among old stones.
+        if crate::ruins::near_a_ruin(terrain, spot, 12.0) {
             continue;
         }
         // Nor in the city.

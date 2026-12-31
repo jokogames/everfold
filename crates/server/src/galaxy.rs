@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use mmo_protocol::balance;
 use mmo_protocol::caves::{self, Ore};
 use mmo_protocol::gas;
 use mmo_protocol::logic::{self, Circuit, Spot};
@@ -37,8 +38,10 @@ mod lives;
 mod mining;
 mod perils;
 mod platform;
+mod shipwright;
 mod tractor;
 mod trade;
+mod war;
 mod worlds;
 
 pub use carving::Carving;
@@ -100,9 +103,18 @@ struct ShipRecord {
 }
 
 impl ShipRecord {
+    /// What its hold takes: more with cargo blocks ([`mmo_protocol::balance`]).
+    fn holds(&self) -> f32 {
+        if self.starter {
+            return rules::HOLD as f32;
+        }
+        let crates = logic::Kind::Crate.paint();
+        balance::room(self.voxels.values().filter(|v| **v == crates).count()) as f32
+    }
+
     /// So much of a gas taken in, as far as there is room.
     fn take_in(&mut self, good: Good, much: f32) {
-        let much = much.min(rules::HOLD as f32 - self.hold).max(0.0);
+        let much = much.min(self.holds() - self.hold).max(0.0);
         self.hold += much;
         *self.gas.entry(good).or_default() += much;
     }
@@ -241,6 +253,11 @@ pub struct PlayerRecord {
     pub caches: Vec<mmo_protocol::perils::Cache>,
     #[serde(default)]
     pub gear: mmo_protocol::gear::Gear,
+    /// Whom they fight for, and what they have earned there.
+    #[serde(default)]
+    pub side: Option<mmo_protocol::arms::Side>,
+    #[serde(default)]
+    pub merit: u32,
 }
 
 fn first_photons() -> u64 {
@@ -297,6 +314,9 @@ struct Saved {
     /// The ground built on before it went finer: none said, the save is from before that.
     #[serde(default)]
     settled: Option<Vec<Settled>>,
+    /// The lines of the fronts.
+    #[serde(default)]
+    fronts: Vec<mmo_protocol::fronts::Line>,
 }
 
 /// The ground under bases, and a little round them.
@@ -409,6 +429,7 @@ pub struct Galaxy {
     borrowed: HashMap<String, BTreeMap<[i32; 3], carving::Was>>,
     /// What there is to tell a player alone.
     told: HashMap<String, Vec<ServerMessage>>,
+    war: war::War,
     dirty: bool,
 }
 
@@ -570,6 +591,7 @@ impl Galaxy {
                         trading: 0.0,
                         borrowed: HashMap::new(),
                         told: HashMap::new(),
+                        war: war::War::new(saved.fronts, now().to_bits()),
                         dirty: replanned || renamed || forgotten,
                     };
                     galaxy.agree();
@@ -617,6 +639,7 @@ impl Galaxy {
             trading: 0.0,
             borrowed: HashMap::new(),
             told: HashMap::new(),
+            war: war::War::new(Vec::new(), now().to_bits()),
             dirty: true,
         };
         galaxy.ready_platform(mmo_protocol::platform::PLAN);
@@ -671,6 +694,8 @@ impl Galaxy {
                 friends: Vec::new(),
                 caches: Vec::new(),
                 gear: Default::default(),
+                side: None,
+                merit: 0,
             };
             self.players.insert(name.to_string(), record);
             self.dirty = true;
@@ -744,6 +769,7 @@ impl Galaxy {
         });
         let out = starter.and_then(|id| self.unstow(id, landed || helm == Some(id)));
         let record = &self.players[name];
+        let (fronts, wrecks) = self.war_news();
         let welcome = Welcome {
             player_id: record.player_id,
             galaxy: self.info.clone(),
@@ -789,6 +815,9 @@ impl Galaxy {
             joins: self.properties.joins,
             caches: record.caches.clone(),
             gear: self.gear(name),
+            fronts,
+            wrecks,
+            service: self.service(name),
         };
         (welcome, out, told)
     }
@@ -967,7 +996,7 @@ impl Galaxy {
     fn seen(&self, id: u64) -> bool {
         self.ships
             .get(&id)
-            .is_some_and(|s| !s.starter || self.homes.contains_key(&id))
+            .is_some_and(|s| !s.starter || self.homes.contains_key(&id) || self.is_of_the_war(id))
     }
 
     /// The controls a player held when they went, theirs again: the ship. Not in the hangar, where
@@ -1320,6 +1349,8 @@ impl Galaxy {
                 .map(Circuit::lit)
                 .unwrap_or_default(),
             blocks: self.blocks(Some(id)),
+            torn: self.war.torn(id),
+            side: self.war.side(id),
         })
     }
 
@@ -1332,7 +1363,7 @@ impl Galaxy {
             .filter(|s| s.owner == owner && !s.starter && !s.base)
             .count();
         if !place.is_sane()
-            || !place.frame.has_deck()
+            || !(place.frame.has_deck() || self.beside_own(owner, &place))
             || theirs >= MAX_SHIPS_EACH
             || self.ships.len() >= MAX_SHIPS
         {
@@ -1511,6 +1542,7 @@ impl Galaxy {
             return ShipEdit::Refused;
         }
         self.hulls.remove(&id);
+        self.war.rebuilt(id, edit.at);
         ship.small.whole(edit.at);
         if edit.voxel == 0 {
             ship.voxels.remove(&edit.at);
@@ -1987,7 +2019,8 @@ impl Galaxy {
             .map_or(rules::MINING_TICK as f64, |t| now - t)
             .clamp(0.0, rules::MINING_GAP as f64) as f32;
         flight.mined = Some(now);
-        let full = ship.hold >= rules::HOLD as f32;
+        let room = ship.holds();
+        let full = ship.hold >= room;
         let at = ship.place.position;
         let gas = gas::banks(&self.nav, ship.place.frame).and_then(|b| b.taken(at));
         let in_range = match ship.place.frame {
@@ -2007,7 +2040,7 @@ impl Galaxy {
         if full || !in_range {
             return Some((ship.hold as u32, false));
         }
-        ship.hold = (ship.hold + gap * rules::MINING_RATE).min(rules::HOLD as f32);
+        ship.hold = (ship.hold + gap * rules::MINING_RATE).min(room);
         self.dirty = true;
         Some((ship.hold as u32, true))
     }
@@ -2155,9 +2188,11 @@ impl Galaxy {
                 .collect(),
             next_lot: self.next_lot,
             settled: Some(self.settled.clone()),
+            fronts: self.war.lines.clone(),
             ships: self
                 .ships
                 .iter()
+                .filter(|(id, _)| !self.is_of_the_war(**id))
                 .filter(|(id, s)| lasts(&s.owner) || self.is_platform(**id) || platform::is_toy(s))
                 .map(|(&id, ship)| {
                     let links = self
@@ -2411,7 +2446,7 @@ mod tests {
         }));
         assert!(!galaxy.edit(VoxelEdit {
             at: [0, 0, 0],
-            voxel: 200,
+            voxel: 253,
             ship: None,
         }));
         galaxy.save().unwrap();

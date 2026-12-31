@@ -119,9 +119,10 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                     let boost = crate::tips::Tip::new(
                         "Boost",
                         t(
-                            "Much faster, for a few seconds: hold it. It fills again by itself.",
+                            "Much faster, for a few seconds: hold it. It fills again by itself, and \
+                             takes energy from the weapons and the shield.",
                             "Bien plus vite, quelques secondes : tenez la touche. La réserve se \
-                             remplit toute seule.",
+                             remplit toute seule. Il prend de l'énergie aux armes et au bouclier.",
                         ),
                     )
                     .key(t("Shift", "Maj"));
@@ -324,15 +325,15 @@ fn instruments(
     say(
         &mut texts,
         Says::Hold,
-        &format!("{} / {}", ship.hold, rules::HOLD),
+        &format!("{} / {}", ship.hold, ship.room),
     );
     if let Ok(mut gauge) = boosts.single_mut() {
         let share = helm.boost.share();
         Gauge::show(&mut gauge, share, if share < 0.25 { WARM } else { ACCENT });
     }
     if let Ok(mut gauge) = holds.single_mut() {
-        let full = ship.hold >= rules::HOLD;
-        let share = ship.hold as f32 / rules::HOLD as f32;
+        let full = ship.hold >= ship.room;
+        let share = ship.hold as f32 / ship.room as f32;
         Gauge::show(&mut gauge, share, if full { GO } else { WARM });
     }
     let rock = crate::ship::rock_in(ship.frame)
@@ -363,11 +364,11 @@ fn instruments(
             };
             format!("{there}{}{how}", t(": ", " : "))
         }
-    } else if let Some((good, rate)) = helm.gas.filter(|_| ship.hold < rules::HOLD) {
+    } else if let Some((good, rate)) = helm.gas.filter(|_| ship.hold < ship.room) {
         gas_line(good, rate, helm.scooping.is_some())
     } else if helm.gas.is_none() && rock.is_none_or(|far| !home && far > 1_500.0) {
         String::new()
-    } else if ship.hold >= rules::HOLD {
+    } else if ship.hold >= ship.room {
         if home {
             t(
                 "Hold full: back to the hangar",
@@ -380,6 +381,12 @@ fn instruments(
             )
         }
         .to_string()
+    } else if helm.dry {
+        t("Out of energy", "Plus d'énergie").to_string()
+    } else if helm.free {
+        t("Drifting, no assistance", "En dérive, sans assistance").to_string()
+    } else if helm.armed {
+        t("Weapons out", "Armes sorties").to_string()
     } else if helm.mining {
         t("Mining", "Minage en cours").to_string()
     } else if rock.is_some_and(|far| far <= rules::MINING_RANGE) {

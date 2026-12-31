@@ -1323,7 +1323,8 @@ mod tests {
     fn places_of_andromeda_travel_by_their_address() {
         let nav = Nav::new();
         let falls = landfalls();
-        assert_eq!(falls.len(), andromeda::LANDFALLS.len());
+        let named = andromeda::LANDFALLS.len() + andromeda::SEEN.len();
+        assert_eq!(falls.len(), named);
         for fall in falls {
             let star = nav.star_beacon(fall.system).unwrap();
             assert_eq!(nav.beacon(star).unwrap().system, fall.system);

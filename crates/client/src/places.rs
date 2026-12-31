@@ -9,6 +9,8 @@
 //! The fourth tab is the players ([`crate::people`]): one's friends, who is there, the bots, each
 //! with their portrait; the search finds those who are away too. Picked, someone takes the card:
 //! a friend or not, and the way to them ([`crate::join`]).
+//!
+//! The fifth is the war ([`crate::war::front`]): the fronts, and for whom one fights.
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::math::DVec3;
@@ -37,7 +39,7 @@ impl Plugin for PlacesPlugin {
             .add_systems(OnEnter(Screen::Playing), spawn_panel)
             .add_systems(
                 Update,
-                (show_panel, fill, bookmark, pick, refresh, scroll)
+                (show_panel, fill, bookmark, pick, refresh, war_card, scroll)
                     .chain()
                     .after(crate::pilot::HearsKey)
                     .run_if(in_state(Screen::Playing)),
@@ -53,6 +55,7 @@ pub enum View {
     Kept,
     Stars,
     People,
+    War,
 }
 
 /// Whether the navigation is open, what it shows, and the place picked in it.
@@ -98,6 +101,7 @@ struct Made {
     here: usize,
     kept: Vec<u32>,
     people: Vec<Listed>,
+    war: Option<crate::war::front::Standing>,
 }
 
 /// How many places are kept at most.
@@ -113,7 +117,7 @@ struct PanelRoot;
 #[derive(Component)]
 struct List;
 #[derive(Component)]
-struct Row(u32);
+pub struct Row(pub u32);
 #[derive(Component)]
 struct RowText(u32);
 /// The star beside a place's name: kept or not.
@@ -217,7 +221,13 @@ fn spawn_panel(
                 ..default()
             })
             .with_children(|tabs| {
-                for view in [View::Here, View::Kept, View::Stars, View::People] {
+                for view in [
+                    View::Here,
+                    View::Kept,
+                    View::Stars,
+                    View::People,
+                    View::War,
+                ] {
                     let says = match view {
                         View::Here => (
                             t("Where you are", "Là où vous êtes"),
@@ -251,13 +261,22 @@ fn spawn_panel(
                                  absents.",
                             ),
                         ),
+                        View::War => (
+                            t("The war", "La guerre"),
+                            t(
+                                "The six fronts and how they stand, for whom you fight, your rank \
+                                 and your pay.",
+                                "Les six fronts et leur état, pour qui vous combattez, votre grade \
+                                 et votre solde.",
+                            ),
+                        ),
                     };
                     tabs.spawn((
                         TabButton(view),
                         Tip::new(says.0, says.1),
                         Button,
                         Node {
-                            padding: UiRect::axes(Val::Px(9.0), Val::Px(6.0)),
+                            padding: UiRect::axes(Val::Px(7.0), Val::Px(6.0)),
                             border: UiRect::bottom(Val::Px(2.0)),
                             border_radius: BorderRadius::top(Val::Px(6.0)),
                             ..default()
@@ -267,7 +286,7 @@ fn spawn_panel(
                         children![(
                             Says::Tab(view),
                             Pickable::IGNORE,
-                            ui::label("", 14.0, 700, BRIGHT)
+                            ui::label("", 13.0, 700, BRIGHT)
                         )],
                     ));
                 }
@@ -287,6 +306,7 @@ fn spawn_panel(
         // The place picked.
         panel
             .spawn((
+                PlaceCard,
                 Node {
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(4.0),
@@ -826,6 +846,7 @@ fn fill(
     mut commands: Commands,
     cosmos: Res<Cosmos>,
     icons: Res<Icons>,
+    war: Res<crate::war::War>,
     mut people: ResMut<People>,
     mut panel: ResMut<NavPanel>,
     search: Query<&Field, With<Search>>,
@@ -856,6 +877,7 @@ fn fill(
     }
     let wanted = Made {
         people: listed.clone(),
+        war: (panel.view == View::War).then(|| crate::war::front::Standing::of(&war)),
         view: panel.view,
         browsed: panel.browsed,
         search: searched.clone(),
@@ -975,6 +997,7 @@ fn fill(
         }
         match (view, browsed) {
             (View::People, _) => {}
+            (View::War, _) => crate::war::front::page(rows, nav, &icons, &war),
             (View::Here, _) => {
                 rows.spawn(heading(system_name(nav, here).to_uppercase()));
                 rows.spawn(note(held(here)));
@@ -1142,6 +1165,33 @@ fn bookmark(
         }
         if let Some(connection) = &connection {
             connection.send(ClientMessage::Bookmark { beacon: id, kept });
+        }
+    }
+}
+
+/// The card of the place picked.
+#[derive(Component)]
+struct PlaceCard;
+
+/// Among the fronts, only a front is kept picked; with none, they have the card's room.
+fn war_card(
+    cosmos: Res<Cosmos>,
+    mut panel: ResMut<NavPanel>,
+    mut cards: Query<&mut Node, With<PlaceCard>>,
+    mut before: Local<View>,
+) {
+    let came = std::mem::replace(&mut *before, panel.view) != View::War;
+    let war = panel.view == View::War;
+    if war && came {
+        let fronts = mmo_protocol::fronts::beacons(&cosmos.nav);
+        panel.person = None;
+        panel.picked = panel.picked.filter(|p| fronts.contains(&Some(*p)));
+    }
+    let shown = !war || panel.picked.is_some() || panel.person.is_some();
+    let display = if shown { Display::Flex } else { Display::None };
+    for mut node in &mut cards {
+        if node.display != display {
+            node.display = display;
         }
     }
 }
@@ -1532,6 +1582,7 @@ fn refresh(
             (Says::Tab(View::People), _) => {
                 format!("{} ({})", t("Players", "Joueurs"), people.players())
             }
+            (Says::Tab(View::War), _) => t("War", "Guerre").to_string(),
             (Says::Name, None) => t("No place picked", "Aucun lieu choisi").to_string(),
             (Says::What, None) | (Says::Far, None) => String::new(),
             (Says::Way, None) if crate::touch::on() => {

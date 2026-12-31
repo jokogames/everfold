@@ -519,7 +519,7 @@ fn look(
     let building = compas.is_some_and(|c| c.active);
     let held = mouse.held || (buttons.pressed(MouseButton::Right) && !building);
     // (Floating, the view turns every way: `suit.rs`.)
-    if held && (!suit.on || ghost.on) {
+    if held && (!suit.on || ghost.on || building) {
         let moved = motion.delta * graphics.mouse() * LOOK_SENSITIVITY;
         rig.yaw -= moved.x;
         // The Compas, and one's own eyes, may look straight up and down.
@@ -672,7 +672,11 @@ fn walk(
     mut rig: ResMut<CameraRig>,
     deck: Res<Deck>,
     mut autopilot: ResMut<Autopilot>,
-    (underfoot, digs): (Res<Underfoot>, Res<crate::dig::Digs>),
+    (underfoot, digs, flora): (
+        Res<Underfoot>,
+        Res<crate::dig::Digs>,
+        Res<crate::flora::Flora>,
+    ),
     mut players: Query<(&mut Player, &mut Transform, &Footing)>,
     mut models: Query<&mut Transform, (With<Model>, Without<Player>)>,
     bodies: Query<&VoxelBody, With<Insides>>,
@@ -680,7 +684,11 @@ fn walk(
     caves: Query<
         (&VoxelBody, &Transform),
         (
-            Or<(With<crate::caves::CaveBody>, With<Hall>)>,
+            Or<(
+                With<crate::caves::CaveBody>,
+                With<crate::ruins::RuinBody>,
+                With<Hall>,
+            )>,
             Without<Player>,
             Without<Model>,
         ),
@@ -746,6 +754,7 @@ fn walk(
             let (lo, hi) = (p.xz() - RADIUS, p.xz() + RADIUS);
             digs.footing(site, lo, hi, p.y + STEP + 0.03) > p.y + 0.02
                 || digs.in_rock(site, p, RADIUS)
+                || flora.blocks(footing.frame, p, RADIUS)
                 || in_ships(p, &ships)
         }
         None if open || in_hall => in_ships(p, &ships),
@@ -1123,7 +1132,11 @@ pub fn follow_camera(
     caves: Query<
         (&VoxelBody, &Transform),
         (
-            Or<(With<crate::caves::CaveBody>, With<Hall>)>,
+            Or<(
+                With<crate::caves::CaveBody>,
+                With<crate::ruins::RuinBody>,
+                With<Hall>,
+            )>,
             Without<MainCamera>,
         ),
     >,
@@ -1137,6 +1150,7 @@ pub fn follow_camera(
     ) else {
         return;
     };
+    let shake = helm.as_ref().map_or(0.0, |h| h.shake);
     // At a ship's controls, the view follows the ship.
     // In its frame: the station's, a beacon's, or none in ultra-boost.
     if let Some((at, ship, parent, _)) = helm.and_then(|h| h.ship).and_then(|e| ships.get(e).ok()) {
@@ -1184,6 +1198,12 @@ pub fn follow_camera(
         view.translation += back * ship.extent * *aloof;
         camera.translation = frame.translation + frame.rotation * view.translation;
         camera.rotation = frame.rotation * view.rotation;
+        // (A blow.)
+        if shake > 0.0 {
+            let t = time.elapsed_secs();
+            let sway = Vec2::new((t * 53.0).sin(), (t * 67.0).cos()) * 0.012 * shake * shake;
+            camera.rotation *= Quat::from_rotation_y(sway.x) * Quat::from_rotation_x(sway.y);
+        }
         return;
     }
     *flown = None;

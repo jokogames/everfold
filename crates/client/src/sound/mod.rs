@@ -6,6 +6,7 @@
 //! turns the music off, then everything, then all back on; the choice is kept. As long as nothing
 //! is heard, the screen says so, and how to hear again.
 
+mod places;
 mod synth;
 
 use std::collections::HashMap;
@@ -45,7 +46,7 @@ impl Plugin for SoundPlugin {
             .add_systems(Update, (make, choose, start_loops, clicks, tidy))
             .add_systems(
                 Update,
-                (steps, flight, events)
+                (steps, flight, places::ambience, events, fights)
                     .run_if(in_state(Screen::Playing).and_then(crate::loading::loaded)),
             )
             .add_systems(OnEnter(Screen::Playing), spawn_mute)
@@ -96,6 +97,15 @@ enum Sound {
     Alarm,
     /// A pulse sent through the rock.
     Ping,
+    // A fight: guns, a beam, a missile leaving, what a shield and a hull take, a ship's end, a
+    // missile's eye on its target.
+    Gun,
+    Beam,
+    Missile,
+    OnShield,
+    OnHull,
+    Blast,
+    Locked,
     Click,
     Open,
     Close,
@@ -117,12 +127,31 @@ enum Sound {
     Chords,
     Bells,
     Line,
+    // Of the places (see `places.rs`): made only once they are asked for.
+    Breeze,
+    Leaves,
+    Insects,
+    Surf,
+    Drips,
+    Hollow,
+    Glass,
+    Spores,
+    Ice,
+    Embers,
+    Stones,
+    Halls,
+    Breath,
+    Night,
+    Call(u8),
+    Rumble,
+    Pebbles,
+    Clank,
 }
 
 use Sound::*;
 
 /// In the order they are made: what is heard first, first.
-const ALL: [Sound; 35] = [
+const ALL: [Sound; 42] = [
     Click,
     Chords,
     StepDeck(0),
@@ -157,6 +186,13 @@ const ALL: [Sound; 35] = [
     Alarm,
     Ping,
     Laser,
+    Gun,
+    OnShield,
+    OnHull,
+    Beam,
+    Missile,
+    Locked,
+    Blast,
     Line,
 ];
 
@@ -175,6 +211,13 @@ impl Sound {
             Fall => synth::fall(),
             Alarm => synth::alarm(),
             Ping => synth::ping(),
+            Gun => synth::gun(),
+            Beam => synth::beam(),
+            Missile => synth::missile(),
+            OnShield => synth::on_shield(),
+            OnHull => synth::on_hull(),
+            Blast => synth::blast(),
+            Locked => synth::locked(),
             Landing => synth::landing(),
             Click => synth::click(),
             Open => synth::panel(true),
@@ -196,6 +239,24 @@ impl Sound {
             Chords => synth::chords(),
             Bells => synth::bells(),
             Line => synth::line(),
+            Breeze => synth::nature::breeze(),
+            Leaves => synth::nature::leaves(),
+            Insects => synth::nature::insects(),
+            Surf => synth::nature::surf(),
+            Drips => synth::nature::drips(),
+            Hollow => synth::nature::hollow(),
+            Glass => synth::nature::glass(),
+            Spores => synth::nature::spores(),
+            Ice => synth::nature::ice(),
+            Embers => synth::nature::embers(),
+            Stones => synth::nature::stones(),
+            Halls => synth::nature::halls(),
+            Breath => synth::nature::breath(),
+            Night => synth::nature::night(),
+            Call(k) => synth::nature::call(k),
+            Rumble => synth::nature::rumble(),
+            Pebbles => synth::nature::pebbles(),
+            Clank => synth::nature::clank(),
         }
     }
 
@@ -210,6 +271,8 @@ struct Sounds {
     making: Option<(Sound, Task<Clip>)>,
     /// How loud each loop is wanted now, and how fast it plays.
     wanted: HashMap<Sound, (f32, f32)>,
+    /// Asked for once, and not made yet.
+    asked: Vec<Sound>,
 }
 
 /// One sound at a time, in the background.
@@ -223,7 +286,14 @@ fn make(mut sounds: ResMut<Sounds>, mut clips: ResMut<Assets<Clip>>) {
         sounds.ready.insert(name, clip);
         sounds.making = None;
     }
-    if let Some(next) = ALL.iter().find(|n| !sounds.ready.contains_key(n)).copied() {
+    // What is always needed, then what the place asks for.
+    let wanted = |n: &Sound| sounds.wanted.get(n).is_some_and(|(loud, _)| *loud > 0.0);
+    let next = (ALL.iter())
+        .chain(places::HERE.iter().filter(|n| wanted(n)))
+        .chain(&sounds.asked)
+        .find(|n| !sounds.ready.contains_key(n))
+        .copied();
+    if let Some(next) = next {
         let task = AsyncComputeTaskPool::get().spawn(async move { next.make() });
         sounds.making = Some((next, task));
     }
@@ -241,7 +311,7 @@ struct Loop(Sound, f32);
 #[derive(bevy::ecs::system::SystemParam)]
 struct Speaker<'w, 's> {
     commands: Commands<'w, 's>,
-    sounds: Res<'w, Sounds>,
+    sounds: ResMut<'w, Sounds>,
     heard: Res<'w, Heard>,
     graphics: Res<'w, crate::graphics::Graphics>,
     time: Res<'w, Time>,
@@ -249,6 +319,11 @@ struct Speaker<'w, 's> {
 
 impl Speaker<'_, '_> {
     fn play(&mut self, name: Sound, loud: f32) {
+        self.play_at(name, loud, 1.0);
+    }
+
+    /// At another pitch than its own.
+    fn play_at(&mut self, name: Sound, loud: f32, pitch: f32) {
         if self.heard.silent {
             println!("sound: {name:?} at {loud:.2}");
             return;
@@ -257,11 +332,18 @@ impl Speaker<'_, '_> {
         if self.heard.choice == Choice::Nothing || loud == 0.0 {
             return;
         }
-        if let Some(clip) = self.sounds.ready.get(&name) {
+        let clip = self.sounds.ready.get(&name).cloned();
+        if clip.is_none() && !ALL.contains(&name) && !self.sounds.asked.contains(&name) {
+            // (Not heard this time.)
+            self.sounds.asked.push(name);
+        }
+        if let Some(clip) = clip {
             self.commands.spawn((
                 Once(self.time.elapsed_secs_f64()),
-                AudioPlayer(clip.clone()),
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(loud)),
+                AudioPlayer(clip),
+                PlaybackSettings::DESPAWN
+                    .with_volume(Volume::Linear(loud))
+                    .with_speed(pitch),
             ));
         }
     }
@@ -290,7 +372,7 @@ fn start_loops(
     if heard.silent {
         return;
     }
-    for name in LOOPS {
+    for name in LOOPS.into_iter().chain(places::HERE) {
         if let Some(clip) = sounds.ready.get(&name)
             && !playing.iter().any(|l| l.0 == name)
         {
@@ -406,7 +488,7 @@ fn choose(
         sounds.wanted.entry(name).or_insert((loud, 1.0));
     }
     if *screen.get() != Screen::Playing {
-        for name in LOOPS.iter().filter(|n| !n.music()) {
+        for name in LOOPS.iter().chain(&places::HERE).filter(|n| !n.music()) {
             sounds.wanted.remove(name);
         }
         return;
@@ -558,7 +640,8 @@ fn flight(
     // (A portal's passage makes no sound: the user's wish.)
     let rushing = boosted;
     want(Rush, if rushing { 0.5 } else { 0.0 }, 1.0);
-    let wind = if on_world { 0.3 } else { 0.75 * air };
+    // (On the ground, what is heard is the place's: see `places.rs`.)
+    let wind = if on_world { 0.0 } else { 0.75 * air };
     // (Gas rushing into the scoop, by how thick it is.)
     let scoop = helm.scooping.map_or(0.0, |(_, rate)| 0.2 + 0.1 * rate);
     let wind = wind.max(scoop);
@@ -576,6 +659,38 @@ fn flight(
     // On a world, the bells are nearly alone.
     want(Bells, if on_world { 0.2 } else { 0.13 * room }, 1.0);
     want(Line, if aboard { 0.05 } else { 0.1 * room }, 1.0);
+}
+
+/// A fight: what the war counted since the last frame, each once however many there were.
+fn fights(
+    mut player: Speaker,
+    time: Res<Time>,
+    war: Res<crate::war::War>,
+    mut before: Local<Option<[u32; 8]>>,
+    mut quiet: Local<[f64; 8]>,
+) {
+    let was = before.replace(war.heard);
+    let Some(was) = was else {
+        return;
+    };
+    let now = time.elapsed_secs_f64();
+    // (In the order of `Heard`; and seconds before the same is heard again.)
+    let told = [
+        (Gun, 0.32, 0.05),
+        (Beam, 0.22, 0.1),
+        (Missile, 0.5, 0.1),
+        (OnShield, 0.35, 0.07),
+        (OnHull, 0.5, 0.07),
+        (Blast, 0.8, 0.12),
+        (Locked, 0.35, 0.3),
+        (Gun, 0.07, 0.13),
+    ];
+    for (k, (sound, loud, pause)) in told.into_iter().enumerate() {
+        if war.heard[k] > was[k] && now >= quiet[k] {
+            quiet[k] = now + pause;
+            player.play(sound, loud);
+        }
+    }
 }
 
 /// What was so at the last frame.

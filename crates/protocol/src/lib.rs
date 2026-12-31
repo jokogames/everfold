@@ -6,6 +6,8 @@
 
 pub mod afar;
 pub mod andromeda;
+pub mod arms;
+pub mod balance;
 pub mod beyond;
 pub mod caves;
 pub mod city;
@@ -15,6 +17,8 @@ pub mod dig;
 pub mod drive;
 pub mod drone;
 pub mod exotic;
+pub mod flora;
+pub mod fronts;
 pub mod galaxies;
 pub mod gas;
 pub mod gear;
@@ -38,6 +42,7 @@ pub mod procgen;
 pub mod quests;
 pub mod reach;
 pub mod research;
+pub mod ruins;
 pub mod rules;
 pub mod shipyard;
 pub mod sights;
@@ -54,7 +59,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped whenever a message changes shape; a client and a server of different versions refuse
 /// each other at the handshake.
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// The port a galaxy server listens on by default.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -116,6 +121,16 @@ pub enum ClientMessage {
         place: ShipPlace,
         #[serde(default)]
         drone: bool,
+    },
+    /// A drone that fights, whole ([`drone::sentry`]), turned off: where one builds ships, or
+    /// afloat by a ship of one's own.
+    Sentry {
+        place: ShipPlace,
+    },
+    /// A ship of the player's made again, in blocks they can change, over the one there: the one
+    /// they were given with its weapons ([`arms::fitted`]), or one they built.
+    CopyShip {
+        ship: u64,
     },
     /// The player's own ship drawn otherwise, before its first flight and from beside it
     /// (answered to everyone by [`ServerMessage::Redrawn`]).
@@ -290,6 +305,28 @@ pub enum ClientMessage {
     Better {
         piece: gear::Piece,
     },
+    /// All the weapons of a kind of the ship the player pilots shoot once ([`arms`]): `way` in the
+    /// ship's frame of reference (its place's), and what missiles go after.
+    Fire {
+        ship: u64,
+        arm: arms::Arm,
+        way: [f32; 3],
+        #[serde(default)]
+        target: Option<u64>,
+    },
+    /// What the player's game saw of those shots meet a ship: how many, and where on it (metres,
+    /// in its own frame).
+    Hit {
+        ship: u64,
+        arm: arms::Arm,
+        target: u64,
+        at: [f32; 3],
+        shots: u32,
+    },
+    /// The player fights for a side from now on, or for nobody ([`fronts`]).
+    Enlist {
+        side: Option<arms::Side>,
+    },
 }
 
 /// A voxel of Everlasting Encounter changed: where (in voxels of its insides' grid, a quarter of a
@@ -391,6 +428,12 @@ pub struct Ship {
     /// Its blocks that hold a world, and which.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<(logic::Spot, world::Id)>,
+    /// Its voxels torn off in a fight: still of its plan, and there again once it is mended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub torn: Vec<[i32; 3]>,
+    /// A ship of the war, flown by nobody: its side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<arms::Side>,
     /// Special's platform: a base whose voxels are [`platform::plan`]'s; `voxels` has only what
     /// was changed since (0 where one was taken off).
     #[serde(default)]
@@ -565,6 +608,54 @@ pub enum ServerMessage {
     Gear { gear: gear::Gear },
     /// All they left at the bottom of the worlds.
     Caches { caches: Vec<perils::Cache> },
+    /// A ship shoots, so many weapons of a kind at once (sent to everyone, who shoots too):
+    /// which way in its frame, and at whom, when it is known.
+    Shot {
+        ship: u64,
+        arm: arms::Arm,
+        shots: u32,
+        way: [f32; 3],
+        #[serde(default)]
+        target: Option<u64>,
+    },
+    /// A ship was hit (sent to everyone): by whom, where on it (metres, in its own frame), how it
+    /// is now, and what was torn off.
+    Struck {
+        ship: u64,
+        by: Option<u64>,
+        arm: arms::Arm,
+        at: [f32; 3],
+        vitals: arms::Vitals,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        torn: Vec<[i32; 3]>,
+    },
+    /// How a ship that was in a fight is now (sent to everyone).
+    Vitals { ship: u64, vitals: arms::Vitals },
+    /// A ship is destroyed (sent to everyone): where, and by whom (a player's name, or a side's).
+    /// Its pilot has it again in so many seconds; none, it is gone for good.
+    Wrecked {
+        ship: u64,
+        by: Option<String>,
+        place: ShipPlace,
+        back: Option<f64>,
+    },
+    /// What floats by a wreck, for whoever flies by.
+    Wreck { wreck: Wreck },
+    /// Taken, by a ship; or nobody came.
+    WreckGone { wreck: u64, by: Option<u64> },
+    /// How the fronts are (sent to everyone, when they move), and which of them just changed hands.
+    Fronts {
+        lines: Vec<fronts::Line>,
+        #[serde(default)]
+        taken: Option<u8>,
+    },
+    /// Whom the player fights for and what they are worth there; and, for a ship just shot down, the
+    /// photons it paid (sent to them alone).
+    Service {
+        service: Service,
+        #[serde(default)]
+        paid: Option<u64>,
+    },
     /// Reserved for linking galaxies: the player leaves this server for another one, which knows
     /// them by `ticket`. Not sent yet (see docs/galaxies.md).
     Transfer {
@@ -648,6 +739,31 @@ pub struct Welcome {
     /// What they dig with.
     #[serde(default)]
     pub gear: gear::Gear,
+    /// The war: its fronts, what floats by the wrecks, and whom they fight for.
+    #[serde(default)]
+    pub fronts: Vec<fronts::Line>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrecks: Vec<Wreck>,
+    #[serde(default)]
+    pub service: Service,
+}
+
+/// What a destroyed ship leaves.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct Wreck {
+    pub id: u64,
+    pub frame: nav::Frame,
+    pub at: [f32; 3],
+    pub ore: u32,
+}
+
+/// Whom a player fights for, and what they have earned there.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Service {
+    #[serde(default)]
+    pub side: Option<arms::Side>,
+    #[serde(default)]
+    pub merit: u32,
 }
 
 /// Someone who came to this galaxy, there now or not.

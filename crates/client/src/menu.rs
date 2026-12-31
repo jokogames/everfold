@@ -565,6 +565,20 @@ fn receive(
                         .push(message);
                 });
             }
+            NetEvent::Message(
+                message @ (ServerMessage::Shot { .. }
+                | ServerMessage::Struck { .. }
+                | ServerMessage::Vitals { .. }
+                | ServerMessage::Wrecked { .. }
+                | ServerMessage::Wreck { .. }
+                | ServerMessage::WreckGone { .. }
+                | ServerMessage::Fronts { .. }
+                | ServerMessage::Service { .. }),
+            ) => {
+                commands.queue(move |world: &mut World| {
+                    world.resource_mut::<crate::war::War>().news.push(message);
+                });
+            }
             NetEvent::Message(message @ ServerMessage::Done { .. }) => {
                 commands.queue(move |world: &mut World| {
                     world

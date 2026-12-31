@@ -341,7 +341,7 @@ fn onward(
     }
     let frame = flown.map_or(footing.frame, |(ship, _)| ship.frame);
     let at_wonder = crate::sights::sight_of(frame).filter(|i| *i < sights::WONDERS);
-    let full = flown.is_some_and(|(ship, _)| ship.hold >= rules::HOLD);
+    let full = flown.is_some_and(|(ship, _)| ship.hold >= ship.room);
     let way = match (journal.followed, at_wonder) {
         (Some(quest), None) => toward(quest, &cosmos.nav, &journal, frame, full),
         (Some(quest), _) if button => toward(quest, &cosmos.nav, &journal, frame, full),

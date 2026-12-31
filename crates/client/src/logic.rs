@@ -23,7 +23,7 @@ use crate::worlds::Worlds;
 use crate::{InGame, Screen};
 
 /// Each kind's colour, off then lit.
-pub const COLORS: [[f32; 3]; 22] = [
+pub const COLORS: [[f32; 3]; 31] = [
     [0.15, 0.45, 1.6], // AND, blue
     [0.2, 1.5, 0.45],  // OR, green
     [1.7, 0.18, 0.12], // NOT, red
@@ -46,6 +46,15 @@ pub const COLORS: [[f32; 3]; 22] = [
     [1.8, 0.3, 0.2],   // obstacle, red
     [0.8, 1.2, 1.8],   // shutter, pale blue
     [1.8, 1.4, 0.7],   // a world in a block, gold
+    [1.9, 0.8, 0.15],  // cannon, embers
+    [1.9, 0.25, 0.3],  // lance, crimson
+    [1.8, 1.1, 0.35],  // missiles, brass
+    [1.9, 0.2, 0.5],   // way to a foe, raspberry
+    [1.7, 0.6, 0.3],   // turret, brick
+    [0.45, 0.7, 1.9],  // shield, blue
+    [1.8, 1.6, 0.4],   // reactor, straw
+    [0.9, 1.0, 1.2],   // armour, steel
+    [1.6, 1.05, 0.5],  // cargo hold, cardboard
 ];
 
 /// Links on one grid that make those far off not worth drawing.
@@ -771,6 +780,42 @@ fn about(kind: Kind) -> Option<&'static str> {
         Kind::Range => t(
             "on when something is within 30 m where it looks, farther at speed",
             "allumé quand un obstacle est à moins de 30 m où il regarde, plus loin en vitesse",
+        ),
+        Kind::Cannon => t(
+            "looks ahead: the pilot's left button; any way: shoots while its signal is on",
+            "vers l'avant : le clic gauche du pilote ; partout : tire tant que son signal est allumé",
+        ),
+        Kind::Lance => t(
+            "a beam, best against shields: ahead, the pilot's left button; else its signal",
+            "un rayon, idéal contre les boucliers : à l'avant, le clic gauche ; sinon son signal",
+        ),
+        Kind::Launcher => t(
+            "a missile that goes after its target, best against hulls: the right button, or its signal",
+            "un missile qui suit sa cible, idéal contre les coques : le clic droit, ou son signal",
+        ),
+        Kind::SeekFoe => t(
+            "on while the nearest foe is where it looks",
+            "allumé tant que l'ennemi le plus proche est là où il regarde",
+        ),
+        Kind::Turret => t(
+            "shoots at foes by itself, all round, and at missiles",
+            "tire toute seule sur les ennemis, tout autour, et sur les missiles",
+        ),
+        Kind::Shield => t(
+            "a stronger shield: nothing to link, it only has to be there",
+            "un bouclier plus fort : rien à relier, il suffit qu'il soit là",
+        ),
+        Kind::Reactor => t(
+            "more energy for the weapons, and quicker: nothing to link",
+            "plus d'énergie pour les armes, et plus vite : rien à relier",
+        ),
+        Kind::Armour => t(
+            "a hull that holds longer: nothing to link",
+            "une coque qui tient plus longtemps : rien à relier",
+        ),
+        Kind::Crate => t(
+            "60 more in the hold, which weighs once full: nothing to link",
+            "60 de plus dans la soute, qui pèse une fois pleine : rien à relier",
         ),
         _ => return None,
     })

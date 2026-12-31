@@ -2,8 +2,8 @@
 // asleep or at work; and the light running along their links. One quad a screen, no texture.
 //
 // The vertices' colour is the block's hue, and in its alpha a code: the kind (the logic's twenty in
-// their order, 20 a ship's post, 21 a link, 22 a laser's beam, 23 a thruster's flame, 24 a shutter), 32 more when
-// it is on (when it pushes, for a beam), 64 more on a button's cap or a lens.
+// their order, 20 a ship's post, 21 a link, 22 a laser's beam, 23 a thruster's flame, 24 a shutter, 26 to 33 what fights), 64 more when
+// it is on (when it pushes, for a beam), 128 more on a button's cap or a lens.
 // uv: -1 to 1 across a screen, u to the right and v up; along a link, v from 0 to 1.
 
 #import bevy_pbr::forward_io::VertexOutput
@@ -249,6 +249,85 @@ fn glyph(kind: u32, p: vec2<f32>, time: f32) -> f32 {
             let slat = clamp(round((p.y - 0.12) / 0.28), -1.0, 1.0) * 0.28 + 0.12;
             return min(frame, segment(p, vec2<f32>(-0.5, slat), vec2<f32>(0.5, slat)));
         }
+        // A cannon: its barrel, and a bolt out of it.
+        case 26u: {
+            let q = vec2<f32>(abs(p.x), p.y);
+            let barrel = min(
+                segment(q, vec2<f32>(0.2, -0.62), vec2<f32>(0.2, 0.16)),
+                segment(q, vec2<f32>(0.2, -0.62), vec2<f32>(0.0, -0.62)),
+            );
+            return min(barrel, segment(p, vec2<f32>(0.0, 0.32), vec2<f32>(0.0, 0.7)));
+        }
+        // A lance: a ring of light, and the beam that leaves it.
+        case 27u: {
+            let ring = abs(length(p - vec2<f32>(0.0, -0.4)) - 0.26);
+            return min(ring, segment(p, vec2<f32>(0.0, -0.4), vec2<f32>(0.0, 0.72)));
+        }
+        // A missile.
+        case 28u: {
+            let q = vec2<f32>(abs(p.x), p.y);
+            let body = min(
+                segment(q, vec2<f32>(0.0, 0.72), vec2<f32>(0.2, 0.4)),
+                segment(q, vec2<f32>(0.2, 0.4), vec2<f32>(0.2, -0.3)),
+            );
+            let fins = min(
+                segment(q, vec2<f32>(0.2, -0.3), vec2<f32>(0.42, -0.62)),
+                segment(q, vec2<f32>(0.42, -0.62), vec2<f32>(0.0, -0.42)),
+            );
+            return min(body, fins);
+        }
+        // The way to a foe: a target, and where it is.
+        case 29u: {
+            let q = p + vec2<f32>(0.0, 0.22);
+            let ring = abs(length(q) - 0.32);
+            let cross = segment(vec2<f32>(abs(q.x), q.y), vec2<f32>(0.2, 0.0), vec2<f32>(0.46, 0.0));
+            return min(heading(p), min(min(ring, cross), max(length(q) - 0.08, 0.0)));
+        }
+        // A turret: two barrels on a dome.
+        case 30u: {
+            let q = vec2<f32>(abs(p.x), p.y);
+            let dome = min(
+                segment(q, vec2<f32>(0.52, -0.6), vec2<f32>(0.0, -0.6)),
+                min(
+                    segment(q, vec2<f32>(0.52, -0.6), vec2<f32>(0.34, -0.1)),
+                    segment(q, vec2<f32>(0.34, -0.1), vec2<f32>(0.0, -0.1)),
+                ),
+            );
+            return min(dome, segment(q, vec2<f32>(0.15, -0.1), vec2<f32>(0.15, 0.64)));
+        }
+        // A shield.
+        case 31u: {
+            let q = vec2<f32>(abs(p.x), p.y);
+            return min(
+                segment(q, vec2<f32>(0.0, 0.7), vec2<f32>(0.54, 0.46)),
+                min(
+                    segment(q, vec2<f32>(0.54, 0.46), vec2<f32>(0.54, -0.1)),
+                    segment(q, vec2<f32>(0.54, -0.1), vec2<f32>(0.0, -0.72)),
+                ),
+            );
+        }
+        // A reactor: lightning in a ring.
+        case 32u: {
+            let bolt = min(
+                segment(p, vec2<f32>(0.12, 0.42), vec2<f32>(-0.16, -0.02)),
+                min(
+                    segment(p, vec2<f32>(-0.16, -0.02), vec2<f32>(0.16, 0.02)),
+                    segment(p, vec2<f32>(0.16, 0.02), vec2<f32>(-0.12, -0.42)),
+                ),
+            );
+            return min(abs(length(p) - 0.64), bolt);
+        }
+        // Armour: plates laid as bricks.
+        case 33u: {
+            let q = abs(p);
+            let frame = abs(max(q.x, q.y) - 0.62);
+            let rows = segment(p, vec2<f32>(-0.6, 0.0), vec2<f32>(0.6, 0.0));
+            let joints = min(
+                segment(p, vec2<f32>(0.0, 0.0), vec2<f32>(0.0, 0.6)),
+                segment(vec2<f32>(abs(p.x), p.y), vec2<f32>(0.3, -0.6), vec2<f32>(0.3, 0.0)),
+            );
+            return min(frame, min(rows, joints));
+        }
         default: {
             return 1.0;
         }
@@ -259,9 +338,9 @@ fn glyph(kind: u32, p: vec2<f32>, time: f32) -> f32 {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let time = globals.time;
     let code = u32(round(in.color.a));
-    let kind = code % 32u;
-    let on = (code / 32u) % 2u == 1u;
-    let cap = code >= 64u;
+    let kind = code % 64u;
+    let on = (code / 64u) % 2u == 1u;
+    let cap = code >= 128u;
     let hue = in.color.rgb;
     // Its heat: the hue going to white where the light is strongest.
     let hot = mix(hue, vec3<f32>(1.0), 0.55);

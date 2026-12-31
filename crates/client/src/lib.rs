@@ -14,10 +14,12 @@ mod cockpit;
 mod compas;
 mod contact;
 mod context;
+mod daylight;
 mod device;
 mod dig;
 mod entry;
 mod fauna;
+mod flora;
 mod gas;
 mod ghost;
 mod givers;
@@ -49,6 +51,7 @@ mod player;
 mod portrait;
 mod powers;
 mod relativity;
+mod ruins;
 mod settings;
 mod ship;
 mod sights;
@@ -60,7 +63,6 @@ mod suit;
 mod system;
 mod terrain;
 mod tips;
-mod toon;
 mod touch;
 mod town;
 mod trail;
@@ -70,12 +72,14 @@ mod ui;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod update;
 mod voxel;
+mod war;
 mod way;
 #[cfg(any(target_arch = "wasm32", test))]
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod web;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod window_icon;
+mod workshop;
 mod worlds;
 mod yard;
 
@@ -323,13 +327,19 @@ pub fn main() {
                 capture: silent,
             },
             settings::SettingsPlugin,
-            (lens::LensPlugin, toon::ToonPlugin, lamps::LampsPlugin),
+            (lens::LensPlugin, lamps::LampsPlugin),
             context::ContextPlugin,
-            fauna::FaunaPlugin,
+            (
+                fauna::FaunaPlugin,
+                flora::FloraPlugin,
+                ruins::RuinsPlugin,
+                daylight::DaylightPlugin,
+            ),
             entry::EntryPlugin,
             (logic::LogicPlugin, laser::LaserPlugin, worlds::WorldsPlugin),
         ))
         .add_plugins((travel::TravelPlugin, pilot::PilotPlugin))
+        .add_plugins((war::WarPlugin, workshop::WorkshopPlugin))
         .add_plugins(sound::SoundPlugin { silent })
         .add_plugins((
             ui::UiPlugin,

@@ -117,7 +117,7 @@ fn look(
 }
 
 /// How far a ray goes in a grid before a voxel, in the grid's frame.
-fn cast(grid: &Grid, from: Vec3, way: Vec3, reach: f32) -> Option<f32> {
+pub fn cast(grid: &Grid, from: Vec3, way: Vec3, reach: f32) -> Option<f32> {
     let from = from - grid.origin - Vec3::splat(grid.scale / 2.0);
     laser::meets(from.to_array(), way.to_array(), reach, grid.scale, |c| {
         grid.get(IVec3::from_array(c)) != AIR

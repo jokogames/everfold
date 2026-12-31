@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use mmo_protocol::balance;
 use mmo_protocol::drive;
 use mmo_protocol::laser::{self, V3};
 use mmo_protocol::logic::{Cell, Kind, RATE, way_of};
@@ -41,8 +42,8 @@ pub struct Hull {
     low: V3,
     high: V3,
     /// How far its farthest corner is from its core.
-    radius: f32,
-    probes: Vec<V3>,
+    pub(super) radius: f32,
+    pub(super) probes: Vec<V3>,
 }
 
 impl Hull {
@@ -96,7 +97,7 @@ impl Hull {
     }
 }
 
-fn turn([x, y, z, w]: [f32; 4], v: V3) -> V3 {
+pub(super) fn turn([x, y, z, w]: [f32; 4], v: V3) -> V3 {
     let cross = |a: V3, b: V3| {
         [
             a[1] * b[2] - a[2] * b[1],
@@ -110,21 +111,21 @@ fn turn([x, y, z, w]: [f32; 4], v: V3) -> V3 {
     [0, 1, 2].map(|i| v[i] + w * t[i] + u[i])
 }
 
-fn turn_back([x, y, z, w]: [f32; 4], v: V3) -> V3 {
+pub(super) fn turn_back([x, y, z, w]: [f32; 4], v: V3) -> V3 {
     turn([-x, -y, -z, w], v)
 }
 
 /// From a ship's frame to the one it is in, and back.
-fn out_of(place: &ShipPlace, p: V3) -> V3 {
+pub(super) fn out_of(place: &ShipPlace, p: V3) -> V3 {
     let p = turn(place.rotation, p);
     [0, 1, 2].map(|i| p[i] + place.position[i])
 }
 
-fn into(place: &ShipPlace, p: V3) -> V3 {
+pub(super) fn into(place: &ShipPlace, p: V3) -> V3 {
     turn_back(place.rotation, [0, 1, 2].map(|i| p[i] - place.position[i]))
 }
 
-fn cell_of(p: V3) -> [i32; 3] {
+pub(super) fn cell_of(p: V3) -> [i32; 3] {
     p.map(|c| (c / VOXEL + 0.5).floor() as i32)
 }
 
@@ -153,11 +154,11 @@ fn toward(from: f32, to: f32, step: f32) -> f32 {
 
 /// A beam under way: what it stands on, from where and which way, its reach, and what stops it
 /// there if that is no ship.
-struct Beam {
+pub(super) struct Beam {
     of: Option<u64>,
     frame: Frame,
     from: V3,
-    way: V3,
+    pub(super) way: V3,
     reach: f32,
     stopped: Option<Stop>,
 }
@@ -238,9 +239,10 @@ fn meets_someone(beam: &Beam, feet: V3) -> bool {
 
 impl Galaxy {
     /// Whether a ship or a base has a voxel there, but a door open.
-    fn full(&self, id: u64, at: Cell) -> bool {
+    pub(super) fn full(&self, id: u64, at: Cell) -> bool {
         self.ships.get(&id).is_some_and(|s| {
             solid(s, at)
+                && !self.war.is_torn(id, at)
                 && !self
                     .circuits
                     .get(&Some(id))
@@ -259,7 +261,7 @@ impl Galaxy {
 
     /// Whether a ship is out somewhere it can move by itself or be moved: not a base, not landed,
     /// not on its way elsewhere.
-    fn adrift(&self, id: u64) -> bool {
+    pub(super) fn adrift(&self, id: u64) -> bool {
         self.ships.get(&id).is_some_and(|ship| {
             !ship.base
                 && !matches!(ship.place.frame, Frame::Ground { .. })
@@ -272,7 +274,7 @@ impl Galaxy {
 
     /// Straight ahead of a block that looks somewhere, `range` metres at most, but from what is
     /// landed or on its way elsewhere.
-    fn ahead(&self, of: Option<u64>, at: Cell, range: f32) -> Option<Beam> {
+    pub(super) fn ahead(&self, of: Option<u64>, at: Cell, range: f32) -> Option<Beam> {
         let way = way_of(self.block(of, at)?)?.map(|c| c as f32);
         let (frame, from, way, own) = match of {
             None => {
@@ -319,13 +321,13 @@ impl Galaxy {
         Some(beam)
     }
 
-    fn hull(&mut self, id: u64) -> Option<&Hull> {
+    pub(super) fn hull(&mut self, id: u64) -> Option<&Hull> {
         let ship = self.ships.get(&id)?;
         Some(self.hulls.entry(id).or_insert_with(|| Hull::of(ship)))
     }
 
     /// The ship a beam meets first, and how far.
-    fn met(&mut self, beam: &Beam) -> Option<(u64, f32)> {
+    pub(super) fn met(&mut self, beam: &Beam) -> Option<(u64, f32)> {
         let near: Vec<u64> = self
             .ships
             .iter()
@@ -464,12 +466,20 @@ impl Galaxy {
         let place = ship.place;
         let aboard = place.frame == Frame::Station;
         let target = match kind {
-            Kind::Full => return ship.hold >= rules::HOLD as f32,
+            Kind::Full => return ship.hold >= ship.holds(),
             Kind::Dock => return aboard && rules::in_hangar(place.position),
             _ if !self.adrift(id) => None,
             Kind::SeekRock if aboard => drive::to_rock(place.position),
             Kind::SeekHome if aboard => drive::to_hangar(place.position),
             Kind::SeekBeacon => self.beacon(id, &place),
+            // (Up to a good distance to shoot from.)
+            Kind::SeekFoe => self.nearest_foe(id, drive::FOE_SIGHT).and_then(|(_, at)| {
+                let far = distance(at, place.position);
+                (far > drive::FOE_STAND + 1.0).then(|| {
+                    let share = (far - drive::FOE_STAND) / far;
+                    [0, 1, 2].map(|i| place.position[i] + (at[i] - place.position[i]) * share)
+                })
+            }),
             _ => None,
         };
         let way = self.block(of, at).and_then(way_of);
@@ -525,6 +535,7 @@ impl Galaxy {
         let ways = |of: Kind| {
             circuit
                 .working(move |k| k == of)
+                .filter(|(at, _)| !self.war.is_torn(id, *at))
                 .filter_map(|(at, _)| way_of(*ship.voxels.get(&at)?))
         };
         let spin = self.spins.get(&id).copied().unwrap_or_default();
@@ -552,9 +563,15 @@ impl Galaxy {
             rules::CRUISE_SPEED / (push.iter().filter(|p| **p != 0).count().max(1) as f32).sqrt();
         let was = turn_back(ship.place.rotation, was);
         let lasers = turn_back(ship.place.rotation, lasers);
+        let mass = balance::mass(ship.voxels.values().copied()) + ship.hold * balance::ORE_WEIGHT;
         let speed = [0, 1, 2].map(|i| {
             let wanted = push[i].signum() as f32 * top + lasers[i];
-            let gather = drive::acceleration(push[i].unsigned_abs() as usize, ship.voxels.len());
+            let core = if i == 2 && push[i] < 0 {
+                balance::CORE_AHEAD
+            } else {
+                balance::CORE_ASIDE
+            };
+            let gather = drive::acceleration(push[i].unsigned_abs() as usize, core, mass);
             // Faster already, or going the other way: it brakes.
             let slowing = was[i] * wanted <= 0.0 || was[i].abs() > wanted.abs();
             let rate = if push[i] == 0 || slowing {
@@ -705,11 +722,12 @@ impl Galaxy {
         let Some((place, hold)) = self.ships.get(&id).map(|s| (s.place, s.hold)) else {
             return told;
         };
+        let room = self.ships.get(&id).map_or(0.0, ShipRecord::holds);
         if place.frame != Frame::Station {
             return told;
         }
         // (One laser's rate, however many there are: as for a pilot.)
-        let mining = hold < rules::HOLD as f32
+        let mining = hold < room
             && rules::within_mining_range(place.position)
             && drills.into_iter().any(|at| {
                 self.ahead(Some(id), at, drive::DRILL)
@@ -724,7 +742,7 @@ impl Galaxy {
             mining: false,
         };
         if mining {
-            ship.hold = (hold + rules::MINING_RATE * dt).min(rules::HOLD as f32);
+            ship.hold = (hold + rules::MINING_RATE * dt).min(room);
             self.dirty = true;
             if ship.hold as u32 != hold as u32 {
                 told.push(has(ship.hold as u32));

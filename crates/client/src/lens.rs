@@ -268,6 +268,12 @@ struct Note;
 struct NoteText;
 
 fn spawn_note(mut commands: Commands, icons: Res<Icons>) {
+    // (On a phone, beside the cards of the left edge: there is no room over them.)
+    let (left, top) = if crate::touch::on() {
+        (240.0, 58.0)
+    } else {
+        (16.0, 106.0)
+    };
     commands.spawn((
         InGame,
         Note,
@@ -275,8 +281,8 @@ fn spawn_note(mut commands: Commands, icons: Res<Icons>) {
         Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
-            left: Val::Px(16.0),
-            top: Val::Px(106.0),
+            left: Val::Px(left),
+            top: Val::Px(top),
             align_items: AlignItems::Center,
             column_gap: Val::Px(9.0),
             ..ui::panel(UiRect::axes(Val::Px(11.0), Val::Px(6.0)))

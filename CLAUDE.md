@@ -591,6 +591,41 @@ waits out of sight (`loading::hold_back`, browser only) until its shader is comp
 each still holds a frame two or three seconds on Windows, the first time only. Anything heavy added to
 the arrival goes the same way.
 
+Then (protocol 40, 2026-12-30): war. `mmo_protocol::arms` is what a ship fights with, counted from its blocks
+(cannon, lance, launcher, turret, shield, reactor, armour: `logic::Kind`), what each shot does and where
+one may be hurt (`Zone`: peace at the station and on the ground, free, war); `fronts` the six places two
+sides fight over, their lines, the ranks and the pay. The server decides (`galaxy/war.rs`): the shooter's
+game says what its bolts met, the server counts shots, energy, reach and time before it believes it. What
+is torn off a ship is only wounded: its plan stays, and it is mended; one destroyed comes back whole a
+little way off. Ships of the war (`Side::owner`, "@sol"...) are there only while a player is on a front;
+nobody in creative is hurt or hurts. On the client `war/` (R draws the weapons, left guns, right missiles;
+`war/hud.rs` the instruments, `war/front.rs` the fifth tab of the navigation, where one enlists). Building
+ships: X both sides at once, G volumes, N on one's own ship a copy in blocks (`arms::fitted`,
+`galaxy/shipwright.rs`), T a sentry (`drone::sentry`), afloat too, beside one's own ship; `workshop.rs`
+says what a ship is worth in a fight. A ship's weapons always look ahead.
+
+Then (2026-12-30): the build makes the ship, no class is imposed (the user's choice).
+`mmo_protocol::balance` holds every number that balances ships and what follows from them: what blocks
+and the cargo weigh, thrusters that push one way each, turning by how the weight is spread, one energy for
+weapons, shield and boost, what modules cost in minerals (`goods`), and its tests are the typical cases
+(fighter, freighter empty and full, three fighters against a cruiser). Change them there and nowhere
+else. The pilot's game flies by `balance::Build` (`Helm::thrust`; Y turns the flight assistance off and
+the ship keeps its speed), the autopilot counts on the same brakes (`travel::Handles`), and so do the
+ships of the war. Any ship keeps a least push and turn (`FLOOR`, `FLOOR_TURN`). A ship given has the
+engines of its model (`arms::fitted`). The server checks speeds and energy, not how hard a ship is pushed.
+
+Then (protocol 39, 2026-12-30): living worlds. `mmo_protocol::flora`: which life covers a world beyond the solar system
+(`Terrain::life`, nine kinds; `KNOWN` names a real planet for each, Teegarden's Star b the lush one) and
+its climate, place by place; `mmo_protocol::ruins`: where the ancient works stand (no ship lands on one:
+a rule, so the protocol's number goes up when they move). Neither is saved nor sent. The planets are
+real, their life is made up, and the cards say so. On the client `flora/`: `grow.rs` (forms, voxel by
+voxel), `species.rs` (a world's own species and colours, `Palette` also for the ground), `mod.rs`
+(patches of four sizes of plants round the view; nothing on what is built, landed or dug; `Place`, what
+the surroundings are like). `ruins.rs`: seven works built stone by stone, then worn. `daylight.rs`: how
+high the star is where one stands, what it does to the light (`graphics.rs` applies it): slowly, always.
+`sound/places.rs` mixes the loops of `synth/nature.rs` by place and hour; the wind must stay faint: the
+user heard too much of it. Views: `land:<world>:<day, dusk, night or a work>` in a file of `views:`.
+
 Then (0.24.0, protocol 38, 2026-12-30): what nothing holds comes down. After each stroke the server looks
 through the lattice for pieces the ground no longer holds (`Dug::loose`: as far as 5 m, a thread thinner than
 10 cm holds nothing) and takes them away by strokes of its own (`Tool::Fallen`, never a player's), given to who
@@ -610,6 +645,11 @@ for. `beyond.rs`: those nobody has listed, `Galaxy::Made { cell, index }`, by Sc
 threads and voids, never one where a survey would have seen it. Once released, a line of these files and the
 draws of `beyond.rs` NEVER change: players' addresses hang on them. `Galaxy::at` gives a place to the galaxy
 most crowded there, so what moves within another (GARLAND in NGC 3077) is no galaxy of its own. Captures
-`trip:galaxy<id>`, `trip:horizon0` to `2` (1, 23 and 46 billion light years).
+`trip:galaxy<id>`, `trip:horizon0` to `2` (1, 23 and 46 billion light years). `known.rs` (`stars/known.tsv`, by `mmo-starmap known`): the
+stars and clusters of Andromeda and the Triangle seen one by one (`Address::known`); of a cluster, the stars are made.
+
+The user's decisions of 2026-12-30: the drawn style (pastel, ink) is given up and gone; and voxels stay
+possible, but cubes are no longer the look nor the way of the game: new things are made of free shapes. What is
+there stays until it is made again.
 
 Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").

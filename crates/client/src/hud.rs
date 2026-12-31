@@ -415,6 +415,7 @@ fn spawn_toast(mut commands: Commands, mut toasts: ResMut<Toasts>, icons: Res<Ic
 fn news(
     journal: Option<ResMut<Journal>>,
     ghost: Res<Ghost>,
+    compas: Res<crate::compas::Compas>,
     mut autopilot: ResMut<Autopilot>,
     mut toasts: ResMut<Toasts>,
 ) {
@@ -453,8 +454,16 @@ fn news(
         && let Some((said, _)) = autopilot.notice.take()
     {
         toasts.say(Toast {
-            icon: Icon::Compass,
-            kicker: "NAVIGATION",
+            icon: if compas.active {
+                Icon::Build
+            } else {
+                Icon::Compass
+            },
+            kicker: if compas.active {
+                "CONSTRUCTION"
+            } else {
+                "NAVIGATION"
+            },
             title: said,
             color: ACCENT,
         });
@@ -1412,7 +1421,7 @@ fn own_hold(ships: &Query<&Ship>, name: &str) -> f32 {
     ships
         .iter()
         .find(|s| s.starter && s.owner == name)
-        .map_or(0.0, |s| s.hold as f32 / rules::HOLD as f32)
+        .map_or(0.0, |s| s.hold as f32 / s.room as f32)
 }
 
 /// What is followed: what to do next for it, how far, and the hold filling.
@@ -1529,7 +1538,7 @@ fn flight_target(ship: &Ship) -> Option<(Vec3, &'static str)> {
     if ship.frame != Frame::Station || ship.warp.is_some() {
         return None;
     }
-    Some(if ship.hold >= rules::HOLD {
+    Some(if ship.hold >= ship.room {
         (
             Vec3::new(
                 0.0,
@@ -1559,6 +1568,10 @@ pub struct Help {
 }
 
 impl Help {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Opened, until it is closed.
     pub fn show(&mut self) {
         self.open = true;
@@ -1746,6 +1759,10 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec!["X"], t("Stop the way back", "Arrêter le retour")),
             (
+                vec!["B"],
+                t("Work on one's ship", "Travailler sur son vaisseau"),
+            ),
+            (
                 vec![t("Wheel", "Molette")],
                 t("View nearer, farther", "Rapprocher, éloigner la vue"),
             ),
@@ -1769,10 +1786,18 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 t("Mining laser", "Laser de minage"),
             ),
             (
+                vec!["R"],
+                t(
+                    "Weapons: left guns, right missiles",
+                    "Armes : gauche canons, droit missiles",
+                ),
+            ),
+            (
                 vec!["P"],
                 t("Autopilot: go, stop", "Pilote auto : partir, couper"),
             ),
             (vec!["X"], t("Stop", "Arrêt")),
+            (vec!["Y"], t("Flight assistance", "Assistance de vol")),
             (
                 vec!["Alt"],
                 t("Hold: free the mouse", "Maintenir : libérer la souris"),
@@ -1843,15 +1868,24 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 ),
             ),
             (
+                vec!["X", "G"],
+                t(
+                    "Both sides at once, whole volumes",
+                    "Deux côtés à la fois, volumes entiers",
+                ),
+            ),
+            (
                 vec![t("Middle click", "Clic milieu")],
                 t("Take the material aimed at", "Prendre la matière visée"),
             ),
             (vec![t("Backspace", "Retour")], t("Undo", "Annuler")),
             (
-                vec!["V"],
-                t("Link two active blocks", "Relier deux blocs actifs"),
+                vec!["V", "E"],
+                t(
+                    "Link two active blocks, turn a switch",
+                    "Relier deux blocs actifs, actionner",
+                ),
             ),
-            (vec!["E"], t("Turn a switch", "Actionner un activateur")),
             (
                 vec!["K", "K"],
                 t(
@@ -1861,11 +1895,17 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (
                 vec!["N"],
-                t("New ship (station)", "Nouveau vaisseau (station)"),
+                t(
+                    "New ship; on one's own, a copy",
+                    "Nouveau vaisseau ; sur le sien, une copie",
+                ),
             ),
             (
-                vec![t("Shift", "Maj"), "N"],
-                t("Mining drone (station)", "Drone mineur (station)"),
+                vec![t("Shift", "Maj"), "N", "T"],
+                t(
+                    "Mining drone, or a sentry (T)",
+                    "Drone mineur, ou sentinelle (T)",
+                ),
             ),
             (vec!["B"], t("Put the Compass away", "Ranger le Compas")),
         ],

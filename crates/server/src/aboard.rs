@@ -131,6 +131,12 @@ pub fn told_to_bots(message: &ServerMessage) -> bool {
             | ServerMessage::Holes { .. }
             | ServerMessage::Burst { .. }
             | ServerMessage::Cracks { .. }
+            | ServerMessage::Shot { .. }
+            | ServerMessage::Struck { .. }
+            | ServerMessage::Vitals { .. }
+            | ServerMessage::Fronts { .. }
+            | ServerMessage::Wreck { .. }
+            | ServerMessage::WreckGone { .. }
     )
 }
 
@@ -147,6 +153,7 @@ pub fn tick(galaxy: &mut Galaxy) -> Vec<ServerMessage> {
     );
     told.extend(galaxy.tick_moves());
     told.extend(galaxy.tick_perils());
+    told.extend(galaxy.tick_war());
     told
 }
 
@@ -282,6 +289,25 @@ fn does(
             };
             if let Some(ship) = ship_of(galaxy, id) {
                 println!("{from}: {name} starts {} (ship {})", ship.name, ship.id);
+                let ship = Box::new(ship);
+                told.push((To::Everyone, ServerMessage::ShipAdded { ship }));
+            }
+        }
+        ClientMessage::Sentry { place } => {
+            let id = galaxy.new_sentry(name, place);
+            if let Some(ship) = ship_of(galaxy, id) {
+                println!("{from}: {name} sets a sentry (ship {})", ship.id);
+                let ship = Box::new(ship);
+                told.push((To::Everyone, ServerMessage::ShipAdded { ship }));
+            }
+        }
+        ClientMessage::CopyShip { ship } => {
+            let id = galaxy.copy_ship(presence, name, ship);
+            if let Some(ship) = ship_of(galaxy, id) {
+                println!(
+                    "{from}: {name} copies a ship into {} (ship {})",
+                    ship.name, ship.id
+                );
                 let ship = Box::new(ship);
                 told.push((To::Everyone, ServerMessage::ShipAdded { ship }));
             }
@@ -437,6 +463,31 @@ fn does(
             told.extend(loose.into_iter().map(|m| (To::Everyone, m)));
         }
         ClientMessage::Better { piece } => galaxy.better(name, piece),
+        ClientMessage::Fire {
+            ship,
+            arm,
+            way,
+            target,
+        } => {
+            let news = galaxy.fire(name, ship, arm, way, target);
+            told.extend(news.into_iter().map(|m| (To::Everyone, m)));
+        }
+        ClientMessage::Hit {
+            ship,
+            arm,
+            target,
+            at,
+            shots,
+        } => {
+            let news = galaxy.shot_landed(name, ship, arm, target, at, shots);
+            told.extend(news.into_iter().map(|m| (To::Everyone, m)));
+        }
+        ClientMessage::Enlist { side } => {
+            let service = galaxy.enlist(name, side);
+            println!("{from}: {name} fights for {side:?}");
+            let paid = None;
+            told.push((To::Them, ServerMessage::Service { service, paid }));
+        }
         ClientMessage::Breathe => {
             let others = galaxy.breathe(presence, name);
             told.extend(others.into_iter().map(|m| (To::Others, m)));

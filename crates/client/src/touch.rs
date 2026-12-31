@@ -212,6 +212,7 @@ fn fingers(
     }
     let playing = *screen.get() == Screen::Playing;
     let building = compas.is_some_and(|c| c.active);
+    let armed = helm.as_ref().is_some_and(|h| h.armed);
     let flying = helm.is_some_and(|h| h.ship.is_some());
 
     // What each new finger lands on: a pad, the interface, else the world.
@@ -333,6 +334,11 @@ fn fingers(
             Role::Pad(press) => {
                 if ended.is_none() {
                     held.push(*press);
+                }
+                // (The thumb that shoots aims too.)
+                if armed && flying && *press == Press::Mouse(MouseButton::Left) {
+                    let turns = deflected(off) * dt;
+                    motion.delta += turns / (crate::ship::MOUSE * graphics.mouse().abs());
                 }
             }
             Role::Interface(hits) => {
@@ -516,6 +522,18 @@ enum Does {
     /// The ground's rock: a tool taken out, then used.
     Tool,
     Dig,
+    /// The ship's weapons: out or away, the guns, the missiles.
+    Weapons,
+    Shoot,
+    Missile,
+    /// The flight assistance, on or off.
+    Drift,
+    /// Building: both sides of a ship at once, whole volumes, a new ship or a copy. Afloat: build.
+    Mirror,
+    Volume,
+    Ship,
+    Sentry,
+    Rebuild,
 }
 
 impl Does {
@@ -525,8 +543,17 @@ impl Does {
             Does::Act | Does::Return => KeyCode::KeyE,
             Does::Build | Does::PutAway => KeyCode::KeyB,
             Does::Down => KeyCode::KeyC,
-            Does::Laser | Does::Take | Does::Dig => return Press::Mouse(MouseButton::Left),
-            Does::Place => return Press::Mouse(MouseButton::Right),
+            Does::Laser | Does::Take | Does::Dig | Does::Shoot => {
+                return Press::Mouse(MouseButton::Left);
+            }
+            Does::Place | Does::Missile => return Press::Mouse(MouseButton::Right),
+            Does::Weapons => crate::war::KEY,
+            Does::Drift => crate::ship::ASSIST,
+            Does::Mirror => crate::compas::MIRROR,
+            Does::Volume => crate::compas::VOLUME,
+            Does::Ship => KeyCode::KeyN,
+            Does::Sentry => crate::compas::SENTRY,
+            Does::Rebuild => KeyCode::KeyB,
             Does::Stop => KeyCode::KeyX,
             Does::Pilot => crate::pilot::KEY,
             Does::Leave | Does::Ground => KeyCode::KeyF,
@@ -567,6 +594,15 @@ impl Does {
             Does::Return => t("Ship", "Vaisseau"),
             Does::Tool => t("Tool", "Outil"),
             Does::Dig => t("Dig", "Creuser"),
+            Does::Weapons => t("Arms", "Armes"),
+            Does::Shoot => t("Fire", "Tirer"),
+            Does::Missile => "Missile",
+            Does::Drift => t("Drift", "Dérive"),
+            Does::Mirror => t("Mirror", "Miroir"),
+            Does::Volume => "Volume",
+            Does::Ship => t("Ship", "Coque"),
+            Does::Sentry => t("Sentry", "Drone"),
+            Does::Rebuild => t("Build", "Bâtir"),
         }
     }
 
@@ -578,7 +614,15 @@ impl Does {
             Does::Act => (68.0, 146.0, 50.0),
             Does::Build => (52.0, 54.0, 138.0),
             Does::Down => (60.0, 142.0, 48.0),
-            Does::Laser | Does::Return => (68.0, 60.0, 144.0),
+            Does::Laser | Does::Return | Does::Shoot => (68.0, 60.0, 144.0),
+            Does::Missile => (56.0, 132.0, 190.0),
+            Does::Weapons => (52.0, 206.0, 172.0),
+            Does::Drift => (50.0, 268.0, 140.0),
+            Does::Mirror => (50.0, 270.0, 134.0),
+            Does::Volume => (50.0, 122.0, 250.0),
+            Does::Ship => (50.0, 196.0, 226.0),
+            Does::Sentry => (50.0, 270.0, 202.0),
+            Does::Rebuild => (52.0, 206.0, 106.0),
             Does::Stop | Does::Pilot => (58.0, 136.0, 120.0),
             Does::Leave => (52.0, 212.0, 42.0),
             Does::Wonder => (52.0, 206.0, 106.0),
@@ -601,13 +645,23 @@ impl Does {
         match self {
             Does::Jump | Does::Place | Does::Climb | Does::Pilot => ACCENT,
             Does::Act | Does::Ground | Does::Trade | Does::Return => GO,
-            Does::Laser | Does::Stop | Does::Dig => WARM,
+            Does::Laser | Does::Stop | Does::Dig | Does::Missile => WARM,
+            Does::Shoot => crate::war::FOE,
             _ => QUIET,
         }
     }
 }
 
-const ALL: [Does; 24] = [
+const ALL: [Does; 33] = [
+    Does::Drift,
+    Does::Sentry,
+    Does::Mirror,
+    Does::Volume,
+    Does::Ship,
+    Does::Rebuild,
+    Does::Weapons,
+    Does::Shoot,
+    Does::Missile,
     Does::Tool,
     Does::Dig,
     Does::Jump,
@@ -660,6 +714,10 @@ struct Now {
     /// The ground here may be dug; a tool is in hand.
     digs: bool,
     tool: bool,
+    /// The ship has weapons; they are out; missiles are among them.
+    arms: bool,
+    armed: bool,
+    missiles: bool,
 }
 
 fn offered(does: Does, now: Now) -> bool {
@@ -671,6 +729,7 @@ fn offered(does: Does, now: Now) -> bool {
         return match does {
             Does::Up | Does::Down => true,
             Does::Return => now.asks,
+            Does::Rebuild => true,
             Does::Trade => now.trades,
             Does::Stop => now.steered,
             Does::Pilot => !now.steered,
@@ -678,7 +737,7 @@ fn offered(does: Does, now: Now) -> bool {
         };
     }
     match does {
-        Does::Ground | Does::Return => false,
+        Does::Ground | Does::Return | Does::Rebuild => false,
         Does::Trade => free && now.trades,
         Does::Tool => now.digs,
         Does::Dig => now.digs && now.tool,
@@ -689,11 +748,19 @@ fn offered(does: Does, now: Now) -> bool {
         | Does::Size
         | Does::Corner
         | Does::Link
+        | Does::Mirror
+        | Does::Volume
+        | Does::Ship
+        | Does::Sentry
         | Does::PutAway => now.building,
         Does::Jump | Does::Build => !now.flying && !now.building,
         Does::Act => now.asks && !now.building && !free,
         Does::Up | Does::Down => free,
-        Does::Laser => free && now.mines,
+        Does::Laser => free && now.mines && !now.armed,
+        Does::Weapons => free && (now.arms || now.armed),
+        Does::Shoot => free && now.armed,
+        Does::Missile => free && now.armed && now.missiles,
+        Does::Drift => free && !now.steered,
         Does::Stop => !now.building && (now.warping || now.steered),
         Does::Pilot => !now.building && !now.warping && !now.steered,
         Does::Leave => now.flying && !now.warping,
@@ -775,11 +842,12 @@ fn offer(
     compas: Res<Compas>,
     autopilot: Res<crate::travel::Autopilot>,
     contact: Res<crate::contact::Contact>,
-    (ghost, suit, kit, bore): (
+    (ghost, suit, kit, bore, war): (
         Res<crate::ghost::Ghost>,
         Res<crate::suit::Suit>,
         Res<crate::dig::tool::Kit>,
         Res<crate::dig::bore::Bore>,
+        Res<crate::war::War>,
     ),
     thumbs: Res<Thumbs>,
     flown: Query<(&Ship, &Transform), With<Helmed>>,
@@ -789,6 +857,9 @@ fn offer(
     let busy = !on() || mouse.open || contact.open();
     let ship = flown.single().ok();
     let asked = |key: KeyCode| asking.iter().any(|(a, seen)| a.0 == key && seen.get());
+    let fights = ship
+        .and_then(|(s, _)| war.known.get(&s.id))
+        .map(|known| &known.of);
     let now = Now {
         building: compas.active,
         flying: helm.ship.is_some(),
@@ -803,9 +874,12 @@ fn offer(
         wonders: ship.is_some_and(|(s, _)| crate::sights::sight_of(s.frame).is_some()),
         ghost: ghost.on,
         trades: asked(KeyCode::KeyT),
-        afloat: suit.on,
+        afloat: suit.on && !compas.active,
         digs: kit.can,
         tool: kit.tool.is_some(),
+        arms: fights.is_some_and(|of| of.is_armed()),
+        armed: helm.armed,
+        missiles: fights.is_some_and(|of| of.has(mmo_protocol::arms::Arm::Missile) > 0),
     };
     for (pad, mut seen, mut color) in &mut pads {
         seen.set_if_neq(ui::shown(!busy && offered(pad.does, now)));
@@ -891,7 +965,7 @@ mod tests {
 
     #[test]
     fn no_two_pads_offered_together_overlap() {
-        for bits in 0..8192u32 {
+        for bits in 0..32_768u32 {
             let bit = |k: u32| bits >> k & 1 == 1;
             let now = Now {
                 building: bit(0),
@@ -907,6 +981,9 @@ mod tests {
                 afloat: bit(12) && !bit(0) && !bit(1),
                 digs: bit(10) && !bit(0) && !bit(1) && !bit(8),
                 tool: bit(11),
+                arms: bit(13) && bit(1),
+                armed: bit(14) && bit(1),
+                missiles: true,
             };
             if now.building && now.flying {
                 continue;

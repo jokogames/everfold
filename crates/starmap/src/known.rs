@@ -116,10 +116,14 @@ pub fn lines(stars: &Path, bologna: &Path, project: &Path) -> Result<String> {
             .number(row, "Bmag")
             .map_or(0.75 + dust, |b| b - v)
             .clamp(-0.3, 2.5);
-        let kind = if bv - dust < OLD - 0.13 {
-            "young"
-        } else {
-            "old"
+        // Its age as Caldwell et al. (2009) or Peacock et al. (2010) judged it, else by its colour.
+        let kind = match (table.text(row, "ac"), table.text(row, "p2")) {
+            ("1", _) => "young",
+            ("3", _) => "old",
+            (_, "3") => "young",
+            (_, "1") => "old",
+            _ if bv - dust < OLD - 0.13 => "young",
+            _ => "old",
         };
         let better = [table.text(row, "AName"), table.text(row, "Name")];
         let name = better.iter().find(|n| !n.is_empty()).unwrap_or(&"?");
