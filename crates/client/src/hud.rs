@@ -381,7 +381,7 @@ fn spawn_toast(mut commands: Commands, mut toasts: ResMut<Toasts>, icons: Res<Ic
                     column(1.0),
                     children![
                         (ToastKicker, kicker("", Color::NONE)),
-                        (ToastTitle, label("", 21.0, 600, Color::NONE)),
+                        (ToastTitle, label("", 18.0, 600, Color::NONE)),
                     ],
                 ),
             ],
@@ -583,7 +583,7 @@ pub enum Opens {
 
 /// How high the panels stand over the buttons.
 pub fn over_buttons() -> f32 {
-    if crate::touch::on() { 12.0 } else { 148.0 }
+    if crate::touch::on() { 12.0 } else { 128.0 }
 }
 
 /// How wide the interface must be for the card of the keys beside the navigation.
@@ -632,7 +632,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
             (Opens::Navigation, Icon::Compass, "Navigation", "Tab"),
             (Opens::Journal, Icon::Journal, "Journal", "J"),
         ] {
-            side.spawn(great_button(&icons, opens, face, name, cap, 38.0));
+            side.spawn(great_button(&icons, opens, face, name, cap, 32.0));
         }
     });
     let mut help = commands.spawn((
@@ -652,7 +652,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
             Icon::Sliders,
             t("Settings", "Paramètres"),
             "O",
-            32.0,
+            28.0,
         ));
         side.spawn(great_button(
             &icons,
@@ -660,7 +660,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
             Icon::Keys,
             t("Controls", "Commandes"),
             "H",
-            32.0,
+            28.0,
         ));
         side.spawn(great_button(
             &icons,
@@ -668,7 +668,7 @@ fn spawn_buttons(mut commands: Commands, icons: Res<Icons>) {
             Icon::Power,
             "Menu",
             t("Esc", "Échap"),
-            32.0,
+            28.0,
         ));
     });
     spawn_help(&mut commands, &icons);
@@ -687,7 +687,7 @@ fn spawn_help(commands: &mut Commands, _icons: &Icons) {
             bottom: if crate::touch::on() {
                 Val::Auto
             } else {
-                Val::Px(143.0)
+                Val::Px(122.0)
             },
             top: if crate::touch::on() {
                 Val::Px(60.0)
@@ -695,7 +695,7 @@ fn spawn_help(commands: &mut Commands, _icons: &Icons) {
                 Val::Auto
             },
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(4.0),
+            row_gap: Val::Px(3.0),
             ..panel(UiRect::all(Val::Px(14.0)))
         },
         paper(ACCENT),
@@ -979,7 +979,7 @@ fn spawn_journal(mut commands: Commands, icons: Res<Icons>) {
         Visibility::Hidden,
         GlobalZIndex(4),
         Node {
-            width: Val::Px(440.0),
+            width: ui::by(390.0, 440.0),
             max_width: Val::Vw(94.0),
             max_height: Val::Vh(if crate::touch::on() { 95.0 } else { 83.0 }),
             flex_direction: FlexDirection::Column,
@@ -995,7 +995,7 @@ fn spawn_journal(mut commands: Commands, icons: Res<Icons>) {
                 row(10.0),
                 children![
                     icon(&icons, Icon::Journal, 24.0, ACCENT),
-                    label("Journal", 21.0, 700, BRIGHT),
+                    label("Journal", 18.0, 700, BRIGHT),
                     (
                         Node {
                             margin: UiRect::left(Val::Auto),

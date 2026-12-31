@@ -471,7 +471,7 @@ fn spawn_mute(mut commands: Commands) {
         BackgroundColor(crate::ui::WARM),
         Node {
             position_type: PositionType::Absolute,
-            left: Val::Px(74.0),
+            left: crate::ui::by(104.0, 74.0),
             bottom: Val::Px(6.0),
             align_items: AlignItems::Center,
             column_gap: Val::Px(8.0),

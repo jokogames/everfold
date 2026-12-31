@@ -517,7 +517,7 @@ fn button(does: Does, words: String, wide: f32, color: Color, can: bool) -> impl
     (
         Node {
             min_width: Val::Px(wide),
-            height: Val::Px(34.0),
+            height: ui::by(28.0, 34.0),
             padding: UiRect::horizontal(Val::Px(9.0)),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
@@ -647,7 +647,7 @@ fn build(
                 Interaction::default(),
                 ui::paper(WARM),
                 Node {
-                    width: Val::Px(640.0),
+                    width: ui::by(580.0, 640.0),
                     max_width: Val::Percent(96.0),
                     max_height: Val::Percent(if small { 97.0 } else { 80.0 }),
                     flex_direction: FlexDirection::Column,
@@ -711,7 +711,7 @@ fn build(
 fn head(panel: &mut ChildSpawnerCommands, icons: &Icons, built: &Built, place: String) {
     panel.spawn(row(10.0)).with_children(|line| {
         line.spawn(ui::icon(icons, Icon::Coin, 24.0, WARM));
-        line.spawn(ui::label(t("Trading post", "Comptoir"), 20.0, 700, BRIGHT));
+        line.spawn(ui::label(t("Trading post", "Comptoir"), 18.0, 700, BRIGHT));
         line.spawn(ui::label(place, 13.0, 500, SOFT));
         line.spawn(Node {
             margin: UiRect::left(Val::Auto),

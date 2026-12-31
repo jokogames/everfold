@@ -312,7 +312,7 @@ fn panel_of(
     storey: u16,
 ) {
     let pages = rows().div_ceil(PAGE);
-    panel.spawn(ui::label(t("Lift", "Ascenseur"), 21.0, 700, BRIGHT));
+    panel.spawn(ui::label(t("Lift", "Ascenseur"), 18.0, 700, BRIGHT));
     panel.spawn(ui::label(
         t(
             "Everything in the station can be visited.",

@@ -104,14 +104,14 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                 .spawn((
                     Node {
                         align_items: AlignItems::Center,
-                        column_gap: Val::Px(20.0),
+                        column_gap: ui::by(12.0, 20.0),
                         ..panel(UiRect::axes(Val::Px(20.0), Val::Px(9.0)))
                     },
                     paper(ACCENT),
                 ))
                 .with_children(|desk| {
                     let side = Node {
-                        width: Val::Px(if crate::touch::on() { 114.0 } else { 148.0 }),
+                        width: Val::Px(if crate::touch::on() { 114.0 } else { 124.0 }),
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(7.0),
                         ..default()
@@ -147,7 +147,7 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                     });
                     desk.spawn((
                         Node {
-                            width: Val::Px(132.0),
+                            width: ui::by(104.0, 132.0),
                             flex_direction: FlexDirection::Column,
                             align_items: AlignItems::Center,
                             ..default()
@@ -155,7 +155,7 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                         children![
                             (
                                 Says::Speed,
-                                label("", 36.0, 700, BRIGHT),
+                                label("", if crate::touch::on() { 36.0 } else { 28.0 }, 700, BRIGHT),
                                 TextLayout::no_wrap(),
                                 bevy::text::LineHeight::RelativeToFont(1.0),
                             ),
@@ -184,7 +184,7 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                 });
         });
     // Where the autopilot goes.
-    let size = if crate::touch::on() { 17.0 } else { 21.0 };
+    let size = if crate::touch::on() { 17.0 } else { 18.0 };
     commands
         .spawn((
             InGame,
@@ -196,7 +196,7 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
         .with_children(|top| {
             top.spawn((
                 Node {
-                    width: Val::Px(if crate::touch::on() { 330.0 } else { 430.0 }),
+                    width: Val::Px(if crate::touch::on() { 330.0 } else { 370.0 }),
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(6.0),
                     ..panel(UiRect::axes(Val::Px(18.0), Val::Px(11.0)))
@@ -246,7 +246,7 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
         Pickable::IGNORE,
         across(
             Val::Auto,
-            Val::Px(if crate::touch::on() { 112.0 } else { 168.0 }),
+            Val::Px(if crate::touch::on() { 112.0 } else { 140.0 }),
         ),
         children![(
             PromptPanel,

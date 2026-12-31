@@ -141,10 +141,21 @@ pub fn corners(round: f32) -> BorderRadius {
     BorderRadius::all(Val::Px(round * 0.75))
 }
 
-/// The shape of a panel.
+/// A measure of the interface: compact on a computer, wide enough for a thumb on a phone.
+pub fn by(computer: f32, phone: f32) -> Val {
+    Val::Px(if crate::touch::on() { phone } else { computer })
+}
+
+/// The shape of a panel; its margins are drawn in, by less on a phone, where a finger lands.
 pub fn panel(padding: UiRect) -> Node {
+    let k = if crate::touch::on() { 0.9 } else { 0.7 };
     Node {
-        padding,
+        padding: UiRect {
+            left: padding.left * k,
+            right: padding.right * k,
+            top: padding.top * k,
+            bottom: padding.bottom * k,
+        },
         border: UiRect::all(Val::Px(1.0)),
         border_radius: corners(18.0),
         ..default()

@@ -979,7 +979,7 @@ fn spawn_catalogue(mut commands: Commands, icons: Res<Icons>) {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(50.0),
                 margin: UiRect::left(Val::Px(-430.0)),
-                bottom: Val::Px(122.0),
+                bottom: ui::by(108.0, 122.0),
                 width: Val::Px(860.0),
                 height: Val::Px(470.0),
                 flex_direction: FlexDirection::Column,
@@ -997,7 +997,7 @@ fn spawn_catalogue(mut commands: Commands, icons: Res<Icons>) {
                 })
                 .with_children(|top| {
                     top.spawn(ui::icon(&icons, Icon::Build, 24.0, WARM));
-                    top.spawn(ui::label(t("Materials", "Matières"), 21.0, 700, BRIGHT));
+                    top.spawn(ui::label(t("Materials", "Matières"), 18.0, 700, BRIGHT));
                     top.spawn(Node {
                         width: Val::Px(6.0),
                         ..default()

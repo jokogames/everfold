@@ -526,8 +526,9 @@ fn keep(graphics: Res<Graphics>, mut before: Local<Option<String>>) {
 }
 
 /// The room, in the interface's pixels, that the panels of a computer are laid out for: the
-/// navigation beside the card of the keys, the catalogue over the belt.
-const ROOM: Vec2 = Vec2::new(1180.0, 690.0);
+/// navigation beside the card of the keys, the catalogue over the belt, and much of the view left
+/// clear round them (the user wants it compact).
+const ROOM: Vec2 = Vec2::new(1500.0, 860.0);
 
 /// How large the interface is by itself on a screen of this size (in points): on a small window all
 /// of it still fits; on a large screen it grows, though less than the screen does.
@@ -545,7 +546,8 @@ fn suits(screen: Vec2, touch: bool) -> f32 {
     if k > 1.0 {
         (1.0 + (k - 1.0) * 0.6).min(3.0)
     } else {
-        k.max(0.8)
+        // (Under that, the small texts could no longer be read.)
+        k.max(0.85)
     }
 }
 
@@ -964,8 +966,8 @@ mod tests {
     #[test]
     fn the_interface_suits_the_screen() {
         let on = |wide: f32, high: f32| suits(Vec2::new(wide, high), false);
-        // About as drawn on a small laptop, larger on larger screens, never as fast as they grow.
-        assert!((on(1366.0, 768.0) - 1.0).abs() < 0.1);
+        // Compact on a small laptop, larger on larger screens, never as fast as they grow.
+        assert!((0.86..0.92).contains(&on(1366.0, 768.0)));
         let sizes = [
             (1008.0, 673.0),
             (1366.0, 768.0),
@@ -978,12 +980,14 @@ mod tests {
             assert!(on(wide, high) > on(w, h));
             assert!(on(wide, high) / on(w, h) <= wide / w + 0.01);
         }
-        // Wherever it is not at its smallest, the panels have their room.
-        for (wide, high) in sizes {
+        // The navigation goes beside the card of the keys, even in a small window; from a laptop's
+        // screen on, there is room to spare.
+        assert!(1008.0 / on(1008.0, 673.0) > 1050.0);
+        for (wide, high) in sizes.into_iter().skip(1) {
             let room = Vec2::new(wide, high) / on(wide, high);
             assert!((room + 0.5).cmpge(ROOM).all(), "{wide} {room}");
         }
-        assert_eq!(on(500.0, 300.0), 0.8);
+        assert_eq!(on(500.0, 300.0), 0.85);
         // Phones as before, tablets a little larger.
         let held = |wide: f32, high: f32| suits(Vec2::new(wide, high), true);
         assert!((held(844.0, 390.0) - 390.0 / 455.0).abs() < 1e-5);

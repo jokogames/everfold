@@ -379,7 +379,7 @@ fn build(
                 Interaction::default(),
                 ui::paper(WARM),
                 Node {
-                    width: Val::Px(700.0),
+                    width: ui::by(630.0, 700.0),
                     max_width: Val::Percent(96.0),
                     max_height: Val::Percent(97.0),
                     flex_direction: FlexDirection::Column,
@@ -389,7 +389,7 @@ fn build(
             ))
             .with_children(|panel| {
                 panel.spawn(row(10.0)).with_children(|line| {
-                    line.spawn(ui::label(t("Workshop", "Atelier"), 20.0, 700, BRIGHT));
+                    line.spawn(ui::label(t("Workshop", "Atelier"), 18.0, 700, BRIGHT));
                     let words = if *pays {
                         t(
                             "Trade the minerals you dug for better tools",

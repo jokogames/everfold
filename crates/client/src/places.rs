@@ -178,11 +178,11 @@ fn spawn_panel(
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(16.0),
-                top: Val::Px(if crate::touch::on() { 8.0 } else { 70.0 }),
+                top: Val::Px(if crate::touch::on() { 8.0 } else { 58.0 }),
                 bottom: Val::Px(crate::hud::over_buttons()),
-                width: Val::Px(560.0),
+                width: ui::by(530.0, 560.0),
                 flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(9.0),
+                row_gap: ui::by(6.0, 9.0),
                 ..ui::panel(UiRect::all(Val::Px(14.0)))
             },
             ui::paper(ACCENT),
@@ -197,7 +197,7 @@ fn spawn_panel(
             })
             .with_children(|top| {
                 top.spawn(ui::icon(&icons, Icon::Compass, 24.0, ACCENT));
-                top.spawn(ui::label("Navigation", 21.0, 700, BRIGHT));
+                top.spawn(ui::label("Navigation", 18.0, 700, BRIGHT));
                 top.spawn((
                     Node {
                         margin: UiRect::left(Val::Auto),
@@ -310,7 +310,7 @@ fn spawn_panel(
                 Node {
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(4.0),
-                    padding: UiRect::all(Val::Px(11.0)),
+                    padding: UiRect::all(ui::by(8.0, 11.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     border_radius: ui::corners(10.0),
                     flex_shrink: 0.0,
@@ -345,7 +345,7 @@ fn spawn_panel(
                 })
                 .with_children(|buttons| {
                     let shape = Node {
-                        height: Val::Px(38.0),
+                        height: ui::by(31.0, 38.0),
                         align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center,
                         column_gap: Val::Px(9.0),
@@ -728,7 +728,7 @@ fn system_row(nav: &nav::Nav, system: usize, here: usize) -> impl Bundle {
         Node {
             align_items: AlignItems::Center,
             column_gap: Val::Px(9.0),
-            padding: UiRect::new(Val::Px(8.0), Val::Px(9.0), Val::Px(4.0), Val::Px(4.0)),
+            padding: UiRect::axes(Val::Px(8.0), ui::by(2.0, 4.0)),
             border: UiRect::left(Val::Px(3.0)),
             border_radius: BorderRadius::all(Val::Px(3.0)),
             flex_shrink: 0.0,

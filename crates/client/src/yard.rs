@@ -111,7 +111,7 @@ fn spawn_card(mut commands: Commands) {
         ))
         .with_children(|card| {
             card.spawn((Line::Kicker, ui::kicker("", WARM)));
-            card.spawn((Line::Title, ui::label("", 20.0, 700, BRIGHT)));
+            card.spawn((Line::Title, ui::label("", 18.0, 700, BRIGHT)));
             card.spawn((Line::Words, ui::label("", 13.0, 400, SOFT)));
             // Two by two on a small screen, over the thumb's circle.
             let small = crate::touch::on();

@@ -95,7 +95,7 @@ fn spawn(mut commands: Commands, mut autopilot: ResMut<Autopilot>, icons: Res<Ic
                 Button,
                 ui::Lights(ui::QUIET, ui::LIT),
                 Node {
-                    height: Val::Px(if touch { 46.0 } else { 40.0 }),
+                    height: Val::Px(if touch { 46.0 } else { 36.0 }),
                     align_items: AlignItems::Center,
                     column_gap: Val::Px(9.0),
                     padding: UiRect::horizontal(Val::Px(12.0)),

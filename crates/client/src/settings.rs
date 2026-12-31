@@ -145,7 +145,7 @@ fn small_button(does: Does, words: &str, width: Val) -> impl Bundle {
         BorderColor::all(Color::NONE),
         Node {
             width,
-            height: Val::Px(30.0),
+            height: ui::by(25.0, 30.0),
             padding: UiRect::axes(Val::Px(13.0), Val::Px(0.0)),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -200,11 +200,11 @@ fn build(
                 Interaction::default(),
                 ui::paper(ACCENT),
                 Node {
-                    width: Val::Px(760.0),
+                    width: ui::by(660.0, 760.0),
                     max_width: Val::Percent(96.0),
                     max_height: Val::Percent(96.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(10.0),
+                    row_gap: ui::by(7.0, 10.0),
                     ..ui::panel(UiRect::all(Val::Px(18.0)))
                 },
             ))
@@ -212,7 +212,7 @@ fn build(
                 panel.spawn(line()).with_children(|head| {
                     head.spawn(ui::icon(&icons, Icon::Sliders, 26.0, ACCENT));
                     head.spawn((
-                        ui::label(t("Settings", "Paramètres"), 21.0, 700, BRIGHT),
+                        ui::label(t("Settings", "Paramètres"), 18.0, 700, BRIGHT),
                         Node {
                             flex_grow: 1.0,
                             ..default()
@@ -351,7 +351,7 @@ fn fill(
                     Lights(Color::NONE, REST),
                     BackgroundColor(Color::NONE),
                     Node {
-                        height: Val::Px(34.0),
+                        height: ui::by(28.0, 34.0),
                         flex_shrink: 0.0,
                         align_items: AlignItems::Center,
                         column_gap: Val::Px(6.0),

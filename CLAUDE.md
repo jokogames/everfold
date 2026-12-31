@@ -638,8 +638,8 @@ rock (`depth_compare` always), what was dug left out; `scanner::tell` says in a 
 tool in hand is held by both hands (`avatar::Grip`, `Kit::grips`), others who dig have `avatar::Holds`. Tools are
 bettered five times, by smaller steps (`gear.rs`); no price is more than one may carry of one good.
 
-Then (2026-12-31): the interface finds its own size (`graphics::suits`): laid out for 1180 by 690 of its own
-pixels, it shrinks on a smaller window and grows, more slowly, on a larger screen; "Interface size" is beside that.
+Then (2026-12-31): the interface finds its own size (`graphics::suits`): laid out for 1500 by 860 of its own
+pixels, compact (the user, 2026-12-31: "plus compact"; `ui::by` gives a measure for a mouse and one for a thumb), it shrinks on a smaller window and grows, more slowly, on a larger screen; "Interface size" is beside that.
 `ui::label` never writes smaller than can be read (`ui::fine` does, for a word something else says too). So
 `UiScale` is hardly ever 1: whatever is placed from the view or the window (`world_to_viewport`, the mouse) is
 divided by it before it becomes a `Val::Px`.

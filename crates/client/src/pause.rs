@@ -246,15 +246,15 @@ fn build(
                 Interaction::default(),
                 ui::paper(ACCENT),
                 Node {
-                    width: Val::Px(340.0),
+                    width: ui::by(290.0, 340.0),
                     flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(if small { 4.0 } else { 8.0 }),
+                    row_gap: Val::Px(if small { 4.0 } else { 5.0 }),
                     ..ui::panel(UiRect::all(Val::Px(if small { 10.0 } else { 20.0 })))
                 },
             ))
             .with_children(|panel| {
                 let who = mmo_protocol::tester(&name);
-                panel.spawn(ui::label(name, 22.0, 700, BRIGHT));
+                panel.spawn(ui::label(name, 18.0, 700, BRIGHT));
                 panel.spawn((
                     ui::label(
                         t(
@@ -302,7 +302,7 @@ fn build(
                         BackgroundColor(rest),
                         BorderColor::all(Color::NONE),
                         Node {
-                            height: Val::Px(if small { 34.0 } else { 42.0 }),
+                            height: Val::Px(if small { 34.0 } else { 33.0 }),
                             align_items: AlignItems::Center,
                             column_gap: Val::Px(12.0),
                             padding: UiRect::horizontal(Val::Px(14.0)),
