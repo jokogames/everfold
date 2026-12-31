@@ -10,6 +10,7 @@
 #
 # Options, the same in every Joko Games project:
 #   --release       the release build (the default)
+#   --trial         nearly as fast as the release, and much quicker to build again after a change
 #   --debug         the debug build: quicker to rebuild
 #   --test run the tests and stop (debug build unless --release is given); the rest of the
 #                   line goes to cargo test: ./run.sh --test some_name
@@ -32,6 +33,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 release=true
+trial=false
 profile_given=false
 test=false
 check=false
@@ -53,8 +55,9 @@ number() { [[ "${2-}" =~ ^[1-9][0-9]*$ ]] || die "$1 needs a number"; }
 
 while (($#)); do
     case "$1" in
-        --release) release=true; profile_given=true ;;
-        --debug) release=false; profile_given=true ;;
+        --release) release=true; trial=false; profile_given=true ;;
+        --trial) release=true; trial=true; profile_given=true ;;
+        --debug) release=false; trial=false; profile_given=true ;;
         --test) test=true ;;
         --check) check=true ;;
         --build) build_only=true ;;
@@ -115,6 +118,7 @@ start_server() {
 profile=debug
 release_arg=()
 if $release; then profile=release; release_arg=(--release); fi
+if $trial; then profile=trial; release_arg=(--profile trial); fi
 exe=target/$profile/mmo-client
 server_exe=target/$profile/everfold-server
 port=7777

@@ -9,6 +9,7 @@
 #
 # Options, the same in every Joko Games project:
 #   -Release       the release build (the default)
+#   -Trial         nearly as fast as the release, and much quicker to build again after a change
 #   -Debug         the debug build: quicker to rebuild, and it keeps its console
 #   -Test          run the tests and stop (debug build unless -Release is given); the rest of the
 #                  line goes to cargo test: ./run.ps1 -Test some_name
@@ -27,12 +28,14 @@
 #
 # Anything else goes to the program.
 # The server logs to target/server.log and target/server.err.log; one already listening is reused.
+# What the game says, and with what code it closed, is in target/client.log.
 
 # No param() block on purpose: PowerShell would try to bind options such as `--lang` as its own
 # parameters and fail. Everything arrives in $args, and the script's own options are picked out.
 $ErrorActionPreference = 'Stop'
 
 $release = $true
+$trial = $false
 $profileGiven = $false
 $test = $false
 $check = $false
@@ -58,8 +61,9 @@ for ($i = 0; $i -lt $args.Count; $i++) {
     # -SkipBuild and --skip-build are the same option.
     $name = if ("$arg" -match '^--?([A-Za-z][A-Za-z-]*)$') { $Matches[1].Replace('-', '').ToLower() } else { '' }
     switch -Exact ($name) {
-        'release'    { $release = $true; $profileGiven = $true }
-        'debug'      { $release = $false; $profileGiven = $true }
+        'release'    { $release = $true; $trial = $false; $profileGiven = $true }
+        'trial'      { $release = $true; $trial = $true; $profileGiven = $true }
+        'debug'      { $release = $false; $trial = $false; $profileGiven = $true }
         'test'       { $test = $true }
         'check'      { $check = $true }
         'build'      { $buildOnly = $true }
@@ -135,8 +139,8 @@ function Start-Server {
     Wait-Listening $server $port 'the server (see target/server.log and target/server.err.log)'
 }
 
-$profileDir = if ($release) { 'release' } else { 'debug' }
-$releaseArg = @(if ($release) { '--release' })
+$profileDir = if ($trial) { 'trial' } elseif ($release) { 'release' } else { 'debug' }
+$releaseArg = @(if ($trial) { '--profile', 'trial' } elseif ($release) { '--release' })
 $exe = "target/$profileDir/mmo-client.exe"
 $serverExe = "target/$profileDir/everfold-server.exe"
 $port = 7777
@@ -210,7 +214,11 @@ try {
 
     if (-not $skipBuild) {
         # The whole workspace at once: naming one crate changes the unified features and rebuilds Bevy.
-        Invoke-Cargo build @releaseArg --workspace
+        # The linker that comes with Rust is quicker; only for trials.
+        $linker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+        if ($trial) { $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = 'rust-lld.exe' }
+        try { Invoke-Cargo build @releaseArg --workspace }
+        finally { $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = $linker }
     }
     if ($buildOnly) { return }
 
@@ -237,8 +245,14 @@ try {
     Say "running $exe"
     # Piped, so PowerShell waits: a release build can be a Windows program without a console, which
     # `&` alone starts and leaves at once.
-    & $exe @rest | Out-Default
-    exit $LASTEXITCODE
+    # What it says goes to target/client.log too: without a console, its errors would be lost. (Windows
+    # PowerShell takes a line of the error output for an error of its own: hence Continue.)
+    $env:RUST_BACKTRACE = '1'
+    $ErrorActionPreference = 'Continue'
+    & $exe @rest 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath target/client.log | Out-Default
+    $code = $LASTEXITCODE
+    "closed with code $code (0x{0:X8}) at {1:HH:mm:ss}" -f $code, (Get-Date) | Tee-Object -FilePath target/client.log -Append
+    exit $code
 }
 finally {
     foreach ($process in $started) {

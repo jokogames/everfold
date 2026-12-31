@@ -263,6 +263,18 @@ pub fn main() {
                 ..default()
             }),
     );
+    // The meshes' buffers grow by being copied into larger ones: up to 512 MB each, as Bevy has them, a
+    // copy asks for more than a card of 4 GB has left once the station is there, and the game closes.
+    if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+        render_app.insert_resource(bevy::render::mesh::allocator::MeshAllocatorSettings {
+            slab_allocator_settings: bevy::render::slab_allocator::SlabAllocatorSettings {
+                max_slab_size: 96 << 20,
+                large_threshold: 48 << 20,
+                ..default()
+            },
+            ..default()
+        });
+    }
     // A capture is a test run: it looks for no update (but may be a picture of one).
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     let (look_for_updates, shown) = (

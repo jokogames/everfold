@@ -25,6 +25,19 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# The trial build (run.ps1 -Trial): what is ours is compiled again only where it changed, and a
+# little less optimized; Bevy and the rest stay as in the release, which is what is put online.
+[profile.trial]
+inherits = "release"
+opt-level = 2
+incremental = true
+codegen-units = 256
+lto = "off"
+
+[profile.trial.package."*"]
+opt-level = 3
+codegen-units = 16
+
 # The web build: the module is downloaded before anything can be played, so it is built for size.
 # One codegen unit and link-time optimization across every crate drop what is never called; "s"
 # rather than "z", which stops unrolling and vectorizing the loops a frame runs; no symbols, and
