@@ -2,6 +2,7 @@
 name = "mmo-android"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 
 # The Android app's native library: the Java side, Bevy's GameActivity, loads `libmmo_android.so`

@@ -2,6 +2,7 @@
 name = "mmo-starmap"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 
 # Builds the game's star catalogues from the published tables (see crates/protocol/stars/README.md).

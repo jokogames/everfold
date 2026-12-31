@@ -2,6 +2,7 @@
 name = "mmo-bots"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 # `online`: the bots come to a server over its WebSocket. Without it they live in the same program
 # as the galaxy, in the game played alone (`line.rs`).
