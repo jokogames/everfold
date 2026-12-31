@@ -358,6 +358,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout (for the notes)
+        uses: actions/checkout@v5
+
       - name: Download the builds
         uses: actions/download-artifact@v4
         with:
