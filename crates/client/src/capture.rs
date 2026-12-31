@@ -667,6 +667,17 @@ fn series(
                 keys.press(KeyCode::KeyP);
             }
             "W" => keys.press(KeyCode::KeyW),
+            "-W" => keys.release(KeyCode::KeyW),
+            // (Pressed anew: these may be asked for several times.)
+            "Y" | "N" | "T" => {
+                let key = match key {
+                    "Y" => KeyCode::KeyY,
+                    "N" => KeyCode::KeyN,
+                    _ => KeyCode::KeyT,
+                };
+                keys.release(key);
+                keys.press(key);
+            }
             "J" => keys.press(KeyCode::KeyJ),
             "H" => keys.press(KeyCode::KeyH),
             "SPACE" => keys.press(KeyCode::Space),

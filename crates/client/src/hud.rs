@@ -415,6 +415,7 @@ fn spawn_toast(mut commands: Commands, mut toasts: ResMut<Toasts>, icons: Res<Ic
 fn news(
     journal: Option<ResMut<Journal>>,
     ghost: Res<Ghost>,
+    compas: Res<crate::compas::Compas>,
     mut autopilot: ResMut<Autopilot>,
     mut toasts: ResMut<Toasts>,
 ) {
@@ -453,8 +454,16 @@ fn news(
         && let Some((said, _)) = autopilot.notice.take()
     {
         toasts.say(Toast {
-            icon: Icon::Compass,
-            kicker: "NAVIGATION",
+            icon: if compas.active {
+                Icon::Build
+            } else {
+                Icon::Compass
+            },
+            kicker: if compas.active {
+                "CONSTRUCTION"
+            } else {
+                "NAVIGATION"
+            },
             title: said,
             color: ACCENT,
         });

@@ -232,7 +232,11 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
                 .with_children(|row| {
                     row.spawn(icon(&icons, sign, 16.0, color));
                     ui::gauge(row, line, color, 10);
-                    row.spawn((says, label("", 12.0, 600, BRIGHT)));
+                    row.spawn((
+                        says,
+                        label("", 12.0, 600, BRIGHT),
+                        TextLayout::no_wrap(),
+                    ));
                 });
             }
             for says in [Says::Goes, Says::Turns, Says::Energy, Says::Cost] {
@@ -300,20 +304,22 @@ fn advice(of: &Loadout, build: &Build, aside: u32) -> &'static str {
 
 fn show(
     mut bench: ResMut<Bench>,
-    session: Res<Session>,
+    help: Res<crate::hud::Help>,
+    (session, mode): (Res<Session>, Res<crate::ghost::Playing>),
     ships: Query<&Ship>,
     mut panels: Query<&mut Visibility, With<Panel>>,
     mut gauges: Query<(&Line, &mut Gauge)>,
     mut texts: Query<(&Says, &mut Text)>,
 ) {
-    if !std::mem::take(&mut bench.changed) {
-        return;
-    }
     let ship = bench.ship.and_then(|e| ships.get(e).ok());
     let Ok(mut seen) = panels.single_mut() else {
         return;
     };
-    seen.set_if_neq(ui::shown(ship.is_some()));
+    // (The card of the keys, open, lies where it is.)
+    seen.set_if_neq(ui::shown(ship.is_some() && !help.is_open()));
+    if !std::mem::take(&mut bench.changed) {
+        return;
+    }
     let (Some(ship), Some(of)) = (ship, &bench.of) else {
         return;
     };
@@ -340,7 +346,13 @@ fn show(
     let profile = Profile::of(build, of).name(french());
     for (says, mut text) in &mut texts {
         let said = match says {
-            Says::Name => format!("{profile}  ·  {} {}", ship.count, t("blocks", "blocs")),
+            Says::Name => {
+                let blocks = match ship.count {
+                    1 => t("block", "bloc"),
+                    _ => t("blocks", "blocs"),
+                };
+                format!("{profile}  ·  {} {blocks}", ship.count)
+            }
             Says::Goes => format!(
                 "{} {:.0} m/s²  ·  {} {:.0}  ·  {} {:.0}",
                 t("Ahead", "Poussée"),
@@ -370,7 +382,14 @@ fn show(
             Says::Shield => format!("{:.0}", of.shield),
             Says::Hull => format!("{:.0}", of.hull),
             Says::Advice => advice(of, build, bench.aside).to_string(),
-            Says::Copy if own => t("N: a copy of it to change", "N : une copie à modifier").into(),
+            Says::Copy if own => {
+                let copy = t("N: a copy of it to change", "N : une copie à modifier");
+                if mode.0 == Mode::Survival && ship.starter {
+                    format!("{copy}  ·  {} photons", modes::HULL_PRICE)
+                } else {
+                    copy.to_string()
+                }
+            }
             Says::Copy => String::new(),
         };
         ui::set_text(&mut text, &said);
