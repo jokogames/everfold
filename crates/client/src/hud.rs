@@ -586,6 +586,9 @@ pub fn over_buttons() -> f32 {
     if crate::touch::on() { 12.0 } else { 148.0 }
 }
 
+/// How wide the interface must be for the card of the keys beside the navigation.
+const BESIDE: f32 = 1050.0;
+
 const BUTTON: Color = crate::ui::QUIET;
 const BUTTON_LIT: Color = crate::ui::LIT;
 
@@ -692,8 +695,8 @@ fn spawn_help(commands: &mut Commands, _icons: &Icons) {
                 Val::Auto
             },
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(7.0),
-            ..panel(UiRect::all(Val::Px(15.0)))
+            row_gap: Val::Px(4.0),
+            ..panel(UiRect::all(Val::Px(14.0)))
         },
         paper(ACCENT),
     ));
@@ -771,10 +774,12 @@ fn open_panels(
     mut buttons: Query<(&Opens, &mut Lights, &mut BorderColor)>,
     mut pause: ResMut<crate::pause::Pause>,
     compas: Option<Res<crate::compas::Compas>>,
+    (windows, scale): (Query<&Window>, Res<UiScale>),
 ) {
     let Some(mut journal) = journal else {
         return;
     };
+    let was_open = (journal.open || places.open, help.open);
     let asked = |opens: Opens, key: KeyCode| {
         keys.just_pressed(key)
             || pressed
@@ -816,6 +821,18 @@ fn open_panels(
     if asked(Opens::Help, KeyCode::KeyH) {
         help.open = !help.open;
         help.until = None;
+    }
+    // On a small window the card of the keys and a panel would lie over one another: the last opened
+    // stays.
+    let narrow = (windows.single()).is_ok_and(|w| w.width() / scale.0 < BESIDE);
+    if narrow && help.open && (journal.open || places.open) {
+        if !was_open.0 {
+            help.open = false;
+            help.until = None;
+        } else if !was_open.1 {
+            journal.open = false;
+            places.open = false;
+        }
     }
     if pressed
         .iter()
@@ -2056,7 +2073,7 @@ fn marker(
         Res<crate::dig::descent::Descent>,
         Query<&GlobalTransform, With<crate::system::SystemThing>>,
     ),
-    icons: Res<Icons>,
+    (icons, scale): (Res<Icons>, Res<UiScale>),
     (toasts, trail): (Res<Toasts>, Res<Trail>),
     helm: Option<Res<Helm>>,
     windows: Query<&Window>,
@@ -2137,12 +2154,13 @@ fn marker(
         seen.set_if_neq(Visibility::Hidden);
         return;
     };
-    let size = window.size();
+    // (In the interface's pixels, as all that follows.)
+    let size = window.size() / scale.0;
+    let seen_at = |at: Vec3| camera.world_to_viewport(eye, at).map(|p| p / scale.0);
     // A giver of quests close by and in the view: their own sign says it.
     let own_sign = followed.is_none()
         && thread.is_some_and(|at| at.distance(eye.translation()) < 15.0)
-        && camera
-            .world_to_viewport(eye, target)
+        && seen_at(target)
             .is_ok_and(|p| p.cmpge(Vec2::splat(20.0)).all() && p.cmple(size - 20.0).all());
     if own_sign {
         seen.set_if_neq(Visibility::Hidden);
@@ -2154,7 +2172,7 @@ fn marker(
     let local = eye.affine().inverse().transform_point3(world);
     let inside = (Vec2::new(90.0, 110.0), size - Vec2::new(90.0, 190.0));
     let on_screen = (local.z < -0.1)
-        .then(|| camera.world_to_viewport(eye, world).ok())
+        .then(|| seen_at(world).ok())
         .flatten()
         .filter(|p| p.cmpge(inside.0).all() && p.cmple(inside.1).all());
     let (at, image, angle) = match on_screen {

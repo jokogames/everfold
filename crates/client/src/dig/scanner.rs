@@ -310,6 +310,7 @@ fn tell(
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn show(
+    scale: Res<UiScale>,
     time: Res<Time>,
     scanner: Res<Scanner>,
     digs: Res<Digs>,
@@ -332,7 +333,7 @@ fn show(
         let k = since.map_or(1.0, |s| s / GOES).min(1.0) as f32;
         seen.set_if_neq(ui::shown(k < 1.0));
         if k < 1.0 {
-            let wide = window.width().max(window.height()) * 1.3 * k;
+            let wide = window.width().max(window.height()) * 1.3 * k / scale.0;
             node.width = Val::Px(wide);
             node.height = Val::Px(wide);
             node.margin = UiRect::new(
@@ -353,7 +354,7 @@ fn show(
         let inside =
             on.cmpge(Vec2::splat(12.0)).all() && on.cmple(window.size() - Vec2::splat(12.0)).all();
         let fades = ((LASTS - since) / 2.5).min(1.0) as f32;
-        inside.then_some((echo, on, eye.translation().distance(world), fades))
+        inside.then_some((echo, on / scale.0, eye.translation().distance(world), fades))
     };
     for (spot, mut node, mut seen) in &mut spots {
         let there = place(spot.0);

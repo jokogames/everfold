@@ -220,7 +220,7 @@ pub fn bodies(cosmos: &Cosmos, universe: f64, view: DVec3, target: Option<u32>) 
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn name_bodies(
-    (time, graphics): (Res<Time>, Res<crate::graphics::Graphics>),
+    (time, graphics, scale): (Res<Time>, Res<crate::graphics::Graphics>, Res<UiScale>),
     (rush, next, ghost): (
         Res<crate::relativity::Rush>,
         Res<crate::landmark::Next>,
@@ -248,7 +248,7 @@ pub fn name_bodies(
     if (!flown.is_empty() || ghost.host().is_some())
         && !passage.in_tunnel(time.elapsed_secs_f64())
         && let Ok((camera, eye, projection)) = cameras.single()
-        && let Some(size) = camera.logical_viewport_size()
+        && let Some(size) = camera.logical_viewport_size().map(|s| s / scale.0)
     {
         let fov = match projection {
             Projection::Perspective(p) => p.fov,
@@ -314,6 +314,8 @@ pub fn name_bodies(
             };
             let middle = corner + Vec2::new(WIDTH, HEIGHT) * 0.5;
             let place = Rect::from_center_size(middle, Vec2::new(width(body.name), HEIGHT));
+            // (Clicks are told in the window's points, not in the interface's.)
+            let place = Rect::from_corners(place.min * scale.0, place.max * scale.0);
             labels.0.push((place, body.name, body.beacon));
             shown.push((format!("{}\n{far}", body.name), corner, body.rank == 0));
         }

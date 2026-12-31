@@ -784,7 +784,7 @@ fn slot(i: usize) -> impl Bundle {
                         SlotCode(i),
                         Pickable::IGNORE,
                         word_place(),
-                        ui::label("", 7.5, 800, BRIGHT)
+                        ui::fine("", 7.5, 800, BRIGHT)
                     ),
                     (SlotSign(i), sign()),
                 ],
@@ -965,7 +965,7 @@ struct Search;
 #[derive(Component)]
 struct TileFace;
 
-const TILE: f32 = 82.0;
+const TILE: f32 = 90.0;
 
 fn spawn_catalogue(mut commands: Commands, icons: Res<Icons>) {
     commands
@@ -978,9 +978,9 @@ fn spawn_catalogue(mut commands: Commands, icons: Res<Icons>) {
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Percent(50.0),
-                margin: UiRect::left(Val::Px(-410.0)),
+                margin: UiRect::left(Val::Px(-430.0)),
                 bottom: Val::Px(122.0),
-                width: Val::Px(820.0),
+                width: Val::Px(860.0),
                 height: Val::Px(470.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(10.0),
@@ -1158,7 +1158,7 @@ fn tile(voxel: Voxel) -> impl Bundle {
                     (
                         Pickable::IGNORE,
                         word_place(),
-                        ui::label("", 8.5, 800, BRIGHT)
+                        ui::fine("", 8.5, 800, BRIGHT)
                     ),
                     sign(),
                 ],
@@ -1288,6 +1288,7 @@ fn drag(
     mut dropped: MessageReader<Pointer<DragDrop>>,
     mut ended: MessageReader<Pointer<DragEnd>>,
     mut belt: ResMut<Belt>,
+    scale: Res<UiScale>,
     tiles: Query<&Tile>,
     slots: Query<&Slot>,
     bodies: Query<&VoxelBody, With<Insides>>,
@@ -1343,7 +1344,7 @@ fn drag(
     if let Ok((mut node, mut seen, mut fill)) = ghost.single_mut() {
         let dragging = belt.dragged.is_some() && belt.went >= 6.0;
         seen.set_if_neq(ui::shown(dragging));
-        if let Some(at) = at {
+        if let Some(at) = at.map(|at| at / scale.0) {
             node.left = Val::Px(at.x - 20.0);
             node.top = Val::Px(at.y - 20.0);
         }

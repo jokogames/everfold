@@ -236,7 +236,7 @@ fn hear(
                             if bot {
                                 line.with_child((
                                     TextSpan::new("  BOT"),
-                                    TextFont::from_font_size(10.0)
+                                    TextFont::from_font_size(11.0)
                                         .with_font_weight(FontWeight(800)),
                                     TextColor(crate::ui::ACCENT),
                                 ));
@@ -366,6 +366,7 @@ const NAMED: Color = Color::srgba(0.88, 0.93, 1.0, 0.95);
 /// and not behind a wall; but a friend's, always there.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn place_names(
+    scale: Res<UiScale>,
     deck: Res<Deck>,
     graphics: Res<crate::graphics::Graphics>,
     people: Res<crate::people::People>,
@@ -447,6 +448,7 @@ fn place_names(
         let near = far < most;
         match camera.world_to_viewport(eye, head) {
             Ok(at) if ahead && near => {
+                let at = at / scale.0;
                 // Centred over the head (the node's size is in physical pixels).
                 let size = computed.size() * computed.inverse_scale_factor();
                 node.left = Val::Px(at.x - size.x / 2.0);

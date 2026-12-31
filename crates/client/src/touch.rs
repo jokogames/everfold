@@ -803,7 +803,7 @@ fn spawn_pads(mut commands: Commands) {
             BackgroundColor(color.with_alpha(0.8)),
             children![(
                 Pickable::IGNORE,
-                ui::label(does.name(), if wide > 60.0 { 13.0 } else { 11.0 }, 700, ink),
+                ui::fine(does.name(), if wide > 60.0 { 13.0 } else { 11.0 }, 700, ink),
             )],
         ));
     }

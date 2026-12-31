@@ -47,8 +47,20 @@ impl Plugin for UiPlugin {
     }
 }
 
-/// A text of the interface, on a panel.
+/// The smallest a text to be read is written, before the interface's own scale; larger on a phone,
+/// where that scale is under one.
+fn least() -> f32 {
+    if crate::touch::on() { 13.0 } else { 12.5 }
+}
+
+/// A text of the interface, on a panel; never too small to be read, whatever the size asked.
 pub fn label(value: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
+    fine(value, size.max(least()), weight, color)
+}
+
+/// The same at exactly this size, where a word must hold in a small place and something else says
+/// it too (a tile's sign, a round button's place).
+pub fn fine(value: impl Into<String>, size: f32, weight: u16, color: Color) -> impl Bundle {
     (
         Text::new(value),
         TextFont::from_font_size(size).with_font_weight(FontWeight(weight)),
@@ -182,7 +194,7 @@ pub fn small_key(name: &str) -> impl Bundle {
                 Display::Flex
             },
             min_width: Val::Px(20.0),
-            height: Val::Px(19.0),
+            height: Val::Px(20.0),
             padding: UiRect::axes(Val::Px(5.0), Val::Px(0.0)),
             border: UiRect::all(Val::Px(1.0)),
             border_radius: BorderRadius::all(Val::Px(5.0)),

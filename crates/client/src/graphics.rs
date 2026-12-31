@@ -127,9 +127,9 @@ settings! {
     SoundVolume Play true 4 None, ("Sounds", "Sons"),
         ("Engines, steps, the station, the interface.", "Moteurs, pas, station, interface."), LOUDNESS;
     Ui Play true 4 None, ("Interface size", "Taille de l'interface"),
-        ("Texts, buttons and panels.", "Les textes, les boutons et les panneaux."),
+        ("Beside the size that suits this screen, found by itself.", "Par rapport à la taille qui convient à cet écran, trouvée toute seule."),
         [("60 %", "60 %"), ("70 %", "70 %"), ("80 %", "80 %"), ("90 %", "90 %"), ("100 %", "100 %"),
-         ("110 %", "110 %"), ("120 %", "120 %")];
+         ("110 %", "110 %"), ("120 %", "120 %"), ("130 %", "130 %"), ("140 %", "140 %"), ("150 %", "150 %")];
     Rate Play true 0 None, ("Frames a second, shown", "Compteur d'images par seconde"),
         ("Also with F3.", "Aussi avec F3."),
         [("Hidden", "Masqué"), ("Shown", "Affiché")];
@@ -525,21 +525,45 @@ fn keep(graphics: Res<Graphics>, mut before: Local<Option<String>>) {
     *before = Some(now);
 }
 
-/// How large the interface is: as asked; smaller on a phone's low screen, but still to be read.
+/// The room, in the interface's pixels, that the panels of a computer are laid out for: the
+/// navigation beside the card of the keys, the catalogue over the belt.
+const ROOM: Vec2 = Vec2::new(1180.0, 690.0);
+
+/// How large the interface is by itself on a screen of this size (in points): on a small window all
+/// of it still fits; on a large screen it grows, though less than the screen does.
+fn suits(screen: Vec2, touch: bool) -> f32 {
+    if touch {
+        // A phone's low screen, up to a tablet's.
+        let k = screen.min_element() / 455.0;
+        return if k > 1.0 {
+            (1.0 + (k - 1.0) * 0.4).min(1.4)
+        } else {
+            k.max(0.76)
+        };
+    }
+    let k = (screen / ROOM).min_element();
+    if k > 1.0 {
+        (1.0 + (k - 1.0) * 0.6).min(3.0)
+    } else {
+        k.max(0.8)
+    }
+}
+
+/// How large the interface is: what suits the screen, and as asked beside it.
 fn interface(
     graphics: Res<Graphics>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut scale: ResMut<UiScale>,
 ) {
-    let asked = graphics.pick(Param::Ui, &[0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2]);
-    let room = match windows.single() {
-        Ok(window) if crate::touch::on() => {
-            let low = window.height().min(window.width());
-            (low / 455.0).clamp(0.76, 1.0)
-        }
-        _ => 1.0,
+    let asked = graphics.pick(
+        Param::Ui,
+        &[0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5],
+    );
+    // (A minimized window has no size: nothing changes.)
+    let Some(window) = (windows.single().ok()).filter(|w| w.size().min_element() > 1.0) else {
+        return;
     };
-    let wanted = asked * room;
+    let wanted = asked * suits(window.size(), crate::touch::on());
     if (scale.0 - wanted).abs() > 0.001 {
         scale.0 = wanted;
     }
@@ -935,6 +959,36 @@ mod tests {
         let all = Graphics::read("Style=2;Ink=3;Bloom=3");
         assert_eq!(all.get(Param::Bloom), 3);
         assert_eq!(all.written(), Graphics::read("Bloom=3").written());
+    }
+
+    #[test]
+    fn the_interface_suits_the_screen() {
+        let on = |wide: f32, high: f32| suits(Vec2::new(wide, high), false);
+        // About as drawn on a small laptop, larger on larger screens, never as fast as they grow.
+        assert!((on(1366.0, 768.0) - 1.0).abs() < 0.1);
+        let sizes = [
+            (1008.0, 673.0),
+            (1366.0, 768.0),
+            (1920.0, 1080.0),
+            (2560.0, 1440.0),
+            (3840.0, 2160.0),
+        ];
+        for pair in sizes.windows(2) {
+            let ((w, h), (wide, high)) = (pair[0], pair[1]);
+            assert!(on(wide, high) > on(w, h));
+            assert!(on(wide, high) / on(w, h) <= wide / w + 0.01);
+        }
+        // Wherever it is not at its smallest, the panels have their room.
+        for (wide, high) in sizes {
+            let room = Vec2::new(wide, high) / on(wide, high);
+            assert!((room + 0.5).cmpge(ROOM).all(), "{wide} {room}");
+        }
+        assert_eq!(on(500.0, 300.0), 0.8);
+        // Phones as before, tablets a little larger.
+        let held = |wide: f32, high: f32| suits(Vec2::new(wide, high), true);
+        assert!((held(844.0, 390.0) - 390.0 / 455.0).abs() < 1e-5);
+        assert_eq!(held(390.0, 844.0), held(844.0, 390.0));
+        assert!((1.1..1.4).contains(&held(1024.0, 768.0)));
     }
 
     #[test]

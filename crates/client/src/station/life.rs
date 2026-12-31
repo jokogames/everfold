@@ -343,6 +343,7 @@ pub fn spawn_door_names(mut commands: Commands) {
 /// Over the doors of the room the player is in, where each leads.
 #[allow(clippy::type_complexity)]
 pub fn door_names(
+    scale: Res<UiScale>,
     deck: Res<Deck>,
     helm: Option<Res<Helm>>,
     stations: Query<&GlobalTransform, With<Station>>,
@@ -384,7 +385,7 @@ pub fn door_names(
             if eye.forward().dot(at - eye.translation()) > 0.3
                 && let Ok(p) = camera.world_to_viewport(eye, at)
             {
-                shown.push((deck::name(&rooms()[room]), p));
+                shown.push((deck::name(&rooms()[room]), p / scale.0));
             }
         }
     }
