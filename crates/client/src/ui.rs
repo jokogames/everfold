@@ -341,6 +341,7 @@ pub enum Icon {
     Rock,
     Person,
     Bolt,
+    Pick,
     Cargo,
     Target,
     Arrow,
@@ -359,7 +360,7 @@ pub enum Icon {
     Gate(Kind),
 }
 
-const ICONS: [Icon; 51] = [
+const ICONS: [Icon; 52] = [
     Icon::Journal,
     Icon::Compass,
     Icon::Ship,
@@ -367,6 +368,7 @@ const ICONS: [Icon; 51] = [
     Icon::Rock,
     Icon::Person,
     Icon::Bolt,
+    Icon::Pick,
     Icon::Cargo,
     Icon::Target,
     Icon::Arrow,
@@ -799,6 +801,20 @@ fn inside(icon: Icon, p: Vec2) -> bool {
             [0.56, 0.16],
             [0.06, 0.16],
         ]),
+        // Its handle, and its head bent across the top.
+        Icon::Pick => {
+            line([-0.62, -0.72], [0.36, 0.4], 0.09)
+                || path(
+                    &[
+                        [-0.34, 0.76],
+                        [0.16, 0.72],
+                        [0.5, 0.5],
+                        [0.72, 0.16],
+                        [0.76, -0.34],
+                    ],
+                    0.11,
+                )
+        }
         // A crate.
         Icon::Cargo => {
             let outline = [

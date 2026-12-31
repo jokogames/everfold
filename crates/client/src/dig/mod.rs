@@ -29,6 +29,7 @@ use crate::system::SystemThing;
 use crate::terrain::{Covered, Ground};
 use crate::{InGame, Screen, Session};
 
+mod bar;
 pub mod bore;
 mod crystals;
 pub mod descent;
@@ -49,6 +50,7 @@ impl Plugin for DigPlugin {
         app.add_plugins((
             MaterialPlugin::<OreMaterial>::default(),
             tool::ToolPlugin,
+            bar::BarPlugin,
             descent::DescentPlugin,
             scanner::ScannerPlugin,
             veins::VeinsPlugin,

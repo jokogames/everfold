@@ -1,7 +1,8 @@
 //! What one digs with: a pick, struck, or a hand laser, held. U takes one out, then the other, then
-//! puts it away; the left button digs where one looks. The server gives what was in the rock, and
+//! puts it away, and so does the bar (`bar.rs`); the left button digs where one looks. The server gives what was in the rock, and
 //! tells everyone of the stroke: only then is the rock gone.
 
+use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use mmo_protocol::ClientMessage;
@@ -46,6 +47,8 @@ impl Plugin for ToolPlugin {
 #[derive(Resource, Default)]
 pub struct Kit {
     pub tool: Option<Tool>,
+    /// On one's feet, hands free to hold something: the bar is there (`bar.rs`).
+    pub hands: bool,
     /// The ground here may be dug, and one is on foot.
     pub can: bool,
     /// The same, or one builds: the depths wear a suit all the same.
@@ -347,8 +350,11 @@ pub(super) struct Bit {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn choose(
+pub(super) fn choose(
     keys: Res<ButtonInput<KeyCode>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    pressed: Query<(&super::bar::Slot, &Interaction), Changed<Interaction>>,
+    suit: Res<crate::suit::Suit>,
     typing: Res<crate::typing::Typing>,
     digs: Res<Digs>,
     helm: Res<Helm>,
@@ -361,17 +367,28 @@ fn choose(
     let on_foot = helm.ship.is_none() && !ghost.on;
     let here = walkers.single().ok().map(|f| f.frame);
     let down = on_foot && digs.site().is_some_and(|s| Some(s.frame) == here);
-    let can = down && !compas.is_some_and(|c| c.active);
+    let building = compas.is_some_and(|c| c.active);
+    let can = down && !building;
     if (kit.can, kit.down) != (can, down) {
         (kit.can, kit.down) = (can, down);
     }
-    if !can {
+    let hands = on_foot && !suit.on && !building;
+    if kit.hands != hands {
+        kit.hands = hands;
+    }
+    if !hands {
         if kit.tool.is_some() {
             kit.tool = None;
         }
         return;
     }
-    if keys.just_pressed(KEY) && typing.0.is_none() && !mouse.open {
+    if typing.0.is_some() || mouse.open {
+        return;
+    }
+    if let Some(tool) = super::bar::asked(kit.tool, &keys, &scroll, &pressed) {
+        kit.tool = tool;
+        kit.since = 9.0;
+    } else if keys.just_pressed(KEY) {
         kit.tool = match kit.tool {
             None => Some(Tool::Pick),
             Some(Tool::Pick) => Some(Tool::Laser),
@@ -388,7 +405,7 @@ fn aim(
     players: Query<&Transform, With<Player>>,
     mut kit: ResMut<Kit>,
 ) {
-    let (Some(tool), Ok(player)) = (kit.tool, players.single()) else {
+    let (Some(tool), true, Ok(player)) = (kit.tool, kit.can, players.single()) else {
         if kit.aim.is_some() {
             kit.aim = None;
         }
@@ -459,7 +476,7 @@ fn strike(
     }
     let kit = &mut *kit;
     kit.since += time.delta_secs();
-    let pressed = kit.alone || (ready && buttons.pressed(MouseButton::Left));
+    let pressed = kit.can && (kit.alone || (ready && buttons.pressed(MouseButton::Left)));
     kit.at_it = pressed;
     let now = time.elapsed_secs_f64();
     let Some(tool) = kit.tool.filter(|_| pressed && now >= kit.next) else {

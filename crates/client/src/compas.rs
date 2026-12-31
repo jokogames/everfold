@@ -444,8 +444,8 @@ fn tools(
 const NOTCH: f32 = 1.4;
 const GLIDE: f32 = 11.0;
 
-/// Flying: ZQSD along the view, Space up, Ctrl or C down, Shift faster; the wheel nearer to what
-/// is looked at, and farther (with Shift it goes along the belt: `inventory.rs`).
+/// Flying: ZQSD along the view, Space up, Ctrl or C down, Shift faster; with Shift the wheel
+/// goes nearer to what is looked at, and farther (alone, it goes along the belt: `inventory.rs`).
 #[allow(clippy::too_many_arguments)]
 fn fly(
     time: Res<Time>,
@@ -485,8 +485,11 @@ fn fly(
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let finely = if compas.grain > 0 { FINELY } else { 1.0 };
     let speed = finely * if shift { FAST } else { SPEED };
-    if !shift && !mouse.open {
-        *left += crate::player::notches(&scroll) * NOTCH * finely;
+    // (Two fingers do it on a phone. With Shift, a browser turns the wheel's way aside.)
+    if (shift || crate::touch::on()) && !mouse.open {
+        let mut turned = *scroll;
+        turned.delta.y += turned.delta.x;
+        *left += crate::player::notches(&turned) * NOTCH * finely;
     }
     let glides = *left * (1.0 - (-GLIDE * time.delta_secs()).exp());
     *left -= glides;

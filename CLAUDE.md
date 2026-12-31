@@ -644,8 +644,13 @@ pixels, compact (the user, 2026-12-31: "plus compact"; `ui::by` gives a measure 
 `UiScale` is hardly ever 1: whatever is placed from the view or the window (`world_to_viewport`, the mouse) is
 divided by it before it becomes a `Val::Px`.
 
+Then (2026-12-31, the user's choice): on foot one stays in one's own eyes; the wheel goes along a bar as in Minecraft
+(`dig/bar.rs`: empty hands, pick, laser; 1 to 3), and along the Compas's belt while one builds (with Shift it moves the
+Compas). Only the settings ("View") put the view behind the player: a key for it may come later. At a ship's controls
+the wheel still draws the view nearer and farther. This replaces what is said above of the wheel on foot and of V.
+
 The user's decisions of 2026-12-30: the drawn style (pastel, ink) is given up and gone; and voxels stay
 possible, but cubes are no longer the look nor the way of the game: new things are made of free shapes. What is
 there stays until it is made again.
 
-Next: what NPCs and strolling bots do; more systems; the project's name (probably "Big Rip").
+Next: what NPCs and strolling bots do; more systems.

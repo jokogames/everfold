@@ -2,7 +2,7 @@
 //! of all of them.
 //!
 //! In build mode the belt is always there. 1 to 9 take one of its materials in hand, and so does
-//! the wheel with Shift, going along it (alone, it draws the view nearer). I (or Tab) opens the catalogue over the view: every material, by
+//! the wheel, going along it (with Shift, it draws the view nearer). I (or Tab) opens the catalogue over the view: every material, by
 //! family, with a search. A click on one puts it in the slot in hand; with the mouse over one, 1
 //! to 9 put it in that slot; or it is dragged onto the slot wanted. The middle button, on a voxel
 //! of the world, takes its material: from the belt if it is there, else into the slot in hand.
@@ -564,7 +564,7 @@ const DIGITS: [KeyCode; SLOTS] = [
 /// The keys and the wheel; what the Compas holds follows the belt.
 fn keys(
     keys: Res<ButtonInput<KeyCode>>,
-    scroll: Res<AccumulatedMouseScroll>,
+    (scroll, mouse): (Res<AccumulatedMouseScroll>, Res<crate::player::Mouse>),
     compas: Option<ResMut<Compas>>,
     bodies: Query<&VoxelBody, With<Insides>>,
     mut belt: ResMut<Belt>,
@@ -605,15 +605,10 @@ fn keys(
         }
         belt.at = i;
     }
-    if !belt.open && keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-        // (With Shift, a browser turns the wheel's way aside.)
-        let way = scroll.delta.y + scroll.delta.x;
-        let lines = match scroll.unit {
-            MouseScrollUnit::Line => way,
-            MouseScrollUnit::Pixel => way / 40.0,
-        };
-        if lines.abs() > 0.01 {
-            let step = -lines.signum() as i32;
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if !belt.open && !mouse.open && !shift && !crate::touch::on() {
+        let step = crate::player::step(&scroll);
+        if step != 0 {
             belt.at = (belt.at as i32 + step).rem_euclid(SLOTS as i32) as usize;
         }
     }

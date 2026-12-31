@@ -96,10 +96,8 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-/// How far behind the player the view goes when it leaves their eyes, and at most, metres.
+/// How far behind the player the view is when it is not from their eyes, metres.
 const BEHIND: f32 = 4.5;
-const FARTHEST: f32 = 12.0;
-const NEAREST: f32 = 1.5;
 /// At a ship's controls: how near and how far the view is drawn, against its usual place.
 const SHIP_NEAREST: f32 = 0.55;
 const SHIP_FARTHEST: f32 = 9.0;
@@ -507,13 +505,11 @@ fn release_cursor(
 #[allow(clippy::too_many_arguments)]
 fn look(
     motion: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
     buttons: Res<ButtonInput<MouseButton>>,
     mouse: Res<Mouse>,
     compas: Option<Res<crate::compas::Compas>>,
-    keys: Res<ButtonInput<KeyCode>>,
     (ghost, suit): (Res<crate::ghost::Ghost>, Res<crate::suit::Suit>),
-    mut graphics: ResMut<Graphics>,
+    graphics: Res<Graphics>,
     mut rig: ResMut<CameraRig>,
 ) {
     let building = compas.is_some_and(|c| c.active);
@@ -534,36 +530,20 @@ fn look(
     if ghost.on {
         return;
     }
-    if !building && keys.just_pressed(KeyCode::KeyV) {
-        let view = graphics.get(Param::View);
-        graphics.set(Param::View, 1 - view);
-    }
-    // As the settings say, once they do.
+    // As the settings say, once they do: no key nor wheel draws the view back from one's eyes.
     if graphics.is_changed() && graphics.first_person() != rig.first_person() {
         rig.distance = if graphics.first_person() { 0.0 } else { BEHIND };
         rig.pitch = rig.pitch.clamp(-1.3, 0.9);
     }
-    // In build mode the wheel moves the Compas itself; over a panel it goes through its rows.
-    if building || mouse.open {
-        return;
-    }
-    let lines = notches(&scroll);
-    if lines == 0.0 {
-        return;
-    }
-    // Drawn in as far as it goes, the view is from the eyes; and back out of them.
-    let next = rig.distance * (1.0 - lines * 0.1);
-    if rig.first_person() {
-        if lines < 0.0 {
-            rig.distance = NEAREST;
-            rig.pitch = rig.pitch.clamp(-1.3, 0.9);
-            graphics.set(Param::View, 1);
-        }
-    } else if next < NEAREST {
-        rig.distance = 0.0;
-        graphics.set(Param::View, 0);
+}
+
+/// Which way the wheel goes along a bar, a slot at a time: toward the player, the next one.
+pub fn step(scroll: &AccumulatedMouseScroll) -> i32 {
+    let lines = notches(scroll);
+    if lines.abs() > 0.01 {
+        -lines.signum() as i32
     } else {
-        rig.distance = next.min(FARTHEST);
+        0
     }
 }
 

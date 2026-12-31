@@ -1733,15 +1733,8 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                 ),
             ),
             (
-                vec![t("Wheel", "Molette")],
-                t(
-                    "View nearer (first person), farther",
-                    "Rapprocher (1re personne), éloigner la vue",
-                ),
-            ),
-            (
-                vec!["V"],
-                t("First or third person", "Première ou troisième personne"),
+                vec![t("Wheel", "Molette"), "1–3"],
+                t("What is in hand, on the bar", "Objet en main, sur la barre"),
             ),
             (
                 vec!["P"],
@@ -1754,10 +1747,7 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
                     "Joueurs : amis, recherche, rejoindre",
                 ),
             ),
-            (
-                vec!["B", "U"],
-                t("Build; pick, laser", "Construire ; pioche, laser"),
-            ),
+            (vec!["B"], t("Build", "Construire")),
             (
                 vec!["C", "L"],
                 t("Scan the rock, workshop", "Sonder la roche, atelier"),
@@ -1778,10 +1768,6 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             (
                 vec!["B"],
                 t("Work on one's ship", "Travailler sur son vaisseau"),
-            ),
-            (
-                vec![t("Wheel", "Molette")],
-                t("View nearer, farther", "Rapprocher, éloigner la vue"),
             ),
             (vec!["O"], t("Settings", "Paramètres")),
             (vec![t("Esc", "Échap")], "Menu"),
@@ -1862,11 +1848,7 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (vec![t("Right click", "Clic droit")], t("Place", "Poser")),
             (
-                vec![t("Wheel", "Molette")],
-                t("Nearer, farther", "Se rapprocher, s'éloigner"),
-            ),
-            (
-                vec!["1–9"],
+                vec![t("Wheel", "Molette"), "1–9"],
                 t(
                     "Material in hand, on the belt",
                     "Matière en main, sur la barre",
@@ -1874,7 +1856,7 @@ fn keys_of(mode: Mode) -> Vec<(Vec<&'static str>, &'static str)> {
             ),
             (
                 vec![t("Shift", "Maj"), t("Wheel", "Molette")],
-                t("Along the belt", "Parcourir la barre"),
+                t("Nearer, farther", "Se rapprocher, s'éloigner"),
             ),
             (vec!["I"], t("All the materials", "Toutes les matières")),
             (

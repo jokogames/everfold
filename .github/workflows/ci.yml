@@ -388,7 +388,7 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$GITHUB_REF_NAME" files/* \
-              --repo "$GITHUB_REPOSITORY" --title "$PACK_TITLE $GITHUB_REF_NAME" --generate-notes --latest
+              --repo "$GITHUB_REPOSITORY" --title "$PACK_TITLE $GITHUB_REF_NAME" --notes-file deploy/notes.md --latest
           fi
 
   deploy:
