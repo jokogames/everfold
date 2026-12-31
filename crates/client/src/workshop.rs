@@ -197,7 +197,8 @@ fn spawn(mut commands: Commands, icons: Res<Icons>) {
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(16.0),
-                top: Val::Px(if touch { 60.0 } else { 120.0 }),
+                // (Under the note of the tinted panes.)
+                top: Val::Px(if touch { 60.0 } else { 146.0 }),
                 width: Val::Px(if touch { 216.0 } else { 264.0 }),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(6.0),
