@@ -77,6 +77,12 @@ while (($#)); do
 done
 
 if [[ -n "$jobs" ]]; then export CARGO_BUILD_JOBS=$jobs RUST_TEST_THREADS=$jobs; fi
+# Another worktree of the repository works in the main one's target: Bevy is compiled once for all.
+# What is run still goes to the worktree's own target.
+if [[ -f .git && -z "${CARGO_BUILD_BUILD_DIR-}" ]]; then
+    CARGO_BUILD_BUILD_DIR=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/target
+    export CARGO_BUILD_BUILD_DIR
+fi
 
 run_cargo() { say "cargo $*"; cargo "$@"; }
 

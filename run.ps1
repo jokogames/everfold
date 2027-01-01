@@ -147,11 +147,18 @@ $port = 7777
 
 $oldJobs = $env:CARGO_BUILD_JOBS
 $oldThreads = $env:RUST_TEST_THREADS
+$oldBuildDir = $env:CARGO_BUILD_BUILD_DIR
 Push-Location $PSScriptRoot
 try {
     if ($jobs) {
         $env:CARGO_BUILD_JOBS = $jobs
         $env:RUST_TEST_THREADS = $jobs
+    }
+    # Another worktree of the repository works in the main one's target: Bevy is compiled once for
+    # all. What is run still goes to the worktree's own target.
+    if (-not $oldBuildDir -and (Test-Path .git -PathType Leaf)) {
+        $common = git rev-parse --path-format=absolute --git-common-dir
+        if ($common) { $env:CARGO_BUILD_BUILD_DIR = Join-Path (Split-Path $common) 'target' }
     }
 
     if ($check -or $test) {
@@ -261,5 +268,6 @@ finally {
     }
     $env:CARGO_BUILD_JOBS = $oldJobs
     $env:RUST_TEST_THREADS = $oldThreads
+    $env:CARGO_BUILD_BUILD_DIR = $oldBuildDir
     Pop-Location
 }
